@@ -63,8 +63,9 @@ export interface SessionStore {
     providerJobId: string,
     status: 'queued' | 'running' | 'done' | 'failed',
     now?: string,
+    artifacts?: import('../types.js').JobArtifact[],
   ): import('../types.js').MemorialJob;
-  getJob(jobId: string): import('../types.js').MemorialJob | undefined;
+  getJob(jobId: string, sessionToken?: string): import('../types.js').MemorialJob | undefined;
   listJobs(sessionId: string): import('../types.js').MemorialJob[];
   close(): void;
 }

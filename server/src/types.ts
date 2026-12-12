@@ -58,6 +58,12 @@ export interface ArtifactMetadata {
   created_at: string;
 }
 
+export interface JobArtifact {
+  artifact_id: string;
+  content_type: string;
+  duration_ms?: number;
+}
+
 export interface MemorialJob {
   job_id: string;
   session_id: string;
@@ -68,7 +74,7 @@ export interface MemorialJob {
   provider_job_id?: string;
   created_at: string;
   updated_at: string;
-  artifacts?: unknown[];
+  artifacts?: JobArtifact[];
   error?: string | null;
 }
 

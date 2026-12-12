@@ -208,18 +208,21 @@ export class MemorySessionStore implements SessionStore {
     providerJobId: string,
     status: 'queued' | 'running' | 'done' | 'failed',
     now?: string,
+    artifacts?: import('../types.js').JobArtifact[],
   ): MemorialJob {
     const job = this.jobs.get(jobId);
     if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
     job.provider_job_id = providerJobId;
     job.status = status;
+    if (artifacts !== undefined) job.artifacts = artifacts.map((artifact) => ({ ...artifact }));
     job.updated_at = nowIso(now);
     return cloneJob(job);
   }
 
-  getJob(jobId: string): MemorialJob | undefined {
+  getJob(jobId: string, sessionToken?: string): MemorialJob | undefined {
     const job = this.jobs.get(jobId);
-    return job ? cloneJob(job) : undefined;
+    if (!job || (sessionToken !== undefined && !this.authenticate(job.session_id, sessionToken))) return undefined;
+    return cloneJob(job);
   }
 
   listJobs(sessionId: string): MemorialJob[] {
