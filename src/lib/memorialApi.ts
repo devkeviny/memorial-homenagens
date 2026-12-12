@@ -12,8 +12,21 @@ export class MemorialApiError extends Error {
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type FetchLike = typeof fetch;
 interface Options { baseUrl?: string; fetcher?: FetchLike; storage?: StorageLike }
-interface Session { session_id: string; session_token: string }
-export interface MemorialJob { job_id: string; status: string; artifact_url: string | null; [key: string]: unknown }
+export interface Session { session_id: string; session_token: string }
+export interface MemorialCard { nome: string; nascimento: string; falecimento: string; cidade: string; velorio: string; sepultamento: string; mensagem: string; voz: string }
+export interface MemorialResponse {
+  reply?: string;
+  state?: string;
+  data?: MemorialCard;
+  card?: MemorialCard;
+  data_version?: number;
+  confirmation_token?: string;
+  job_id?: string;
+  status?: string;
+  error?: string | null;
+  [key: string]: unknown;
+}
+export interface MemorialJob { job_id: string; status: string; artifact_url: string | null; error?: string | null; [key: string]: unknown }
 const STORAGE_KEY = 'memorial_api_session';
 // Não reutiliza uma credencial rejeitada se o storage não permitir sua remoção.
 const rejectedSessions = new WeakMap<StorageLike, Set<string>>();
