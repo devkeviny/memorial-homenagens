@@ -18,7 +18,7 @@ import {
 import { MemorySessionStore } from '../src/store/memoryStore.js';
 import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import type { SessionStore } from '../src/store/sessionStore.js';
-import { FakeJobPort, type JobPort } from '../src/jobs/jobPort.js';
+import { DisabledJobPort, FakeJobPort, type JobPort } from '../src/jobs/jobPort.js';
 import { VinhetaService, type GenerateAccepted } from '../src/services/vinhetaService.js';
 
 const baseData: CardData = {
@@ -361,6 +361,43 @@ for (const { name, make } of suites) {
     assert.equal(store.listJobs(fixture.sessionId).length, 1);
     assert.equal(store.getJob(accepted.job_id)?.status, 'queued');
     assert.equal(store.getSession(fixture.sessionId)?.consumed_job_id, accepted.job_id);
+  });
+}
+
+for (const { name, make } of suites) {
+  test(`${name} porta desabilitada com flag ativa retorna 503 sem consumir confirmação ou criar job`, async (t) => {
+    const store = make(t);
+    const fixture = setupConfirmed(store);
+    const port = new DisabledJobPort();
+    let calls = 0;
+    const original = port.createJob.bind(port);
+    port.createJob = async () => { calls += 1; return original(); };
+    const service = new VinhetaService(store, port);
+    await expectApiError(service.generate({
+      sessionId: fixture.sessionId,
+      sessionToken: fixture.sessionToken,
+      dataVersion: fixture.dataVersion,
+      confirmationToken: fixture.confirmationToken,
+      audioEnabled: true,
+      now: NOW_2,
+    }), 'audio_unavailable', 503, 'porta desabilitada');
+    const session = store.getSession(fixture.sessionId);
+    assert.equal(session?.status, 'confirmed');
+    assert.equal(session?.confirmation_token_hash, hashToken(fixture.confirmationToken));
+    assert.equal(session?.consumed_job_id, undefined);
+    assert.equal(store.listJobs(fixture.sessionId).length, 0);
+    assert.equal(calls, 0);
+    const enabled = new VinhetaService(store, new FakeJobPort());
+    const input = {
+      sessionId: fixture.sessionId, sessionToken: fixture.sessionToken,
+      dataVersion: fixture.dataVersion, confirmationToken: fixture.confirmationToken,
+      audioEnabled: true, now: NOW_2,
+    };
+    const created = await enabled.generate(input);
+    const replay = await service.generate(input);
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.job_id, created.job_id);
+    assert.equal(calls, 0);
   });
 }
 

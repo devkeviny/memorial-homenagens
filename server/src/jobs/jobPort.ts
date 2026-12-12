@@ -8,6 +8,7 @@ import type { MemorialJob } from '../types.js';
  * commit da transação que criou o job.
  */
 export interface JobPort {
+  isAvailable(): boolean;
   createJob(input: { jobId: string; dataVersion: number; dataHash: string }): Promise<string>;
 }
 
@@ -19,6 +20,8 @@ export class AudioUnavailableError extends Error {
 }
 
 export class DisabledJobPort implements JobPort {
+  isAvailable(): boolean { return false; }
+
   async createJob(): Promise<string> {
     throw new AudioUnavailableError();
   }
@@ -26,6 +29,8 @@ export class DisabledJobPort implements JobPort {
 
 /** Fake local para testes: registra chamadas e permite atraso/falha. */
 export class FakeJobPort implements JobPort {
+  isAvailable(): boolean { return true; }
+
   calls = 0;
   created: Array<{ jobId: string; dataVersion: number; dataHash: string }> = [];
   private readonly delayMs: number;

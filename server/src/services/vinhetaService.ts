@@ -73,7 +73,7 @@ export class VinhetaService {
       sessionToken: input.sessionToken,
       dataVersion: input.dataVersion,
       confirmationToken: input.confirmationToken,
-      audioEnabled: input.audioEnabled,
+      audioEnabled: input.audioEnabled && this.jobPort.isAvailable(),
       now: input.now,
     });
 
