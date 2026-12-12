@@ -74,7 +74,8 @@ export type ApiErrorCode =
   | 'stale_confirmation'
   | 'confirmation_mismatch'
   | 'job_not_found'
-  | 'audio_unavailable';
+  | 'audio_unavailable'
+  | 'atendimento_unavailable';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;

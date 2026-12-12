@@ -65,6 +65,14 @@ CREATE TABLE IF NOT EXISTS memorial_jobs (
   UNIQUE (session_id, idempotency_key)
 );
 
+CREATE TABLE IF NOT EXISTS memorial_chat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES memorial_sessions(session_id),
+  role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+  content TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_session ON memorial_chat(session_id, id);
+
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON memorial_jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON memorial_jobs(session_id, idempotency_key);
 `;
@@ -210,6 +218,36 @@ export class SqliteSessionStore implements SessionStore {
       .get(sessionId) as { session_token_hash: string } | undefined;
     if (!row) return false;
     return safeEqual(row.session_token_hash, hashToken(sessionToken));
+  }
+
+  listChat(sessionId: string, token: string): Array<{role: 'user' | 'assistant'; content: string}> {
+    this.requireSession(sessionId, token);
+    return this.db.prepare('SELECT role, content FROM memorial_chat WHERE session_id = ? ORDER BY id').all(sessionId) as Array<{role: 'user' | 'assistant'; content: string}>;
+  }
+
+  saveChatTurn(sessionId: string, token: string, version: number, message: string, reply: string, data?: CardData): MemorialSession {
+    if (data) computeDataHash(data);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.requireSession(sessionId, token);
+      const session = this.getSession(sessionId)!;
+      if (session.data_version !== version) throw new ApiError('version_conflict', 'Versão alterada', 409);
+      const insert = this.db.prepare('INSERT INTO memorial_chat (session_id, role, content) VALUES (?, ?, ?)');
+      insert.run(sessionId, 'user', message);
+      insert.run(sessionId, 'assistant', reply);
+      if (data && (!session.data || computeDataHash(session.data) !== computeDataHash(data))) {
+        this.db.prepare(`UPDATE memorial_sessions SET data_json=?, data_version=data_version+1,
+          status='awaiting_confirmation', confirmation_token_hash=NULL, confirmation_data_hash=NULL,
+          confirmation_data_version=NULL, confirmation_expires_at=NULL, confirmed_at=NULL, updated_at=?
+          WHERE session_id=?`).run(JSON.stringify(data), nowIso(), sessionId);
+      }
+      const updated = this.getSession(sessionId)!;
+      this.db.exec('COMMIT');
+      return updated;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   updateCardData(
