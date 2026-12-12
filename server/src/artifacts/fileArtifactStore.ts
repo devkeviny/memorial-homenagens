@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { ApiError, type ArtifactMetadata } from '../types.js';
 
 export interface ArtifactRecord { artifactId: string; bytes: Buffer; contentType: string }

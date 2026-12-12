@@ -11,7 +11,6 @@ import {
   newSessionId,
   newSessionToken,
   type CardData,
-  type JobArtifact,
   type MemorialJob,
   type MemorialSession,
   type ArtifactMetadata,
@@ -156,7 +155,7 @@ function rowToJob(row: JobRow): MemorialJob {
     idempotency_key: row.idempotency_key,
     status: row.status as JobStatus,
     provider_job_id: row.provider_job_id ?? undefined,
-    artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as JobArtifact[]) : undefined,
+    artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as unknown[]) : undefined,
     error: row.error ?? undefined,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -529,28 +528,26 @@ export class SqliteSessionStore implements SessionStore {
     providerJobId: string,
     status: 'queued' | 'running' | 'done' | 'failed',
     now?: string,
-    artifacts?: JobArtifact[],
   ): MemorialJob {
     const timestamp = nowIso(now);
     const result = this.db
       .prepare(
         `UPDATE memorial_jobs
-         SET provider_job_id = ?, status = ?, artifacts_json = COALESCE(?, artifacts_json), updated_at = ?
+         SET provider_job_id = ?, status = ?, updated_at = ?
          WHERE job_id = ?`,
       )
-      .run(providerJobId, status, artifacts === undefined ? null : JSON.stringify(artifacts), timestamp, jobId);
+      .run(providerJobId, status, timestamp, jobId);
     if (result.changes === 0) throw new ApiError('job_not_found', 'Job não encontrado', 404);
     const job = this.getJob(jobId);
     if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
     return job;
   }
 
-  getJob(jobId: string, sessionToken?: string): MemorialJob | undefined {
+  getJob(jobId: string): MemorialJob | undefined {
     const row = this.db.prepare('SELECT * FROM memorial_jobs WHERE job_id = ?').get(jobId) as
       | JobRow
       | undefined;
-    if (!row || (sessionToken !== undefined && !this.authenticate(row.session_id, sessionToken))) return undefined;
-    return rowToJob(row);
+    return row ? rowToJob(row) : undefined;
   }
 
   listJobs(sessionId: string): MemorialJob[] {
