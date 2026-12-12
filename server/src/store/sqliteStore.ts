@@ -11,8 +11,10 @@ import {
   newSessionId,
   newSessionToken,
   type CardData,
+  type JobArtifact,
   type MemorialJob,
   type MemorialSession,
+  type ArtifactMetadata,
   type SessionStatus,
   type JobStatus,
 } from '../types.js';
@@ -24,7 +26,6 @@ import type {
   SessionStore,
   UpdateDataResult,
 } from './sessionStore.js';
-
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -79,6 +80,13 @@ CREATE INDEX IF NOT EXISTS idx_chat_session ON memorial_chat(session_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON memorial_jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON memorial_jobs(session_id, idempotency_key);
+CREATE TABLE IF NOT EXISTS memorial_artifacts (
+  artifact_id TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 `;
 
 interface SessionRow {
@@ -148,7 +156,7 @@ function rowToJob(row: JobRow): MemorialJob {
     idempotency_key: row.idempotency_key,
     status: row.status as JobStatus,
     provider_job_id: row.provider_job_id ?? undefined,
-    artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as unknown[]) : undefined,
+    artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as JobArtifact[]) : undefined,
     error: row.error ?? undefined,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -370,6 +378,18 @@ export class SqliteSessionStore implements SessionStore {
     return row ? cloneJob(rowToJob(row)) : undefined;
   }
 
+  saveArtifact(meta: ArtifactMetadata): void {
+    this.db.prepare(`INSERT INTO memorial_artifacts (artifact_id, content_type, size, sha256, created_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(artifact_id) DO UPDATE SET content_type=excluded.content_type, size=excluded.size,
+      sha256=excluded.sha256, created_at=excluded.created_at`)
+      .run(meta.artifact_id, meta.content_type, meta.size, meta.sha256, meta.created_at);
+  }
+
+  getArtifact(artifactId: string): ArtifactMetadata | undefined {
+    return this.db.prepare('SELECT artifact_id, content_type, size, sha256, created_at FROM memorial_artifacts WHERE artifact_id = ?').get(artifactId) as ArtifactMetadata | undefined;
+  }
+
   createJobWithConsumedToken(input: CreateJobTxInput): BeginGenerationResult {
     this.requireSession(input.sessionId, input.sessionToken);
     const now = nowIso(input.now);
@@ -509,26 +529,28 @@ export class SqliteSessionStore implements SessionStore {
     providerJobId: string,
     status: 'queued' | 'running' | 'done' | 'failed',
     now?: string,
+    artifacts?: JobArtifact[],
   ): MemorialJob {
     const timestamp = nowIso(now);
     const result = this.db
       .prepare(
         `UPDATE memorial_jobs
-         SET provider_job_id = ?, status = ?, updated_at = ?
+         SET provider_job_id = ?, status = ?, artifacts_json = COALESCE(?, artifacts_json), updated_at = ?
          WHERE job_id = ?`,
       )
-      .run(providerJobId, status, timestamp, jobId);
+      .run(providerJobId, status, artifacts === undefined ? null : JSON.stringify(artifacts), timestamp, jobId);
     if (result.changes === 0) throw new ApiError('job_not_found', 'Job não encontrado', 404);
     const job = this.getJob(jobId);
     if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
     return job;
   }
 
-  getJob(jobId: string): MemorialJob | undefined {
+  getJob(jobId: string, sessionToken?: string): MemorialJob | undefined {
     const row = this.db.prepare('SELECT * FROM memorial_jobs WHERE job_id = ?').get(jobId) as
       | JobRow
       | undefined;
-    return row ? rowToJob(row) : undefined;
+    if (!row || (sessionToken !== undefined && !this.authenticate(row.session_id, sessionToken))) return undefined;
+    return rowToJob(row);
   }
 
   listJobs(sessionId: string): MemorialJob[] {

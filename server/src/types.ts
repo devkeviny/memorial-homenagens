@@ -50,6 +50,20 @@ export interface MemorialSession {
   updated_at: string;
 }
 
+export interface ArtifactMetadata {
+  artifact_id: string;
+  content_type: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+}
+
+export interface JobArtifact {
+  artifact_id: string;
+  content_type: string;
+  duration_ms?: number;
+}
+
 export interface MemorialJob {
   job_id: string;
   session_id: string;
@@ -60,7 +74,7 @@ export interface MemorialJob {
   provider_job_id?: string;
   created_at: string;
   updated_at: string;
-  artifacts?: unknown[];
+  artifacts?: JobArtifact[];
   error?: string | null;
 }
 
@@ -74,6 +88,7 @@ export type ApiErrorCode =
   | 'stale_confirmation'
   | 'confirmation_mismatch'
   | 'job_not_found'
+  | 'artifact_not_found'
   | 'audio_unavailable'
   | 'atendimento_unavailable';
 
