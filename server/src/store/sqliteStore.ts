@@ -29,7 +29,6 @@ const SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS memorial_sessions (
   session_id TEXT PRIMARY KEY,
@@ -154,7 +153,25 @@ export class SqliteSessionStore implements SessionStore {
 
   constructor(filename: string) {
     this.db = new DatabaseSync(filename);
-    this.db.exec(SCHEMA);
+    try {
+      this.db.exec('PRAGMA busy_timeout = 5000');
+      // Bootstrap is idempotent; only retry SQLite busy errors, never transactions.
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          this.db.exec(SCHEMA);
+          break;
+        } catch (error) {
+          const sqlite = error as { code?: string; errcode?: number };
+          const busy = sqlite.code === 'SQLITE_BUSY' ||
+            (typeof sqlite.errcode === 'number' && (sqlite.errcode & 0xff) === 5);
+          if (!busy || attempt >= 4) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+        }
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   createSession(now?: string): CreateSessionResult {
