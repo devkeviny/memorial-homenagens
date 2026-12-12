@@ -1,0 +1,497 @@
+import { DatabaseSync } from 'node:sqlite';
+
+import {
+  ApiError,
+  CONFIRMATION_TTL_MS,
+  computeDataHash,
+  computeIdempotencyKey,
+  hashToken,
+  newConfirmationToken,
+  newJobId,
+  newSessionId,
+  newSessionToken,
+  type CardData,
+  type MemorialJob,
+  type MemorialSession,
+  type SessionStatus,
+  type JobStatus,
+} from '../types.js';
+import type {
+  BeginGenerationResult,
+  ConfirmResult,
+  CreateJobTxInput,
+  CreateSessionResult,
+  SessionStore,
+  UpdateDataResult,
+} from './sessionStore.js';
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+
+CREATE TABLE IF NOT EXISTS memorial_sessions (
+  session_id TEXT PRIMARY KEY,
+  data_version INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  data_json TEXT,
+  session_token_hash TEXT NOT NULL,
+  confirmation_token_hash TEXT,
+  confirmation_data_hash TEXT,
+  confirmation_data_version INTEGER,
+  confirmation_expires_at TEXT,
+  confirmed_at TEXT,
+  consumed_confirmation_token_hash TEXT,
+  consumed_confirmation_data_version INTEGER,
+  consumed_confirmation_data_hash TEXT,
+  consumed_job_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memorial_jobs (
+  job_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  data_version INTEGER NOT NULL,
+  data_hash TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  provider_job_id TEXT,
+  artifacts_json TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (session_id) REFERENCES memorial_sessions(session_id),
+  UNIQUE (session_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_session ON memorial_jobs(session_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_idem ON memorial_jobs(session_id, idempotency_key);
+`;
+
+interface SessionRow {
+  session_id: string;
+  data_version: number;
+  status: string;
+  data_json: string | null;
+  session_token_hash: string;
+  confirmation_token_hash: string | null;
+  confirmation_data_hash: string | null;
+  confirmation_data_version: number | null;
+  confirmation_expires_at: string | null;
+  confirmed_at: string | null;
+  consumed_confirmation_token_hash: string | null;
+  consumed_confirmation_data_version: number | null;
+  consumed_confirmation_data_hash: string | null;
+  consumed_job_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface JobRow {
+  job_id: string;
+  session_id: string;
+  data_version: number;
+  data_hash: string;
+  idempotency_key: string;
+  status: string;
+  provider_job_id: string | null;
+  artifacts_json: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function nowIso(now?: string): string {
+  return now ?? new Date().toISOString();
+}
+
+function rowToSession(row: SessionRow): MemorialSession {
+  return {
+    session_id: row.session_id,
+    data_version: row.data_version,
+    status: row.status as SessionStatus,
+    data: row.data_json ? (JSON.parse(row.data_json) as CardData) : undefined,
+    session_token_hash: row.session_token_hash,
+    confirmation_token_hash: row.confirmation_token_hash ?? undefined,
+    confirmation_data_hash: row.confirmation_data_hash ?? undefined,
+    confirmation_data_version: row.confirmation_data_version ?? undefined,
+    confirmation_expires_at: row.confirmation_expires_at ?? undefined,
+    confirmed_at: row.confirmed_at ?? undefined,
+    consumed_confirmation_token_hash: row.consumed_confirmation_token_hash ?? undefined,
+    consumed_confirmation_data_version: row.consumed_confirmation_data_version ?? undefined,
+    consumed_confirmation_data_hash: row.consumed_confirmation_data_hash ?? undefined,
+    consumed_job_id: row.consumed_job_id ?? undefined,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function rowToJob(row: JobRow): MemorialJob {
+  return {
+    job_id: row.job_id,
+    session_id: row.session_id,
+    data_version: row.data_version,
+    data_hash: row.data_hash,
+    idempotency_key: row.idempotency_key,
+    status: row.status as JobStatus,
+    provider_job_id: row.provider_job_id ?? undefined,
+    artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as unknown[]) : undefined,
+    error: row.error ?? undefined,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function cloneJob(job: MemorialJob): MemorialJob {
+  return { ...job, artifacts: job.artifacts ? [...job.artifacts] : undefined };
+}
+
+export class SqliteSessionStore implements SessionStore {
+  readonly kind = 'sqlite' as const;
+  private readonly db: DatabaseSync;
+
+  constructor(filename: string) {
+    this.db = new DatabaseSync(filename);
+    this.db.exec(SCHEMA);
+  }
+
+  createSession(now?: string): CreateSessionResult {
+    const timestamp = nowIso(now);
+    const sessionId = newSessionId();
+    const token = newSessionToken();
+    const session: MemorialSession = {
+      session_id: sessionId,
+      data_version: 0,
+      status: 'collecting',
+      session_token_hash: hashToken(token),
+      created_at: timestamp,
+      updated_at: timestamp,
+    };
+    this.db
+      .prepare(
+        `INSERT INTO memorial_sessions (
+          session_id, data_version, status, data_json, session_token_hash,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+      )
+      .run(sessionId, 0, 'collecting', session.session_token_hash, timestamp, timestamp);
+    return { session: { ...session }, session_token: token };
+  }
+
+  getSession(sessionId: string): MemorialSession | undefined {
+    const row = this.db.prepare('SELECT * FROM memorial_sessions WHERE session_id = ?').get(sessionId) as
+      | SessionRow
+      | undefined;
+    return row ? rowToSession(row) : undefined;
+  }
+
+  authenticate(sessionId: string, sessionToken: string): boolean {
+    const row = this.db
+      .prepare('SELECT session_token_hash FROM memorial_sessions WHERE session_id = ?')
+      .get(sessionId) as { session_token_hash: string } | undefined;
+    if (!row) return false;
+    return safeEqual(row.session_token_hash, hashToken(sessionToken));
+  }
+
+  updateCardData(
+    sessionId: string,
+    sessionToken: string,
+    data: CardData,
+    expectedVersion: number,
+    now?: string,
+  ): UpdateDataResult {
+    this.requireSession(sessionId, sessionToken);
+    computeDataHash(data); // valida payload antes de qualquer gravação
+    const timestamp = nowIso(now);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare('SELECT data_version FROM memorial_sessions WHERE session_id = ?').get(sessionId) as
+        | { data_version: number }
+        | undefined;
+      if (!row) {
+        this.db.exec('ROLLBACK');
+        return { status: 'not_found' };
+      }
+      if (row.data_version !== expectedVersion) {
+        this.db.exec('ROLLBACK');
+        return { status: 'version_conflict', current_version: row.data_version };
+      }
+      this.db
+        .prepare(
+          `UPDATE memorial_sessions
+           SET data_json = ?, data_version = data_version + 1, status = 'awaiting_confirmation',
+               confirmation_token_hash = NULL, confirmation_data_hash = NULL,
+               confirmation_data_version = NULL, confirmation_expires_at = NULL,
+               confirmed_at = NULL, updated_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(JSON.stringify(data), timestamp, sessionId);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+
+    const session = this.getSession(sessionId);
+    if (!session) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+    return { status: 'updated', session };
+  }
+
+  confirm(
+    sessionId: string,
+    sessionToken: string,
+    dataVersion: number,
+    now?: string,
+  ): ConfirmResult {
+    this.requireSession(sessionId, sessionToken);
+    const timestamp = nowIso(now);
+    const token = newConfirmationToken();
+    const tokenHash = hashToken(token);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.prepare('SELECT * FROM memorial_sessions WHERE session_id = ?').get(sessionId) as
+        | SessionRow
+        | undefined;
+      if (!row || !row.data_json) {
+        this.db.exec('ROLLBACK');
+        return { status: 'not_found' };
+      }
+      if (row.data_version !== dataVersion) {
+        this.db.exec('ROLLBACK');
+        throw new ApiError('stale_version', 'Versão diferente da atual', 409);
+      }
+      const data = JSON.parse(row.data_json) as CardData;
+      const dataHash = computeDataHash(data);
+      const expiresAt = new Date(Date.parse(timestamp) + CONFIRMATION_TTL_MS).toISOString();
+      this.db
+        .prepare(
+          `UPDATE memorial_sessions
+           SET confirmation_token_hash = ?, confirmation_data_hash = ?,
+               confirmation_data_version = ?, confirmation_expires_at = ?,
+               confirmed_at = ?, status = 'confirmed', updated_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(tokenHash, dataHash, dataVersion, expiresAt, timestamp, timestamp, sessionId);
+      this.db.exec('COMMIT');
+      return {
+        status: 'confirmed',
+        confirmation_token: token,
+        data_version: dataVersion,
+        data_hash: dataHash,
+        confirmed_at: timestamp,
+      };
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  findJob(sessionId: string, idempotencyKey: string): MemorialJob | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM memorial_jobs WHERE session_id = ? AND idempotency_key = ?')
+      .get(sessionId, idempotencyKey) as JobRow | undefined;
+    return row ? cloneJob(rowToJob(row)) : undefined;
+  }
+
+  createJobWithConsumedToken(input: CreateJobTxInput): BeginGenerationResult {
+    this.requireSession(input.sessionId, input.sessionToken);
+    const now = nowIso(input.now);
+    const tokenHash = hashToken(input.confirmationToken);
+
+    this.db.exec('BEGIN IMMEDIATE');
+    let committed = false;
+    try {
+      const row = this.db.prepare('SELECT * FROM memorial_sessions WHERE session_id = ?').get(input.sessionId) as
+        | SessionRow
+        | undefined;
+      if (!row) {
+        this.db.exec('ROLLBACK');
+        throw new ApiError('invalid_session', 'Sessão inválida', 401);
+      }
+      if (row.data_version !== input.dataVersion || !row.data_json) {
+        this.db.exec('ROLLBACK');
+        return reject('stale_confirmation', 'Versão dos dados mudou; confirme novamente');
+      }
+      const currentData = JSON.parse(row.data_json) as CardData;
+      const currentDataHash = computeDataHash(currentData);
+      const idempotencyKey = computeIdempotencyKey(row.session_id, row.data_version, currentDataHash);
+
+      // 1) Replay: procura job existente antes de exigir token não consumido.
+      const existing = this.db
+        .prepare('SELECT * FROM memorial_jobs WHERE session_id = ? AND idempotency_key = ?')
+        .get(row.session_id, idempotencyKey) as JobRow | undefined;
+      if (existing) {
+        const job = rowToJob(existing);
+        if (
+          job.data_version !== input.dataVersion ||
+          job.data_hash !== currentDataHash ||
+          row.consumed_confirmation_token_hash !== tokenHash ||
+          row.consumed_confirmation_data_version !== job.data_version ||
+          row.consumed_confirmation_data_hash !== job.data_hash ||
+          row.consumed_job_id !== job.job_id
+        ) {
+          this.db.exec('ROLLBACK');
+          return reject('confirmation_mismatch', 'Token não pertence a esta sessão/versão/hash');
+        }
+        this.db.exec('COMMIT');
+        committed = true;
+        return { status: 'existing', job, replayed: true };
+      }
+
+      // 2) Criação: validar token ativo e não expirado.
+      if (
+        !row.confirmation_token_hash ||
+        !row.confirmation_data_hash ||
+        row.confirmation_data_version !== input.dataVersion
+      ) {
+        this.db.exec('ROLLBACK');
+        return reject('stale_confirmation', 'Confirmação não pertence à versão atual');
+      }
+      if (row.confirmation_token_hash !== tokenHash) {
+        this.db.exec('ROLLBACK');
+        return reject('confirmation_mismatch', 'Token não pertence a esta sessão/versão');
+      }
+      if (row.confirmation_data_hash !== currentDataHash) {
+        this.db.exec('ROLLBACK');
+        return reject('stale_confirmation', 'Hash dos dados mudou; confirme novamente');
+      }
+      if (!row.confirmation_expires_at || Date.parse(row.confirmation_expires_at) <= Date.parse(now)) {
+        this.db.exec('ROLLBACK');
+        return reject('confirmation_required', 'Confirmação expirada');
+      }
+      if (!input.audioEnabled) {
+        this.db.exec('ROLLBACK');
+        return reject('audio_unavailable', 'Áudio indisponível');
+      }
+
+      // 3) Consumir token e inserir job na mesma transação.
+      const jobId = newJobId();
+      this.db
+        .prepare(
+          `UPDATE memorial_sessions
+           SET confirmation_token_hash = NULL,
+               confirmation_data_hash = NULL,
+               confirmation_data_version = NULL,
+               confirmation_expires_at = NULL,
+               consumed_confirmation_token_hash = ?,
+               consumed_confirmation_data_version = ?,
+               consumed_confirmation_data_hash = ?,
+               consumed_job_id = ?,
+               status = 'generating',
+               updated_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(tokenHash, input.dataVersion, currentDataHash, jobId, now, row.session_id);
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO memorial_jobs (
+              job_id, session_id, data_version, data_hash, idempotency_key,
+              status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'pending_dispatch', ?, ?)`,
+          )
+          .run(jobId, row.session_id, input.dataVersion, currentDataHash, idempotencyKey, now, now);
+      } catch (insertError) {
+        // Corrida impossível dentro de BEGIN IMMEDIATE no mesmo DB, mas a
+        // restrição UNIQUE é a barreira final. Relê o vencedor se ocorrer.
+        const winner = this.db
+          .prepare('SELECT * FROM memorial_jobs WHERE session_id = ? AND idempotency_key = ?')
+          .get(row.session_id, idempotencyKey) as JobRow | undefined;
+        if (!winner) throw insertError;
+        this.db.exec('ROLLBACK');
+        committed = false;
+        return { status: 'existing', job: rowToJob(winner), replayed: true };
+      }
+      this.db.exec('COMMIT');
+      committed = true;
+      const job: MemorialJob = {
+        job_id: jobId,
+        session_id: row.session_id,
+        data_version: input.dataVersion,
+        data_hash: currentDataHash,
+        idempotency_key: idempotencyKey,
+        status: 'pending_dispatch',
+        created_at: now,
+        updated_at: now,
+      };
+      return { status: 'created', job, replayed: false };
+    } catch (error) {
+      if (!committed) {
+        try {
+          this.db.exec('ROLLBACK');
+        } catch {
+          /* transação já encerrada */
+        }
+      }
+      throw error;
+    }
+  }
+
+  markJobDispatched(
+    jobId: string,
+    providerJobId: string,
+    status: 'queued' | 'running' | 'done' | 'failed',
+    now?: string,
+  ): MemorialJob {
+    const timestamp = nowIso(now);
+    const result = this.db
+      .prepare(
+        `UPDATE memorial_jobs
+         SET provider_job_id = ?, status = ?, updated_at = ?
+         WHERE job_id = ?`,
+      )
+      .run(providerJobId, status, timestamp, jobId);
+    if (result.changes === 0) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+    const job = this.getJob(jobId);
+    if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+    return job;
+  }
+
+  getJob(jobId: string): MemorialJob | undefined {
+    const row = this.db.prepare('SELECT * FROM memorial_jobs WHERE job_id = ?').get(jobId) as
+      | JobRow
+      | undefined;
+    return row ? rowToJob(row) : undefined;
+  }
+
+  listJobs(sessionId: string): MemorialJob[] {
+    const rows = this.db
+      .prepare('SELECT * FROM memorial_jobs WHERE session_id = ? ORDER BY created_at')
+      .all(sessionId) as unknown as JobRow[];
+    return rows.map(rowToJob);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private requireSession(sessionId: string, sessionToken: string): SessionRow {
+    const row = this.db.prepare('SELECT * FROM memorial_sessions WHERE session_id = ?').get(sessionId) as
+      | SessionRow
+      | undefined;
+    if (!row || !safeEqual(row.session_token_hash, hashToken(sessionToken))) {
+      throw new ApiError('invalid_session', 'Sessão inválida', 401);
+    }
+    return row;
+  }
+}
+
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function reject(
+  code: 'stale_confirmation' | 'confirmation_mismatch' | 'confirmation_required' | 'audio_unavailable',
+  message: string,
+): BeginGenerationResult {
+  const httpStatus = code === 'audio_unavailable' ? 503 : 409;
+  return { status: 'rejected', error: new ApiError(code, message, httpStatus) };
+}

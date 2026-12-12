@@ -1,7 +1,11 @@
 node_modules
 dist
 dist-ssr
+dist-server
 *.local
+.tmp-tsconfig-probe.json
+.tmp-ts-out
+.tmp-sqlite-probe.mjs
 .env
 .env.*
 .DS_Store
