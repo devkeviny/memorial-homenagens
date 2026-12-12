@@ -20,6 +20,7 @@ test('CT-04 autenticação, persistência SQLite, card e falha fail-closed', asy
   await assert.rejects(service.chat(session.session_id, 'errado', 'Olá'), (e: unknown) => e instanceof ApiError && e.httpStatus === 401);
   const result = await service.chat(session.session_id, session_token, 'Olá');
   assert.equal(result.reply, 'Resposta fiel');
+  assert.deepEqual(result.confirmation_card?.data, data);
   assert.equal(result.confirmation_card?.data_version, 1);
   assert.equal(result.confirmation_card?.data_hash, computeDataHash(data));
   assert.deepEqual(store.listChat(session.session_id, session_token).map((m) => [m.role, m.content]), [['user','Olá'],['assistant','Resposta fiel']]);
@@ -30,6 +31,10 @@ test('CT-04 autenticação, persistência SQLite, card e falha fail-closed', asy
   store.close();
   storeClosed = true;
   const reopened = new SqliteSessionStore(db);
-  assert.equal(reopened.listChat(session.session_id, session_token).length, 2);
+  assert.deepEqual(reopened.listChat(session.session_id, session_token).map(({role, content}) => [role, content]), [['user','Olá'],['assistant','Resposta fiel']]);
+  const persisted = reopened.getSession(session.session_id)!;
+  assert.deepEqual(persisted.data, data);
+  assert.equal(persisted.data_version, 1);
+  assert.equal(computeDataHash(persisted.data!), result.confirmation_card?.data_hash);
   reopened.close();
 });

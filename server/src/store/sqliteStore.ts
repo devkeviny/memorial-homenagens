@@ -65,6 +65,10 @@ CREATE TABLE IF NOT EXISTS memorial_jobs (
   UNIQUE (session_id, idempotency_key)
 );
 
+CREATE TABLE IF NOT EXISTS memorial_chat_progress (
+  session_id TEXT PRIMARY KEY REFERENCES memorial_sessions(session_id),
+  state_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memorial_chat (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL REFERENCES memorial_sessions(session_id),
@@ -225,13 +229,26 @@ export class SqliteSessionStore implements SessionStore {
     return this.db.prepare('SELECT role, content FROM memorial_chat WHERE session_id = ? ORDER BY id').all(sessionId) as Array<{role: 'user' | 'assistant'; content: string}>;
   }
 
-  saveChatTurn(sessionId: string, token: string, version: number, message: string, reply: string, data?: CardData): MemorialSession {
+  getChatProgress(sessionId: string, token: string): Partial<CardData> {
+    this.requireSession(sessionId, token);
+    const current = this.getSession(sessionId)?.data;
+    if (current) return current;
+    const row = this.db.prepare('SELECT state_json FROM memorial_chat_progress WHERE session_id = ?').get(sessionId) as {state_json: string} | undefined;
+    return row ? JSON.parse(row.state_json) as Partial<CardData> : {};
+  }
+
+  saveChatTurn(sessionId: string, token: string, version: number, message: string, reply: string, data?: CardData, progress?: Partial<CardData>, expectedProgress?: Partial<CardData>): MemorialSession {
     if (data) computeDataHash(data);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.requireSession(sessionId, token);
       const session = this.getSession(sessionId)!;
       if (session.data_version !== version) throw new ApiError('version_conflict', 'Versão alterada', 409);
+      if (expectedProgress && JSON.stringify(this.getChatProgress(sessionId, token)) !== JSON.stringify(expectedProgress)) {
+        throw new ApiError('version_conflict', 'Progresso alterado', 409);
+      }
+      if (progress) this.db.prepare(`INSERT INTO memorial_chat_progress (session_id, state_json) VALUES (?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET state_json=excluded.state_json`).run(sessionId, JSON.stringify(progress));
       const insert = this.db.prepare('INSERT INTO memorial_chat (session_id, role, content) VALUES (?, ?, ?)');
       insert.run(sessionId, 'user', message);
       insert.run(sessionId, 'assistant', reply);
