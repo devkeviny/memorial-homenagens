@@ -38,7 +38,7 @@ test('401 limpa credencial; próximo pedido cria nova sessão e expõe code', as
 });
 
 test('operações usam métodos e dados do contrato de cliente', async () => {
-  const { api, calls } = harness([[200, session], [200, { confirmation_token: 'ct' }], [200, {}], [200, { job_id: 'job_1' }], [200, { job_id:'job_1', status:'running', artifact_url:null }], [200, { job_id:'job_1', status:'done', artifact_url:'/api/memorial/artifacts/a_1' }]]);
+  const { api, calls } = harness([[200, session], [200, { confirmation_token: 'ct' }], [200, {}], [200, { job_id: 'job_1' }], [200, { job_id:'job_1', status:'running', artifact_url:null }], [200, { job_id:'job_1', status:'done', artifact_url:'/api/memorial/artifacts/artifact_0123456789abcdef0123456789abcdef' }]]);
   await api.confirm(3);
   await api.patchData({ nome: 'Nome' }, 3);
   await api.generate('ct', 3);
@@ -49,12 +49,23 @@ test('operações usam métodos e dados do contrato de cliente', async () => {
   assert.deepEqual(calls[2].body, { data: { nome: 'Nome' }, data_version: 3 });
   assert.deepEqual(calls[3].body, { session_id: 'sess_test', confirmation_token: 'ct', data_version: 3 });
   assert.equal(pending.artifact_url, null);
-  assert.equal(done.artifact_url, '/api/memorial/artifacts/a_1');
+  assert.equal(done.artifact_url, '/api/memorial/artifacts/artifact_0123456789abcdef0123456789abcdef');
 });
 
-test('URLs de artefato só aceitam rota local estrita, inclusive contra traversal codificado', () => {
-  assert.equal(validateArtifactUrl('/api/memorial/artifacts/mem_art_12'), '/api/memorial/artifacts/mem_art_12');
-  for (const value of ['blob:https://x/id','data:audio/x,x','audio:vinheta','https://x/api/memorial/artifacts/a','//x/api/memorial/artifacts/a','/api/memorial/artifacts/../private','/api/memorial/artifacts/%2e%2e','/api/memorial/artifacts/a?token=x']) assert.throws(() => validateArtifactUrl(value));
+test('URLs de artefato aceitam apenas IDs canônicos locais', () => {
+  const path = '/api/memorial/artifacts/artifact_0123456789abcdef0123456789abcdef';
+  assert.equal(validateArtifactUrl(path), path);
+  for (const value of ['blob:https://x/id','data:audio/x,x','audio:vinheta','https://x/api/memorial/artifacts/a','//x/api/memorial/artifacts/a','/api/memorial/artifacts/../private','/api/memorial/artifacts/%2e%2e','/api/memorial/artifacts/a?token=x','/api/memorial/artifacts/a_1','/api/memorial/artifacts/artifact_0123456789ABCDEF0123456789abcdef']) assert.throws(() => validateArtifactUrl(value));
+});
+
+test('falha ao remover storage não restaura token rejeitado na nova instância', async () => {
+  const stale = JSON.stringify(session);
+  const broken = { getItem() { return stale; }, setItem() { throw Error('blocked'); }, removeItem() { throw Error('blocked'); } };
+  const first = harness([[401, {error:{code:'invalid_session'}}]], broken);
+  await assert.rejects(first.api.getState(), e => e.code === 'invalid_session');
+  const second = harness([[200, {session_id:'sess_new',session_token:'new-token'}], [200, {state:'collecting'}]], broken);
+  await second.api.getState();
+  assert.equal(second.calls[0].url, '/api/memorial/sessions');
 });
 
 test('envelope parcial e indisponibilidade não criam artefato falso', async () => {

@@ -15,10 +15,12 @@ interface Options { baseUrl?: string; fetcher?: FetchLike; storage?: StorageLike
 interface Session { session_id: string; session_token: string }
 export interface MemorialJob { job_id: string; status: string; artifact_url: string | null; [key: string]: unknown }
 const STORAGE_KEY = 'memorial_api_session';
+// Não reutiliza uma credencial rejeitada se o storage não permitir sua remoção.
+const rejectedSessions = new WeakMap<StorageLike, Set<string>>();
 
 /** Aceita apenas o formato de identificador emitido pela rota de artefatos. */
 export function validateArtifactUrl(value: unknown): string {
-  if (typeof value !== 'string' || !/^\/api\/memorial\/artifacts\/[a-z0-9_]+$/.test(value)) {
+  if (typeof value !== 'string' || !/^\/api\/memorial\/artifacts\/artifact_[0-9a-f]{32}$/.test(value)) {
     throw new MemorialApiError('invalid_artifact_url', 0, 'Endereço de artefato inválido');
   }
   return value;
@@ -45,12 +47,17 @@ export class MemorialApi {
     try {
       const saved = this.storage?.getItem(STORAGE_KEY);
       const parsed: unknown = saved ? JSON.parse(saved) : undefined;
-      if (validSession(parsed)) this.session = parsed;
+      if (validSession(parsed) && !(this.storage && rejectedSessions.get(this.storage)?.has(parsed.session_token))) this.session = parsed;
     } catch { /* fallback em memória */ }
   }
 
   private clearSession(expected?: Session): void {
     if (expected && this.session !== expected) return;
+    if (expected && this.storage) {
+      const rejected = rejectedSessions.get(this.storage) ?? new Set<string>();
+      rejected.add(expected.session_token);
+      rejectedSessions.set(this.storage, rejected);
+    }
     this.session = undefined;
     try { this.storage?.removeItem(STORAGE_KEY); } catch { /* fallback em memória */ }
   }
