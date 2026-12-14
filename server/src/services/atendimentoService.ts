@@ -1,5 +1,6 @@
-import { ApiError, buildCard, validateCardData, type CardData } from '../types.js';
+import { ApiError, buildCard, validateCardData, type CardData, type VoiceCatalog } from '../types.js';
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
+import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 
 export interface AtendimentoPort { respond(message: string): Promise<unknown> }
 export class FakeAtendimentoAdapter implements AtendimentoPort {
@@ -8,7 +9,11 @@ export class FakeAtendimentoAdapter implements AtendimentoPort {
 }
 
 export class AtendimentoService {
-  constructor(private readonly store: SqliteSessionStore, private readonly port: AtendimentoPort) {}
+  constructor(
+    private readonly store: SqliteSessionStore,
+    private readonly port: AtendimentoPort,
+    private readonly catalog: VoiceCatalog = new MemoryVoiceCatalog(),
+  ) {}
   async chat(sessionId: string, token: string, message: string) {
     if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);
@@ -26,11 +31,64 @@ export class AtendimentoService {
       if (obj.state !== undefined) {
         if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new Error('state');
         const state = obj.state as Record<string, unknown>;
-        const fields = ['nome','nascimento','falecimento','cidade','velorio','sepultamento','mensagem','voz'];
-        if (Object.keys(state).some((key) => !fields.includes(key) || typeof state[key] !== 'string' || !(state[key] as string).trim())) throw new Error('state');
-        progress = { ...previous, ...state };
-        if (fields.every((key) => typeof (progress as Record<string, unknown>)[key] === 'string')) {
-          validateCardData(progress); data = progress;
+        const fields = [
+          'nome',
+          'nascimento',
+          'falecimento',
+          'cidade',
+          'velorio',
+          'sepultamento',
+          'mensagem',
+          'voz',
+          'voice_profile_id',
+          'voice_revision',
+          'engine',
+        ];
+        const allowed = (key: string, value: unknown): boolean => {
+          if (!fields.includes(key)) return false;
+          if (key === 'voice_revision') {
+            return (typeof value === 'string' && value.trim() !== '') || (typeof value === 'number' && Number.isInteger(value) && value > 0);
+          }
+          return typeof value === 'string' && value.trim() !== '';
+        };
+        if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new Error('state');
+        progress = { ...previous, ...state } as Partial<CardData>;
+        if (typeof progress.voice_revision === 'string') {
+          const parsed = Number(progress.voice_revision);
+          if (!Number.isInteger(parsed) || parsed < 1) throw new Error('state');
+          progress.voice_revision = parsed;
+        }
+        const baseFields = [
+          'nome',
+          'nascimento',
+          'falecimento',
+          'cidade',
+          'velorio',
+          'sepultamento',
+          'mensagem',
+          'voz',
+        ];
+        const hasVoiceFields = Boolean(
+          progress.voice_profile_id || progress.voice_revision !== undefined || progress.engine,
+        );
+        const catalogEmpty = !this.catalog.hasHomologatedVoices();
+        const completeVoiceSelection =
+          Boolean(
+            progress.voice_profile_id &&
+              progress.engine &&
+              typeof progress.voice_revision === 'number' &&
+              Number.isInteger(progress.voice_revision) &&
+              progress.voice_revision > 0,
+          );
+        // Campos base são obrigatórios; os três campos de voz são todos ou nenhum.
+        // Sem catálogo homologado, PT-BR padrão é explícito (sem voice_id inventado).
+        const complete =
+          baseFields.every((key) => typeof (progress as Record<string, unknown>)[key] === 'string' && String((progress as Record<string, unknown>)[key]).trim() !== '') &&
+          (hasVoiceFields ? completeVoiceSelection : catalogEmpty);
+        if (complete) {
+          validateCardData(progress);
+          assertVoiceSelectable(progress, this.catalog, 'write');
+          data = progress;
         }
       }
     } catch {

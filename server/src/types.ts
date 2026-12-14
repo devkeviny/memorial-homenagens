@@ -3,6 +3,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 export type SessionStatus = 'collecting' | 'awaiting_confirmation' | 'confirmed' | 'generating' | 'done';
 export type JobStatus = 'pending_dispatch' | 'queued' | 'running' | 'done' | 'failed';
 
+/** Motor de síntese permitido no escopo R3. Fish fica bloqueado por decisão R3/F4. */
+export type VoiceEngine = 'omnivoice';
+
 export interface CardData {
   nome: string;
   nascimento: string;
@@ -11,7 +14,12 @@ export interface CardData {
   velorio: string;
   sepultamento: string;
   mensagem: string;
+  /** Legado: rótulo da voz para sessões anteriores. R3 cobra a combinação explícita abaixo. */
   voz: string;
+  /** Modo padrão PT-BR: nenhum voice_id é inventado. */
+  voice_profile_id?: string;
+  voice_revision?: number;
+  engine?: VoiceEngine;
 }
 
 export interface CardAction {
@@ -81,6 +89,9 @@ export interface MemorialJob {
 export type ApiErrorCode =
   | 'invalid_data'
   | 'invalid_session'
+  | 'forbidden'
+  | 'method_not_allowed'
+  | 'not_found'
   | 'version_conflict'
   | 'incomplete_data'
   | 'stale_version'
@@ -108,7 +119,65 @@ export class ApiError extends Error {
 
 const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
 const VOICE_RE = /^voz-solene-(masculina|feminina)$/;
+const VOICE_ENGINES: readonly VoiceEngine[] = ['omnivoice'];
 export const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
+
+export type VoiceSelection =
+  | { mode: 'default_pt_br' }
+  | { mode: 'catalog'; voice_profile_id: string; voice_revision: number; engine: VoiceEngine };
+
+export type VoiceCatalogStatus = 'pendente' | 'homologado' | 'revogado';
+
+export interface VoiceProfile {
+  voice_profile_id: string;
+  label: string;
+  voice_revision: number;
+  engine: VoiceEngine;
+  status: VoiceCatalogStatus;
+}
+
+export interface PublicVoice {
+  voice_profile_id: string;
+  label: string;
+  voice_revision: number;
+  engine: VoiceEngine;
+}
+
+export interface VoiceCatalog {
+  listPublicVoices(): PublicVoice[];
+  getVoice(voiceProfileId: string): VoiceProfile | undefined;
+  hasHomologatedVoices(): boolean;
+}
+
+/**
+ * Modo explícito do card. Sem `voice_profile_id`/revisão/motor, o modo é PT-BR padrão
+ * (não se inventa um voice_id). Com qualquer um dos três, todos são obrigatórios e o
+ * resultado é uma seleção de catálogo.
+ */
+export function resolveVoiceSelection(data: CardData): VoiceSelection {
+  const profile = data.voice_profile_id;
+  const revision = data.voice_revision;
+  const engine = data.engine;
+  const hasProfile = profile !== undefined && profile !== null;
+  const hasRevision = revision !== undefined && revision !== null;
+  const hasEngine = engine !== undefined && engine !== null;
+  if (!hasProfile && !hasRevision && !hasEngine) return { mode: 'default_pt_br' };
+  if (!hasProfile || !hasRevision || !hasEngine) {
+    throw new ApiError('invalid_data', 'Seleção de voz incompleta: voice_profile_id, voice_revision e engine devem ser fornecidos juntos', 422);
+  }
+  if (!Number.isInteger(revision) || (revision as number) < 1) {
+    throw new ApiError('invalid_data', 'voice_revision deve ser inteiro >= 1', 422);
+  }
+  if (!VOICE_ENGINES.includes(engine as VoiceEngine)) {
+    throw new ApiError('invalid_data', 'engine de voz não suportado', 422);
+  }
+  return {
+    mode: 'catalog',
+    voice_profile_id: profile,
+    voice_revision: revision,
+    engine,
+  };
+}
 
 function toEpochDay(value: string): number {
   const [day, month, year] = value.split('/').map(Number);
@@ -197,6 +266,9 @@ export function validateCardData(data: unknown): asserts data is CardData {
   if (!VOICE_RE.test(record.voz as string)) {
     throw new ApiError('invalid_data', 'voz deve ser voz-solene-masculina ou voz-solene-feminina', 422);
   }
+  // Valida a combinação explícita de voz (modo padrão ou catálogo). Sem catálogo,
+  // o atendimento/serviço decide se o modo padrão é permitido; aqui só a forma.
+  resolveVoiceSelection(data as CardData);
 }
 
 export function computeDataHash(data: CardData): string {

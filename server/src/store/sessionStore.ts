@@ -1,3 +1,5 @@
+import type { CardData } from '../types.js';
+
 export interface CreateSessionResult {
   session: import('../types.js').MemorialSession;
   session_token: string;
@@ -30,6 +32,12 @@ export interface CreateJobTxInput {
   confirmationToken: string;
   audioEnabled: boolean;
   now?: string;
+  /**
+   * Callback executado dentro da mesma transação/imutável estado, antes de consumir
+   * a confirmação e inserir o job. Serve para revalidar voz (homologada, combinação
+   * perfil+revisão+motor) sem abrir nova janela entre validação e escrita.
+   */
+  beforeCommit?: (data: CardData) => void;
 }
 
 export interface SessionStore {
@@ -37,6 +45,8 @@ export interface SessionStore {
   createSession(now?: string): CreateSessionResult;
   getSession(sessionId: string): import('../types.js').MemorialSession | undefined;
   authenticate(sessionId: string, sessionToken: string): boolean;
+  /** Lookup por hash de token (Bearer opaco); não expõe hash. */
+  findSessionByToken(tokenHash: string): import('../types.js').MemorialSession | undefined;
   updateCardData(
     sessionId: string,
     sessionToken: string,

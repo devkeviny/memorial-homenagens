@@ -65,6 +65,13 @@ export class MemorySessionStore implements SessionStore {
     return safeEqual(session.session_token_hash, hashToken(sessionToken));
   }
 
+  findSessionByToken(tokenHash: string): MemorialSession | undefined {
+    for (const session of this.sessions.values()) {
+      if (safeEqual(session.session_token_hash, tokenHash)) return cloneSession(session);
+    }
+    return undefined;
+  }
+
   updateCardData(
     sessionId: string,
     sessionToken: string,
@@ -167,6 +174,7 @@ export class MemorySessionStore implements SessionStore {
     if (!input.audioEnabled) {
       return reject('audio_unavailable', 'Áudio indisponível');
     }
+    if (input.beforeCommit) input.beforeCommit(session.data);
 
     // Bloco atômico de criação + consumo (síncrono no Memory, transação no SQLite).
     const job: MemorialJob = {

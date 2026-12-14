@@ -7,6 +7,8 @@ import {
 } from '../types.js';
 import type { JobPort } from '../jobs/jobPort.js';
 import type { SessionStore } from '../store/sessionStore.js';
+import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
+import type { VoiceCatalog } from '../types.js';
 
 export interface GenerateInput {
   sessionId: string;
@@ -34,6 +36,7 @@ export class VinhetaService {
   constructor(
     private readonly store: SessionStore,
     private readonly jobPort: JobPort,
+    private readonly catalog: VoiceCatalog = new MemoryVoiceCatalog(),
   ) {}
 
   async generate(input: GenerateInput): Promise<GenerateAccepted> {
@@ -56,6 +59,14 @@ export class VinhetaService {
       return this.accepted(existing, true);
     }
 
+    // 2) Áudio indisponível/flag off: 503 antes de consumir confirmação ou criar job.
+    if (!input.audioEnabled || !this.jobPort.isAvailable()) {
+      throw new ApiError('audio_unavailable', 'Áudio indisponível', 503);
+    }
+
+    // 3) Voz precisa ser homologada na combinação exata (mesma transação no store).
+    assertVoiceSelectable(session.data, this.catalog, 'generate');
+
     if (!session.confirmation_token_hash || !session.confirmation_data_hash) {
       throw new ApiError('confirmation_required', 'Confirmação obrigatória', 409);
     }
@@ -75,6 +86,7 @@ export class VinhetaService {
       confirmationToken: input.confirmationToken,
       audioEnabled: input.audioEnabled && this.jobPort.isAvailable(),
       now: input.now,
+      beforeCommit: (data) => assertVoiceSelectable(data, this.catalog, 'generate'),
     });
 
     if (result.status === 'rejected') throw result.error;

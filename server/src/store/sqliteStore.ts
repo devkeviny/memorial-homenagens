@@ -232,6 +232,13 @@ export class SqliteSessionStore implements SessionStore {
     return safeEqual(row.session_token_hash, hashToken(sessionToken));
   }
 
+  findSessionByToken(tokenHash: string): MemorialSession | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM memorial_sessions WHERE session_token_hash = ?')
+      .get(tokenHash) as SessionRow | undefined;
+    return row ? rowToSession(row) : undefined;
+  }
+
   listChat(sessionId: string, token: string): Array<{role: 'user' | 'assistant'; content: string}> {
     this.requireSession(sessionId, token);
     return this.db.prepare('SELECT role, content FROM memorial_chat WHERE session_id = ? ORDER BY id').all(sessionId) as Array<{role: 'user' | 'assistant'; content: string}>;
@@ -460,6 +467,7 @@ export class SqliteSessionStore implements SessionStore {
         this.db.exec('ROLLBACK');
         return reject('audio_unavailable', 'Áudio indisponível');
       }
+      if (input.beforeCommit) input.beforeCommit(currentData);
 
       // 3) Consumir token e inserir job na mesma transação.
       const jobId = newJobId();

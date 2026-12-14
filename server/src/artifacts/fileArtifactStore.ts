@@ -64,4 +64,8 @@ export class FileArtifactStore {
     if (!meta) return undefined;
     return { artifactId: meta.artifact_id, bytes: readFileSync(this.getPath(meta.artifact_id)), contentType: meta.content_type };
   }
+
+  getMetadata(id: string): ArtifactMetadata | undefined {
+    return this.metadata.getArtifact(this.canonicalId(id));
+  }
 }
