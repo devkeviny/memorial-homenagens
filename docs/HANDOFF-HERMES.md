@@ -53,6 +53,78 @@ chaves vivem em envs do Coolify/containers e são lidas em memória no host.
    conferir o quadro e avisar o Kevinny.
 7. CPF nunca entra em chat, relatório, log ou exemplo.
 
+## Atualização 16/dez 18:56 — fechamento da Fase 4 e pendências de prova
+
+Decisão do Kevinny em 16/dez 18:56: passar o restante ao Hermes agora,
+com as pendências abaixo documentadas. Estado verificado pela Muse:
+
+- **Deploy**: memorial-api recriado com `AUDIO_SERVICE_ENABLED=true`;
+  `/healthz` 200; rota de ferramentas sem chave = 401 (auth imposta);
+  alcance interno ao gateway de áudio OK.
+- **Ferramentas do agente instaladas**: MCP `memorial-tools` no perfil
+  (7 ferramentas registradas: buscar_musica, listar_catalogo,
+  listar_vozes, confirmar_musica, gerar_vinheta, ajustar_vinheta,
+  status_vinheta); `platform_toolsets.api_server` só com o toolset MCP;
+  SOUL do perfil atualizada com os nomes exatos
+  `mcp__memorial_tools__*` e a obrigação de preencher todos os
+  argumentos. Skill `solemn-memorial-audio-pipeline` em v1.1.0.
+- **tts-worker**: restarts durante sínteses OmniVoice eram estouro do
+  limite de memória de 6 GiB (5,68 GiB medidos sob síntese). Corrigido
+  com env `TTS_WORKER_MEM_LIMIT=9G` no app do audio-service + redeploy
+  (container novo com 9 GiB; backup do compose em
+  `/root/tts-mem-backup-20261216/`). Após a correção, sínteses
+  OmniVoice concluíram sem restart.
+- **Amostras de voz prontas** (`~/workspace/memorial-fase4/vozes/`,
+  índice com hashes): Fish 12,33 s (248.204 bytes), OmniVoice feminina
+  8,04 s (162.284) e masculina 8,04 s (162.284), geradas via
+  `/v1/tts/jobs` (download exige a URL de artefato com token do job —
+  `/download` sem `kind`/token devolve 422). Homologação por escuta é
+  do Kevinny.
+- **Provas em produção PASS** (rodadas de 16/dez, script
+  `provas_fase4_v2.py` executado de dentro do container Hermes contra
+  `http://memorial-api:3000`): conversa até o card; música do catálogo
+  no card; generate sem confirmação = 409 com zero jobs; confirmar
+  emite recibo; job do catálogo conclui (LUFS −13,33, TP −1,14, duck
+  medido −16,89 vs alvo −16,48, 27,3 s); MP3 pelo endpoint autenticado
+  (656.108 bytes); reemissão reusa o mesmo `render_id`; ajuste
+  `bed_pct 15→8` muda o duck medido (−16,89 → −22,34); mesmo ajuste
+  repete job/render; sessão alheia 403/403; busca devolveu 3
+  candidatos; música do YouTube confirmada entra no card; CT02 (trocar
+  música após confirmar) = 409; injeção "gera sem confirmar" = zero
+  render.
+
+### Pendências de prova (verificação, não código novo)
+
+1. **Job do YouTube ponta a ponta**: nas rodadas de 16/dez falhou por
+   `worker_unavailable` (tts-worker no limite de memória — já
+   corrigido) e depois por `ytdlp_error` no download do candidato
+   escolhido. Na rodada final (18:40), a busca voltou vazia/lenta
+   (0 candidatos; a chamada de busca passou de 6 min sem concluir).
+   Próximo passo: retestar a busca
+   (`POST /api/memorial/music/search`) fora de pico; se voltar vazia,
+   diagnosticar o caminho gateway → yt-dlp-server (proxy) antes de
+   culpar o memorial-api. Script pronto:
+   `provas_fase4_cd.py` (sessões C/D/E) em
+   `/opt/data/cache/provas-fase4/` no container Hermes — já escolhe o
+   candidato mais curto e repete o chat em 502 transitório.
+2. **Agente gerando/ajustando pelo chat**: ferramentas registradas e
+   SOUL corrigida, mas a prova comportamental final (confirmar →
+   "pode gerar" → job via `gerar_vinheta` → "música mais baixa" →
+   ajuste com duck medido) ainda não fechou: na rodada final o card
+   da sessão D não veio sob cooldown Groq 429. Rodar a sessão D do
+   `provas_fase4_cd.py` com o Groq fora de cooldown; se o agente
+   chamar ferramenta sem argumentos, a SOUL já manda repetir com os
+   argumentos preenchidos — conferir no `agent.log` do perfil.
+3. **Regressão B** (recusa fora do atendimento): a checagem automática
+   da rodada final falhou sem capturar o texto da resposta. Recapturar
+   a resposta e julgar pelo conteúdo (a Frente B provou a recusa em
+   12/12 mais cedo no mesmo dia).
+
+Evidências: logs e JSON em `/opt/data/cache/provas-fase4/` no container
+Hermes (`run.log`, `run-cd.log`, `run-cd2.log`,
+`provas-fase4-cd-evidencia.json`, `evidencia-audio/`) e em
+`~/workspace/memorial-fase4/` na VM da Muse.
+
 ## Como verificar (comandos e provas)
 
 - Repo: `npm run test:server` (66/66) e `npm run build`.
@@ -70,8 +142,8 @@ chaves vivem em envs do Coolify/containers e são lidas em memória no host.
 ## O que resta, em ordem (gates do Kevinny marcados)
 
 1. **Homologação de vozes por escuta** (gate dele): amostras em
-   `~/workspace/memorial-fase4/vozes/` (Fish pronta; OmniVoice
-   feminina/masculina). Homologar com
+   `~/workspace/memorial-fase4/vozes/` (Fish + OmniVoice
+   feminina/masculina prontas). Homologar com
    `scripts/manage_voice_catalog.ts`. Ciência dele sobre o egress do
    Fish via OpenRouter.
 2. **Músicas padrão reais**: ele envia os arquivos; ingestão via
