@@ -123,6 +123,32 @@ test('T3.3 serviço: envelope completo monta card; campo extra = 502 sem gravar'
   assert.equal(store.listJobs(session.session_id).length, 0);
 });
 
+test('T3.3 serviço: voz em linguagem natural normaliza; dado inválido salva turno sem card', async (t) => {
+  let mode: 'voz-natural' | 'data-invalida' = 'voz-natural';
+  const mock = await startMockGateway((_req, res) => {
+    if (mode === 'voz-natural') {
+      completion(res, { reply: 'Resumo', state: { ...fullData, voz: 'solene feminina' } });
+    } else {
+      completion(res, { reply: 'Confere a data?', state: { ...fullData, nascimento: '1950-01-01' } });
+    }
+  });
+  t.after(() => mock.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const adapter = new ProfileAtendimentoAdapter({ baseUrl: mock.baseUrl, apiKey: TEST_KEY });
+  const service = new AtendimentoService(store, adapter);
+  const { session, session_token } = store.createSession();
+  const r1 = await service.chat(session.session_id, session_token, 'dados completos');
+  assert.equal(r1.confirmation_card?.data.voz, 'voz-solene-feminina');
+  mode = 'data-invalida';
+  const { session: s2, session_token: tok2 } = store.createSession();
+  const r2 = await service.chat(s2.session_id, tok2, 'dados com data errada');
+  assert.equal(r2.reply, 'Confere a data?');
+  assert.equal(r2.confirmation_card, undefined);
+  assert.equal(store.listChat(s2.session_id, tok2).length, 2);
+  assert.equal(store.listJobs(s2.session_id).length, 0);
+});
+
 test('T3.3 session_reset: id novo sinaliza e o turno seguinte reenvia o progresso', async (t) => {
   const mock = await startMockGateway((req, res, call) => {
     if (call === 1) completion(res, { reply: 'Primeiro', state: { nome: 'Ana' } }, 'memorial-sess-9');

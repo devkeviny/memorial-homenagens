@@ -64,6 +64,20 @@ export class AtendimentoService {
         };
         if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new Error('state');
         progress = { ...previous, ...state } as Partial<CardData>;
+        // Normalização determinística da voz: o modelo pode devolver a
+        // preferência em linguagem natural ("solene feminina"); o contrato
+        // do card exige o valor canônico. Sinônimos inequívocos são mapeados;
+        // qualquer outro valor segue para a validação (sem inventar voz).
+        if (typeof progress.voz === 'string') {
+          const voz = progress.voz.trim().toLowerCase();
+          if (voz === 'voz-solene-feminina' || voz === 'voz-solene-masculina') {
+            progress.voz = voz;
+          } else if (/\b(feminina|mulher)\b/.test(voz)) {
+            progress.voz = 'voz-solene-feminina';
+          } else if (/\b(masculina|homem)\b/.test(voz)) {
+            progress.voz = 'voz-solene-masculina';
+          }
+        }
         if (typeof progress.voice_revision === 'string') {
           const parsed = Number(progress.voice_revision);
           if (!Number.isInteger(parsed) || parsed < 1) throw new Error('state');
@@ -97,9 +111,16 @@ export class AtendimentoService {
           baseFields.every((key) => typeof (progress as Record<string, unknown>)[key] === 'string' && String((progress as Record<string, unknown>)[key]).trim() !== '') &&
           (hasVoiceFields ? completeVoiceSelection : catalogEmpty);
         if (complete) {
-          validateCardData(progress);
-          assertVoiceSelectable(progress, this.catalog, 'write');
-          data = progress;
+          try {
+            validateCardData(progress);
+            assertVoiceSelectable(progress, this.catalog, 'write');
+            data = progress;
+          } catch (error) {
+            // Dado completo mas inválido (ex.: data fora do formato): o turno
+            // é salvo sem card e a conversa continua — o agente corrige no
+            // próximo turno. Virar 502 aqui descartaria a conversa inteira.
+            if (!(error instanceof ApiError) || error.code !== 'invalid_data') throw error;
+          }
         }
       }
     } catch {
