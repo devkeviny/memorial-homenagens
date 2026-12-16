@@ -3,6 +3,7 @@ import { createMemorialRuntime, createMemorialServer, type MemorialRuntime } fro
 import { SqliteSessionStore } from './store/sqliteStore.js';
 import { SqliteVoiceCatalog } from './catalog/sqliteVoiceCatalog.js';
 import { DisabledJobPort } from './jobs/jobPort.js';
+import { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
 import { ProfileAtendimentoAdapter } from './adapters/profileAtendimento.js';
 
 async function main(): Promise<void> {
@@ -12,10 +13,6 @@ async function main(): Promise<void> {
       'produção exige MEMORIAL_GATEWAY_URL/MEMORIAL_GATEWAY_API_KEY (F3/T3.3); falha fechado sem atendimento real',
     );
   }
-  if (config.audio.enabled) {
-    throw new ConfigError('cliente de áudio real é a Fase 4; AUDIO_SERVICE_ENABLED deve ser false');
-  }
-
   const dbPath = process.env.MEMORIAL_DB_PATH ?? './data/memorial.db';
   const store = new SqliteSessionStore(dbPath);
   const catalog = new SqliteVoiceCatalog(dbPath);
@@ -26,15 +23,30 @@ async function main(): Promise<void> {
         profile: config.gateway.profile,
       })
     : undefined;
+  // Fase 4: áudio real ligado somente com a configuração completa
+  // (loadConfig já falhou fechado se algo faltar). Sem áudio, a porta
+  // segue desabilitada e o generate responde 503 sem consumir confirmação.
+  const audioAdapter = config.audio.enabled
+    ? new AudioServiceJobAdapter({
+        baseUrl: config.audio.serviceUrl as string,
+        apiKey: config.audio.apiKey as string,
+        confirmationKey: config.audio.confirmationKey as string,
+        presetId: config.audio.presetId,
+      })
+    : undefined;
+
   const runtime: MemorialRuntime = createMemorialRuntime({
     store,
     catalog,
-    jobPort: new DisabledJobPort(),
+    jobPort: audioAdapter ?? new DisabledJobPort(),
+    audioAdapter,
+    toolsKey: config.audio.toolsKey,
     atendimento,
-    audioEnabled: false,
+    audioEnabled: config.audio.enabled,
     artifactDir: process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts',
     nodeEnv: config.nodeEnv,
   });
+  if (config.audio.enabled) runtime.poller.start();
 
   const port = Number(process.env.PORT ?? 3000);
   const server = createMemorialServer(runtime);
@@ -45,7 +57,7 @@ async function main(): Promise<void> {
       resolve();
     });
   });
-  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: false, catalog: 'sqlite', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
+  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: config.audio.enabled, catalog: 'sqlite', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
 
   const shutdown = (signal: string) => {
     console.log(JSON.stringify({ event: 'memorial_runtime_shutdown', signal }));

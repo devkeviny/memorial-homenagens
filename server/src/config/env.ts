@@ -7,6 +7,11 @@ export interface AppConfig {
     readonly enabled: boolean;
     readonly serviceUrl?: string;
     readonly apiKey?: string;
+    /** HMAC dos recibos confirm_generate (mesma chave do gateway). */
+    readonly confirmationKey?: string;
+    /** Chave escopada das ferramentas internas do agente (MCP). */
+    readonly toolsKey?: string;
+    readonly presetId?: string;
   };
   /** Gateway Hermes do atendimento (F3/T3.3); ausente fora de produção. */
   readonly gateway?: {
@@ -58,9 +63,15 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
 
   let serviceUrl: string | undefined;
   let apiKey: string | undefined;
+  let confirmationKey: string | undefined;
+  let toolsKey: string | undefined;
+  let presetId: string | undefined;
   if (audioEnabled) {
     serviceUrl = required(env, 'AUDIO_SERVICE_URL');
     apiKey = required(env, 'AUDIO_SERVICE_API_KEY');
+    confirmationKey = required(env, 'VINHETA_CONFIRMATION_KEY');
+    toolsKey = required(env, 'MEMORIAL_TOOLS_KEY');
+    presetId = env.MEMORIAL_PRESET_ID?.trim() || 'velorio';
     let parsed: URL;
     try {
       parsed = new URL(serviceUrl);
@@ -69,6 +80,15 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
     }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       throw new ConfigError('AUDIO_SERVICE_URL deve usar http ou https');
+    }
+    if (confirmationKey.length < 32) {
+      throw new ConfigError('VINHETA_CONFIRMATION_KEY deve ter ao menos 32 caracteres');
+    }
+    if (confirmationKey === apiKey) {
+      throw new ConfigError('VINHETA_CONFIRMATION_KEY deve ser distinta de AUDIO_SERVICE_API_KEY');
+    }
+    if (toolsKey.length < 32) {
+      throw new ConfigError('MEMORIAL_TOOLS_KEY deve ter ao menos 32 caracteres');
     }
   }
 
@@ -106,7 +126,7 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
   return {
     nodeEnv,
     sessionSecret,
-    audio: { enabled: audioEnabled, serviceUrl, apiKey },
+    audio: { enabled: audioEnabled, serviceUrl, apiKey, confirmationKey, toolsKey, presetId },
     gateway,
   };
 }

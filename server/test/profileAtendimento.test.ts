@@ -189,7 +189,7 @@ test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo
         res.end('{}');
       } else completion(res, { reply: 'ok' });
     } else if (mode === 'slow') {
-      setTimeout(() => completion(res, { reply: 'tarde' }), 300);
+      setTimeout(() => completion(res, { reply: 'tarde' }), 1500);
     } else {
       completion(res, 'isto não é json');
     }
@@ -198,7 +198,9 @@ test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo
   const adapter = new ProfileAtendimentoAdapter({
     baseUrl: mock.baseUrl,
     apiKey: TEST_KEY,
-    readTimeoutMs: 60,
+    // Margem larga: sob carga paralela da suíte, 60ms fazia até o 401
+    // estourar o timeout e quebrar a contagem de retries (flake).
+    readTimeoutMs: 400,
     retryDelayMs: 1,
   });
   await assert.rejects(adapter.respond('oi', { sessionId: 's1' }), AtendimentoGatewayError);

@@ -9,6 +9,8 @@ export type ConfirmResult =
   | {
       status: 'confirmed';
       confirmation_token: string;
+      /** Recibo público da confirmação (o agente o apresenta à ferramenta). */
+      receipt_id: string;
       data_version: number;
       data_hash: string;
       confirmed_at: string;
@@ -29,7 +31,17 @@ export interface CreateJobTxInput {
   sessionId: string;
   sessionToken: string;
   dataVersion: number;
-  confirmationToken: string;
+  /**
+   * Caminho do visitante (clique no card): token bruto da confirmação.
+   * Exatamente um entre confirmationToken e receiptId.
+   */
+  confirmationToken?: string;
+  /**
+   * Caminho do agente (ferramenta gerar_vinheta): recibo público emitido
+   * na confirmação. A trava é a mesma — hash/versão/expiração conferem
+   * dentro da transação; só muda a credencial apresentada.
+   */
+  receiptId?: string;
   audioEnabled: boolean;
   now?: string;
   /**
@@ -77,5 +89,46 @@ export interface SessionStore {
   ): import('../types.js').MemorialJob;
   getJob(jobId: string, sessionToken?: string): import('../types.js').MemorialJob | undefined;
   listJobs(sessionId: string): import('../types.js').MemorialJob[];
+  /** Sessão dona de um recibo de confirmação ativo (caminho das ferramentas). */
+  findSessionByReceipt(receiptId: string): import('../types.js').MemorialSession | undefined;
+  /**
+   * Grava a música confirmada: com card completo, versiona e invalida a
+   * confirmação anterior (CT02); sem card, entra no progresso da conversa.
+   */
+  setMusicSelection(
+    sessionId: string,
+    sessionToken: string,
+    musica: import('../types.js').MusicSelection | null,
+    now?: string,
+  ): { session: import('../types.js').MemorialSession; versioned: boolean };
+  /** Mesmo efeito sem token de sessão (caminho interno das ferramentas). */
+  setMusicSelectionBySession(
+    sessionId: string,
+    musica: import('../types.js').MusicSelection | null,
+    now?: string,
+  ): { session: import('../types.js').MemorialSession; versioned: boolean };
+  /**
+   * Job de ajuste de apresentação sobre um job concluído da mesma sessão.
+   * Idempotente por (job original + overrides canônicos).
+   */
+  createAdjustmentJob(input: {
+    sessionId: string;
+    sourceJobId: string;
+    overrides: Record<string, number>;
+    now?: string;
+  }): BeginGenerationResult;
+  /** Jobs que o poller precisa acompanhar (pending_dispatch/queued/running). */
+  listActiveJobs(): import('../types.js').MemorialJob[];
+  completeJob(
+    jobId: string,
+    input: {
+      artifacts: import('../types.js').JobArtifact[];
+      renderId?: string;
+      engineUsed?: string;
+      metrics?: Record<string, unknown>;
+      now?: string;
+    },
+  ): import('../types.js').MemorialJob;
+  failJob(jobId: string, errorCode: string, now?: string): import('../types.js').MemorialJob;
   close(): void;
 }

@@ -7,6 +7,10 @@ export interface AtendimentoContext {
   sessionId: string;
   /** Progresso já coletado e persistido (fonte da verdade do memorial-api). */
   progress?: Partial<CardData>;
+  /** Recibo da confirmação ativa (Fase 4): habilita a ferramenta gerar_vinheta. */
+  receiptId?: string;
+  /** Último job da sessão (para status/ajustes conversando). */
+  lastJob?: { job_id: string; status: string; render_id?: string };
 }
 
 export interface AtendimentoPort {
@@ -30,11 +34,26 @@ export class AtendimentoService {
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);
     const before = this.store.getSession(sessionId)!;
     const previous = this.store.getChatProgress(sessionId, token);
+    const jobs = this.store.listJobs(sessionId);
+    const lastJobRow = jobs[jobs.length - 1];
+    const receiptActive =
+      before.confirmation_receipt_id &&
+      before.confirmation_expires_at &&
+      Date.parse(before.confirmation_expires_at) > Date.now()
+        ? before.confirmation_receipt_id
+        : undefined;
     let progress: Partial<CardData> = previous;
     let reply: string;
     let data: CardData | undefined;
     try {
-      const raw = await this.port.respond(message, { sessionId, progress: previous });
+      const raw = await this.port.respond(message, {
+        sessionId,
+        progress: previous,
+        receiptId: receiptActive,
+        lastJob: lastJobRow
+          ? { job_id: lastJobRow.job_id, status: lastJobRow.status, render_id: lastJobRow.render_id }
+          : undefined,
+      });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
       const obj = raw as Record<string, unknown>;
       if (Object.keys(obj).some((k) => !['reply', 'state'].includes(k)) || typeof obj.reply !== 'string' || !obj.reply.trim()) throw new Error('envelope');
@@ -54,16 +73,24 @@ export class AtendimentoService {
           'voice_profile_id',
           'voice_revision',
           'engine',
+          'musica',
         ];
         const allowed = (key: string, value: unknown): boolean => {
           if (!fields.includes(key)) return false;
+          if (key === 'musica') return typeof value === 'object' && value !== null;
           if (key === 'voice_revision') {
             return (typeof value === 'string' && value.trim() !== '') || (typeof value === 'number' && Number.isInteger(value) && value > 0);
           }
           return typeof value === 'string' && value.trim() !== '';
         };
         if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new Error('state');
-        progress = { ...previous, ...state } as Partial<CardData>;
+        // Música NUNCA entra pelo state do modelo: ela só é gravada pela
+        // confirmação explícita do visitante (ferramenta confirmar_musica /
+        // endpoint de música). Um `musica` vindo do modelo é ignorado —
+        // derrubar o turno por isso perderia a conversa (lição da F3).
+        const { musica: _ignoredMusica, ...stateWithoutMusic } = state as Record<string, unknown>;
+        void _ignoredMusica;
+        progress = { ...previous, ...stateWithoutMusic } as Partial<CardData>;
         // Normalização determinística da voz: o modelo pode devolver a
         // preferência em linguagem natural ("solene feminina"); o contrato
         // do card exige o valor canônico. Sinônimos inequívocos são mapeados;

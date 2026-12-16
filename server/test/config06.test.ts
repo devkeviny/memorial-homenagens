@@ -50,15 +50,35 @@ test('T6 config: áudio só liga com configuração completa; flag inválida abo
       return true;
     },
   );
+  // Fase 4: áudio ligado exige também a chave de recibos e a das ferramentas.
+  assert.throws(
+    () =>
+      loadConfig({
+        NODE_ENV: 'test',
+        AUDIO_SERVICE_ENABLED: 'true',
+        AUDIO_SERVICE_URL: 'http://127.0.0.1:18080',
+        AUDIO_SERVICE_API_KEY: 'test-only-audio-key',
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof ConfigError);
+      assert.match(error.message, /VINHETA_CONFIRMATION_KEY/);
+      return true;
+    },
+  );
   const config = loadConfig({
     NODE_ENV: 'test',
     AUDIO_SERVICE_ENABLED: 'true',
     AUDIO_SERVICE_URL: 'http://127.0.0.1:18080',
     AUDIO_SERVICE_API_KEY: 'test-only-audio-key',
+    VINHETA_CONFIRMATION_KEY: 'chave-de-recibos-com-mais-de-32-caracteres',
+    MEMORIAL_TOOLS_KEY: 'chave-de-ferramentas-com-mais-de-32-chars',
   });
   assert.deepEqual(config.audio, {
     enabled: true,
     serviceUrl: 'http://127.0.0.1:18080',
     apiKey: 'test-only-audio-key',
+    confirmationKey: 'chave-de-recibos-com-mais-de-32-caracteres',
+    toolsKey: 'chave-de-ferramentas-com-mais-de-32-chars',
+    presetId: 'velorio',
   });
 });

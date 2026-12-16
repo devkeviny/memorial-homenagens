@@ -3,17 +3,22 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ApiError,
   CONFIRMATION_TTL_MS,
+  canonicalJson,
   computeDataHash,
   computeIdempotencyKey,
   hashToken,
   newConfirmationToken,
   newJobId,
+  newReceiptId,
   newSessionId,
   newSessionToken,
+  sha256Hex,
+  validateMusicSelection,
   type CardData,
   type JobArtifact,
   type MemorialJob,
   type MemorialSession,
+  type MusicSelection,
   type ArtifactMetadata,
   type SessionStatus,
   type JobStatus,
@@ -46,6 +51,8 @@ CREATE TABLE IF NOT EXISTS memorial_sessions (
   consumed_confirmation_data_version INTEGER,
   consumed_confirmation_data_hash TEXT,
   consumed_job_id TEXT,
+  confirmation_receipt_id TEXT,
+  consumed_receipt_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -60,6 +67,12 @@ CREATE TABLE IF NOT EXISTS memorial_jobs (
   provider_job_id TEXT,
   artifacts_json TEXT,
   error TEXT,
+  data_json TEXT,
+  overrides_json TEXT,
+  adjustment_of TEXT,
+  render_id TEXT,
+  engine_used TEXT,
+  metrics_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (session_id) REFERENCES memorial_sessions(session_id),
@@ -104,6 +117,8 @@ interface SessionRow {
   consumed_confirmation_data_version: number | null;
   consumed_confirmation_data_hash: string | null;
   consumed_job_id: string | null;
+  confirmation_receipt_id: string | null;
+  consumed_receipt_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -118,6 +133,12 @@ interface JobRow {
   provider_job_id: string | null;
   artifacts_json: string | null;
   error: string | null;
+  data_json: string | null;
+  overrides_json: string | null;
+  adjustment_of: string | null;
+  render_id: string | null;
+  engine_used: string | null;
+  metrics_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -142,6 +163,8 @@ function rowToSession(row: SessionRow): MemorialSession {
     consumed_confirmation_data_version: row.consumed_confirmation_data_version ?? undefined,
     consumed_confirmation_data_hash: row.consumed_confirmation_data_hash ?? undefined,
     consumed_job_id: row.consumed_job_id ?? undefined,
+    confirmation_receipt_id: row.confirmation_receipt_id ?? undefined,
+    consumed_receipt_id: row.consumed_receipt_id ?? undefined,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -158,14 +181,38 @@ function rowToJob(row: JobRow): MemorialJob {
     provider_job_id: row.provider_job_id ?? undefined,
     artifacts: row.artifacts_json ? (JSON.parse(row.artifacts_json) as JobArtifact[]) : undefined,
     error: row.error ?? undefined,
+    data: row.data_json ? (JSON.parse(row.data_json) as CardData) : undefined,
+    overrides: row.overrides_json ? (JSON.parse(row.overrides_json) as Record<string, number>) : undefined,
+    adjustment_of: row.adjustment_of ?? undefined,
+    render_id: row.render_id ?? undefined,
+    engine_used: row.engine_used ?? undefined,
+    metrics: row.metrics_json ? (JSON.parse(row.metrics_json) as Record<string, unknown>) : undefined,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
 function cloneJob(job: MemorialJob): MemorialJob {
-  return { ...job, artifacts: job.artifacts ? [...job.artifacts] : undefined };
+  return {
+    ...job,
+    artifacts: job.artifacts ? [...job.artifacts] : undefined,
+    data: job.data ? { ...job.data } : undefined,
+    overrides: job.overrides ? { ...job.overrides } : undefined,
+    metrics: job.metrics ? { ...job.metrics } : undefined,
+  };
 }
+
+/** Colunas da Fase 4 adicionadas a bancos criados antes dela. */
+const MIGRATIONS: Array<[string, string]> = [
+  ['memorial_sessions', 'confirmation_receipt_id TEXT'],
+  ['memorial_sessions', 'consumed_receipt_id TEXT'],
+  ['memorial_jobs', 'data_json TEXT'],
+  ['memorial_jobs', 'overrides_json TEXT'],
+  ['memorial_jobs', 'adjustment_of TEXT'],
+  ['memorial_jobs', 'render_id TEXT'],
+  ['memorial_jobs', 'engine_used TEXT'],
+  ['memorial_jobs', 'metrics_json TEXT'],
+];
 
 export class SqliteSessionStore implements SessionStore {
   readonly kind = 'sqlite' as const;
@@ -179,6 +226,7 @@ export class SqliteSessionStore implements SessionStore {
       for (let attempt = 0; ; attempt += 1) {
         try {
           this.db.exec(SCHEMA);
+          this.migrate();
           break;
         } catch (error) {
           const sqlite = error as { code?: string; errcode?: number };
@@ -191,6 +239,16 @@ export class SqliteSessionStore implements SessionStore {
     } catch (error) {
       this.db.close();
       throw error;
+    }
+  }
+
+  private migrate(): void {
+    for (const [table, columnDef] of MIGRATIONS) {
+      const column = columnDef.split(' ')[0];
+      const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === column)) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`);
+      }
     }
   }
 
@@ -270,7 +328,7 @@ export class SqliteSessionStore implements SessionStore {
       if (data && (!session.data || computeDataHash(session.data) !== computeDataHash(data))) {
         this.db.prepare(`UPDATE memorial_sessions SET data_json=?, data_version=data_version+1,
           status='awaiting_confirmation', confirmation_token_hash=NULL, confirmation_data_hash=NULL,
-          confirmation_data_version=NULL, confirmation_expires_at=NULL, confirmed_at=NULL, updated_at=?
+          confirmation_data_version=NULL, confirmation_expires_at=NULL, confirmed_at=NULL, confirmation_receipt_id=NULL, updated_at=?
           WHERE session_id=?`).run(JSON.stringify(data), nowIso(), sessionId);
       }
       const updated = this.getSession(sessionId)!;
@@ -312,7 +370,7 @@ export class SqliteSessionStore implements SessionStore {
            SET data_json = ?, data_version = data_version + 1, status = 'awaiting_confirmation',
                confirmation_token_hash = NULL, confirmation_data_hash = NULL,
                confirmation_data_version = NULL, confirmation_expires_at = NULL,
-               confirmed_at = NULL, updated_at = ?
+               confirmed_at = NULL, confirmation_receipt_id = NULL, updated_at = ?
            WHERE session_id = ?`,
         )
         .run(JSON.stringify(data), timestamp, sessionId);
@@ -337,6 +395,7 @@ export class SqliteSessionStore implements SessionStore {
     const timestamp = nowIso(now);
     const token = newConfirmationToken();
     const tokenHash = hashToken(token);
+    const receiptId = newReceiptId();
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -359,14 +418,15 @@ export class SqliteSessionStore implements SessionStore {
           `UPDATE memorial_sessions
            SET confirmation_token_hash = ?, confirmation_data_hash = ?,
                confirmation_data_version = ?, confirmation_expires_at = ?,
-               confirmed_at = ?, status = 'confirmed', updated_at = ?
+               confirmed_at = ?, confirmation_receipt_id = ?, status = 'confirmed', updated_at = ?
            WHERE session_id = ?`,
         )
-        .run(tokenHash, dataHash, dataVersion, expiresAt, timestamp, timestamp, sessionId);
+        .run(tokenHash, dataHash, dataVersion, expiresAt, timestamp, receiptId, timestamp, sessionId);
       this.db.exec('COMMIT');
       return {
         status: 'confirmed',
         confirmation_token: token,
+        receipt_id: receiptId,
         data_version: dataVersion,
         data_hash: dataHash,
         confirmed_at: timestamp,
@@ -398,9 +458,16 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   createJobWithConsumedToken(input: CreateJobTxInput): BeginGenerationResult {
-    this.requireSession(input.sessionId, input.sessionToken);
+    const hasToken = typeof input.confirmationToken === 'string' && input.confirmationToken.length > 0;
+    const hasReceipt = typeof input.receiptId === 'string' && input.receiptId.length > 0;
+    if (hasToken === hasReceipt) {
+      return reject('confirmation_mismatch', 'Informe exatamente uma credencial de confirmação');
+    }
+    // Caminho do recibo (ferramenta do agente): a credencial é o recibo,
+    // validado na transação; o token de sessão não transita aqui.
+    if (!hasReceipt) this.requireSession(input.sessionId, input.sessionToken);
     const now = nowIso(input.now);
-    const tokenHash = hashToken(input.confirmationToken);
+    const tokenHash = hasToken ? hashToken(input.confirmationToken as string) : undefined;
 
     this.db.exec('BEGIN IMMEDIATE');
     let committed = false;
@@ -426,16 +493,19 @@ export class SqliteSessionStore implements SessionStore {
         .get(row.session_id, idempotencyKey) as JobRow | undefined;
       if (existing) {
         const job = rowToJob(existing);
+        const credentialOk = hasToken
+          ? row.consumed_confirmation_token_hash === tokenHash
+          : row.consumed_receipt_id === input.receiptId;
         if (
           job.data_version !== input.dataVersion ||
           job.data_hash !== currentDataHash ||
-          row.consumed_confirmation_token_hash !== tokenHash ||
+          !credentialOk ||
           row.consumed_confirmation_data_version !== job.data_version ||
           row.consumed_confirmation_data_hash !== job.data_hash ||
           row.consumed_job_id !== job.job_id
         ) {
           this.db.exec('ROLLBACK');
-          return reject('confirmation_mismatch', 'Token não pertence a esta sessão/versão/hash');
+          return reject('confirmation_mismatch', 'Credencial não pertence a esta sessão/versão/hash');
         }
         this.db.exec('COMMIT');
         committed = true;
@@ -451,9 +521,12 @@ export class SqliteSessionStore implements SessionStore {
         this.db.exec('ROLLBACK');
         return reject('stale_confirmation', 'Confirmação não pertence à versão atual');
       }
-      if (row.confirmation_token_hash !== tokenHash) {
+      const credentialOk = hasToken
+        ? row.confirmation_token_hash === tokenHash
+        : row.confirmation_receipt_id === input.receiptId;
+      if (!credentialOk) {
         this.db.exec('ROLLBACK');
-        return reject('confirmation_mismatch', 'Token não pertence a esta sessão/versão');
+        return reject('confirmation_mismatch', 'Credencial não pertence a esta sessão/versão');
       }
       if (row.confirmation_data_hash !== currentDataHash) {
         this.db.exec('ROLLBACK');
@@ -478,24 +551,26 @@ export class SqliteSessionStore implements SessionStore {
                confirmation_data_hash = NULL,
                confirmation_data_version = NULL,
                confirmation_expires_at = NULL,
+               confirmation_receipt_id = NULL,
                consumed_confirmation_token_hash = ?,
                consumed_confirmation_data_version = ?,
                consumed_confirmation_data_hash = ?,
                consumed_job_id = ?,
+               consumed_receipt_id = ?,
                status = 'generating',
                updated_at = ?
            WHERE session_id = ?`,
         )
-        .run(tokenHash, input.dataVersion, currentDataHash, jobId, now, row.session_id);
+        .run(row.confirmation_token_hash, input.dataVersion, currentDataHash, jobId, row.confirmation_receipt_id, now, row.session_id);
       try {
         this.db
           .prepare(
             `INSERT INTO memorial_jobs (
               job_id, session_id, data_version, data_hash, idempotency_key,
-              status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'pending_dispatch', ?, ?)`,
+              status, data_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'pending_dispatch', ?, ?, ?)`,
           )
-          .run(jobId, row.session_id, input.dataVersion, currentDataHash, idempotencyKey, now, now);
+          .run(jobId, row.session_id, input.dataVersion, currentDataHash, idempotencyKey, JSON.stringify(currentData), now, now);
       } catch (insertError) {
         // Corrida impossível dentro de BEGIN IMMEDIATE no mesmo DB, mas a
         // restrição UNIQUE é a barreira final. Relê o vencedor se ocorrer.
@@ -518,6 +593,7 @@ export class SqliteSessionStore implements SessionStore {
         status: 'pending_dispatch',
         created_at: now,
         updated_at: now,
+        data: currentData,
       };
       return { status: 'created', job, replayed: false };
     } catch (error) {
@@ -566,6 +642,136 @@ export class SqliteSessionStore implements SessionStore {
       .prepare('SELECT * FROM memorial_jobs WHERE session_id = ? ORDER BY created_at')
       .all(sessionId) as unknown as JobRow[];
     return rows.map(rowToJob);
+  }
+
+  findSessionByReceipt(receiptId: string): MemorialSession | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM memorial_sessions WHERE confirmation_receipt_id = ?')
+      .get(receiptId) as SessionRow | undefined;
+    return row ? rowToSession(row) : undefined;
+  }
+
+  setMusicSelection(
+    sessionId: string,
+    sessionToken: string,
+    musica: MusicSelection | null,
+    now?: string,
+  ): { session: MemorialSession; versioned: boolean } {
+    this.requireSession(sessionId, sessionToken);
+    return this.applyMusicSelection(sessionId, musica, now);
+  }
+
+  setMusicSelectionBySession(
+    sessionId: string,
+    musica: MusicSelection | null,
+    now?: string,
+  ): { session: MemorialSession; versioned: boolean } {
+    if (!this.getSession(sessionId)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+    return this.applyMusicSelection(sessionId, musica, now);
+  }
+
+  private applyMusicSelection(
+    sessionId: string,
+    musica: MusicSelection | null,
+    now?: string,
+  ): { session: MemorialSession; versioned: boolean } {
+    validateMusicSelection(musica ?? undefined);
+    const session = this.getSession(sessionId)!;
+    if (session.data) {
+      const next: CardData = { ...session.data };
+      if (musica) next.musica = { ...musica };
+      else delete next.musica;
+      computeDataHash(next); // valida antes de gravar
+      const result = this.db
+        .prepare(
+          `UPDATE memorial_sessions
+           SET data_json = ?, data_version = data_version + 1, status = 'awaiting_confirmation',
+               confirmation_token_hash = NULL, confirmation_data_hash = NULL,
+               confirmation_data_version = NULL, confirmation_expires_at = NULL,
+               confirmed_at = NULL, confirmation_receipt_id = NULL, updated_at = ?
+           WHERE session_id = ? AND data_version = ?`,
+        )
+        .run(JSON.stringify(next), nowIso(now), sessionId, session.data_version);
+      if (result.changes === 0) throw new ApiError('version_conflict', 'Versão dos dados mudou', 409);
+      return { session: this.getSession(sessionId)!, versioned: true };
+    }
+    const row = this.db.prepare('SELECT state_json FROM memorial_chat_progress WHERE session_id = ?').get(sessionId) as
+      | { state_json: string }
+      | undefined;
+    const progress: Partial<CardData> = row ? (JSON.parse(row.state_json) as Partial<CardData>) : {};
+    if (musica) progress.musica = { ...musica };
+    else delete progress.musica;
+    this.db.prepare(`INSERT INTO memorial_chat_progress (session_id, state_json) VALUES (?, ?)
+      ON CONFLICT(session_id) DO UPDATE SET state_json=excluded.state_json`).run(sessionId, JSON.stringify(progress));
+    this.db.prepare('UPDATE memorial_sessions SET updated_at = ? WHERE session_id = ?').run(nowIso(now), sessionId);
+    return { session: this.getSession(sessionId)!, versioned: false };
+  }
+
+  createAdjustmentJob(input: {
+    sessionId: string;
+    sourceJobId: string;
+    overrides: Record<string, number>;
+    now?: string;
+  }): BeginGenerationResult {
+    const now = nowIso(input.now);
+    const source = this.getJob(input.sourceJobId);
+    if (!source || source.session_id !== input.sessionId) {
+      return reject('confirmation_mismatch', 'Job original não pertence à sessão');
+    }
+    if (source.status !== 'done' || !source.data) {
+      return reject('confirmation_required', 'Ajuste exige uma vinheta concluída');
+    }
+    const key = sha256Hex(`adjust:${source.job_id}:${canonicalJson(input.overrides)}`);
+    const existing = this.findJob(input.sessionId, key);
+    if (existing) return { status: 'existing', job: existing, replayed: true };
+    const jobId = newJobId();
+    this.db
+      .prepare(
+        `INSERT INTO memorial_jobs (
+          job_id, session_id, data_version, data_hash, idempotency_key,
+          status, data_json, overrides_json, adjustment_of, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'pending_dispatch', ?, ?, ?, ?, ?)`,
+      )
+      .run(jobId, source.session_id, source.data_version, source.data_hash, key,
+        JSON.stringify(source.data), JSON.stringify(input.overrides), source.job_id, now, now);
+    return { status: 'created', job: this.getJob(jobId)!, replayed: false };
+  }
+
+  listActiveJobs(): MemorialJob[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM memorial_jobs WHERE status IN ('pending_dispatch', 'queued', 'running') ORDER BY created_at`)
+      .all() as unknown as JobRow[];
+    return rows.map(rowToJob);
+  }
+
+  completeJob(
+    jobId: string,
+    input: { artifacts: JobArtifact[]; renderId?: string; engineUsed?: string; metrics?: Record<string, unknown>; now?: string },
+  ): MemorialJob {
+    const timestamp = nowIso(input.now);
+    const result = this.db
+      .prepare(
+        `UPDATE memorial_jobs
+         SET status = 'done', artifacts_json = ?, render_id = ?, engine_used = ?, metrics_json = ?, error = NULL, updated_at = ?
+         WHERE job_id = ?`,
+      )
+      .run(JSON.stringify(input.artifacts), input.renderId ?? null, input.engineUsed ?? null,
+        input.metrics ? JSON.stringify(input.metrics) : null, timestamp, jobId);
+    if (result.changes === 0) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+    const job = this.getJob(jobId)!;
+    if (!job.adjustment_of) {
+      this.db.prepare(`UPDATE memorial_sessions SET status = 'done', updated_at = ? WHERE session_id = ?`)
+        .run(timestamp, job.session_id);
+    }
+    return job;
+  }
+
+  failJob(jobId: string, errorCode: string, now?: string): MemorialJob {
+    const result = this.db
+      .prepare(`UPDATE memorial_jobs SET status = 'failed', error = ?, updated_at = ? WHERE job_id = ?`)
+      .run(errorCode, nowIso(now), jobId);
+    if (result.changes === 0) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+    return this.getJob(jobId)!;
   }
 
   close(): void {

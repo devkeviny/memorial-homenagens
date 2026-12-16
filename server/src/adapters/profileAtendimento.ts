@@ -59,6 +59,32 @@ function contextMessage(progress: Partial<CardData>): string {
   );
 }
 
+/**
+ * Contexto operacional das ferramentas (Fase 4): o agente só enxerga o
+ * recibo quando o visitante já confirmou o card. Sem recibo, gerar_vinheta
+ * recusa — a trava é do memorial-api, não do prompt.
+ */
+function toolsContextMessage(context: AtendimentoContext): string {
+  const lines = [`[Contexto do sistema: sessão ${context.sessionId}.`];
+  if (context.receiptId) {
+    lines.push(
+      `O visitante confirmou o card. Recibo de confirmação: ${context.receiptId}. ` +
+        'Você pode gerar a vinheta com a ferramenta gerar_vinheta usando esse recibo e o session_id acima.',
+    );
+  } else {
+    lines.push('O card ainda não foi confirmado pelo visitante: nenhuma vinheta pode ser gerada.');
+  }
+  if (context.lastJob) {
+    lines.push(
+      `Última vinheta: job ${context.lastJob.job_id}, status ${context.lastJob.status}` +
+        (context.lastJob.render_id ? `, render ${context.lastJob.render_id}` : '') +
+        '. Use status_vinheta para acompanhar e ajustar_vinheta para correções de mixagem pedidas pelo visitante.',
+    );
+  }
+  lines.push(']');
+  return lines.join(' ');
+}
+
 export class ProfileAtendimentoAdapter implements AtendimentoPort {
   private readonly baseUrl: string;
   private readonly apiKey: string;
@@ -73,6 +99,8 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
   private readonly pendingResets = new Set<string>();
   /** Sessões que ainda precisam receber o progresso como contexto. */
   private readonly contextPending = new Set<string>();
+  /** Última assinatura de contexto de ferramentas enviada por sessão. */
+  private readonly toolsContextSent = new Map<string, string>();
 
   constructor(options: ProfileAtendimentoOptions) {
     let parsed: URL;
@@ -115,12 +143,20 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
       (knownHermesId === undefined || (sessionId ? this.contextPending.has(sessionId) : false));
     if (needsContext && sessionId) this.contextPending.delete(sessionId);
 
-    const messages = needsContext
-      ? [
-          { role: 'user', content: contextMessage(progress as Partial<CardData>) },
-          { role: 'user', content: message },
-        ]
-      : [{ role: 'user', content: message }];
+    const messages: Array<{ role: string; content: string }> = [];
+    if (needsContext) {
+      messages.push({ role: 'user', content: contextMessage(progress as Partial<CardData>) });
+    }
+    if (sessionId && context && (context.receiptId || context.lastJob)) {
+      // Sem recibo e sem job, o estado inicial não precisa de contexto
+      // (a SOUL já instrui a coleta); o contexto entra quando algo muda.
+      const signature = `${context.receiptId ?? '-'}:${context.lastJob?.job_id ?? '-'}:${context.lastJob?.status ?? '-'}`;
+      if (this.toolsContextSent.get(sessionId) !== signature) {
+        this.toolsContextSent.set(sessionId, signature);
+        messages.push({ role: 'user', content: toolsContextMessage(context) });
+      }
+    }
+    messages.push({ role: 'user', content: message });
 
     const { envelope, returnedSessionId } = await this.callGateway(messages, sessionId, hermesId);
 

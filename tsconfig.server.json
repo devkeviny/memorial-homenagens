@@ -13,6 +13,6 @@
     "outDir": "dist-server",
     "rootDir": "."
   },
-  "include": ["server/**/*.ts"],
+  "include": ["server/**/*.ts", "scripts/manage_voice_catalog.ts"],
   "exclude": ["node_modules", "dist", "dist-server"]
 }

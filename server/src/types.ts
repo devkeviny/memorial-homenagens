@@ -3,8 +3,25 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 export type SessionStatus = 'collecting' | 'awaiting_confirmation' | 'confirmed' | 'generating' | 'done';
 export type JobStatus = 'pending_dispatch' | 'queued' | 'running' | 'done' | 'failed';
 
-/** Motor de síntese permitido no escopo R3. Fish fica bloqueado por decisão R3/F4. */
-export type VoiceEngine = 'omnivoice';
+/**
+ * Motor de síntese permitido. Decisão do Estúdio (16/dez/2026): Fish Audio
+ * primeiro (DECISOES-005-R3 item 5), OmniVoice como fallback automático.
+ * No audio-service o Fish roda via OpenRouter (nuvem); o OmniVoice é local.
+ */
+export type VoiceEngine = 'omnivoice' | 'fish';
+
+/** Escolha de música confirmada pelo visitante; entra no card e no hash. */
+export interface MusicSelection {
+  fonte: 'catalogo' | 'youtube';
+  /** Obrigatório quando fonte='catalogo'. */
+  catalog_id?: string;
+  /** Obrigatório quando fonte='youtube' (URL canônica do candidato confirmado). */
+  youtube_url?: string;
+  /** Título exibido ao visitante na confirmação. */
+  titulo?: string;
+  /** Canal do candidato do YouTube (quando houver). */
+  canal?: string;
+}
 
 export interface CardData {
   nome: string;
@@ -20,6 +37,13 @@ export interface CardData {
   voice_profile_id?: string;
   voice_revision?: number;
   engine?: VoiceEngine;
+  /**
+   * Música confirmada pelo visitante (catálogo ou candidato do YouTube).
+   * Só entra por confirmação explícita (endpoint/tool de confirmação de
+   * música) — nunca por estado livre do modelo. Faz parte do hash: trocar
+   * a música invalida a confirmação anterior (CT02).
+   */
+  musica?: MusicSelection;
 }
 
 export interface CardAction {
@@ -49,11 +73,18 @@ export interface MemorialSession {
   confirmation_data_version?: number;
   confirmation_expires_at?: string;
   confirmed_at?: string;
+  /**
+   * Identificador público do recibo de confirmação ativo (não é segredo):
+   * é o que o agente apresenta à ferramenta gerar_vinheta. Nasce no clique
+   * de confirmação e morre com ele (consumo ou mudança de dados).
+   */
+  confirmation_receipt_id?: string;
   /** Registro do último consumo (para replay idempotente). */
   consumed_confirmation_token_hash?: string;
   consumed_confirmation_data_version?: number;
   consumed_confirmation_data_hash?: string;
   consumed_job_id?: string;
+  consumed_receipt_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -84,6 +115,18 @@ export interface MemorialJob {
   updated_at: string;
   artifacts?: JobArtifact[];
   error?: string | null;
+  /** Snapshot dos dados confirmados que este job renderiza (imutável). */
+  data?: CardData;
+  /** Overrides de apresentação aplicados (ajustes pós-confirmação). */
+  overrides?: Record<string, number>;
+  /** Job original quando este é um ajuste de apresentação. */
+  adjustment_of?: string;
+  /** render_id do audio-service (cache de render: mesmo id = mesmo áudio). */
+  render_id?: string;
+  /** Motor que produziu a voz (fish-v1, omnivoice, ...). */
+  engine_used?: string;
+  /** Métricas medidas do render (LUFS, TP, duck, duração...). */
+  metrics?: Record<string, unknown>;
 }
 
 export type ApiErrorCode =
@@ -101,7 +144,13 @@ export type ApiErrorCode =
   | 'job_not_found'
   | 'artifact_not_found'
   | 'audio_unavailable'
-  | 'atendimento_unavailable';
+  | 'atendimento_unavailable'
+  | 'music_unavailable'
+  | 'music_search_failed'
+  | 'music_not_found'
+  | 'invalid_override'
+  | 'receipt_invalid'
+  | 'job_failed';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -119,7 +168,7 @@ export class ApiError extends Error {
 
 const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
 const VOICE_RE = /^voz-solene-(masculina|feminina)$/;
-const VOICE_ENGINES: readonly VoiceEngine[] = ['omnivoice'];
+const VOICE_ENGINES: readonly VoiceEngine[] = ['omnivoice', 'fish'];
 export const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
 
 export type VoiceSelection =
@@ -269,6 +318,103 @@ export function validateCardData(data: unknown): asserts data is CardData {
   // Valida a combinação explícita de voz (modo padrão ou catálogo). Sem catálogo,
   // o atendimento/serviço decide se o modo padrão é permitido; aqui só a forma.
   resolveVoiceSelection(data as CardData);
+  validateMusicSelection((data as CardData).musica);
+}
+
+const YOUTUBE_URL_RE = /^https:\/\/(www\.)?(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)[A-Za-z0-9_-]{6,}/;
+
+/**
+ * Forma da música confirmada. YouTube só entra com URL canônica + título do
+ * candidato que o visitante aprovou; catálogo só com catalog_id. Misturar
+ * fontes ou inventar campos é inválido (fail-closed).
+ */
+export function validateMusicSelection(musica: MusicSelection | undefined): void {
+  if (musica === undefined || musica === null) return;
+  if (typeof musica !== 'object' || Array.isArray(musica)) {
+    throw new ApiError('invalid_data', 'musica inválida', 422);
+  }
+  const record = musica as unknown as Record<string, unknown>;
+  const allowed = ['fonte', 'catalog_id', 'youtube_url', 'titulo', 'canal'];
+  if (Object.keys(record).some((key) => !allowed.includes(key))) {
+    throw new ApiError('invalid_data', 'musica com campos não permitidos', 422);
+  }
+  for (const key of ['catalog_id', 'youtube_url', 'titulo', 'canal']) {
+    const value = record[key];
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '' || value.length > 500)) {
+      throw new ApiError('invalid_data', `musica.${key} inválido`, 422);
+    }
+  }
+  if (musica.fonte === 'catalogo') {
+    if (!musica.catalog_id) throw new ApiError('invalid_data', 'musica.catalog_id é obrigatório', 422);
+    if (musica.youtube_url) throw new ApiError('invalid_data', 'musica de catálogo não aceita youtube_url', 422);
+    return;
+  }
+  if (musica.fonte === 'youtube') {
+    if (!musica.youtube_url || !YOUTUBE_URL_RE.test(musica.youtube_url)) {
+      throw new ApiError('invalid_data', 'musica.youtube_url deve ser uma URL do YouTube', 422);
+    }
+    if (!musica.titulo) {
+      throw new ApiError('invalid_data', 'musica.titulo do candidato confirmado é obrigatório', 422);
+    }
+    if (musica.catalog_id) throw new ApiError('invalid_data', 'musica do YouTube não aceita catalog_id', 422);
+    return;
+  }
+  throw new ApiError('invalid_data', 'musica.fonte deve ser catalogo ou youtube', 422);
+}
+
+/**
+ * Roteiro solene determinístico a partir dos dados confirmados — sem
+ * inventar dados (spec §44). É este texto que entra no digest do recibo:
+ * mudar qualquer campo muda o pedido assinado.
+ */
+export function buildNarrationText(data: CardData): string {
+  const parts = [
+    `É com profundo pesar que comunicamos o falecimento de ${data.nome}, ocorrido em ${data.falecimento}, em ${data.cidade}.`,
+    `Sua história começou em ${data.nascimento}.`,
+    `O velório será realizado em ${data.velorio}.`,
+    `O sepultamento será em ${data.sepultamento}.`,
+    data.mensagem,
+  ];
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Overrides de apresentação permitidos nos ajustes pós-confirmação.
+ * Espelha os limites do audio-service; chave desconhecida é rejeitada,
+ * valor fora da faixa é clampado e registrado em `applied`.
+ */
+const OVERRIDE_RANGES: Record<string, [number, number]> = {
+  bed_pct: [5, 50],
+  duck_db: [-36, -3],
+  duck_level_db: [-36, -3],
+  intro_s: [3, 10],
+  outro_s: [5, 20],
+  fade_out_s: [0.5, 6],
+  duck_ramp_s: [0.2, 3],
+  chorus_start_s: [0, 900],
+  outro_start_s: [0, 900],
+  chorus_duration_s: [3, 60],
+};
+
+export function sanitizeOverrides(input: unknown): Record<string, number> {
+  if (input === undefined || input === null) return {};
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError('invalid_override', 'overrides deve ser um objeto', 422);
+  }
+  const applied: Record<string, number> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    const range = OVERRIDE_RANGES[key];
+    if (!range) throw new ApiError('invalid_override', `override não permitido: ${key}`, 422);
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new ApiError('invalid_override', `override ${key} deve ser número`, 422);
+    }
+    applied[key] = Math.min(range[1], Math.max(range[0], value));
+  }
+  return applied;
+}
+
+export function newReceiptId(): string {
+  return `rcpt_${randomBytes(12).toString('hex')}`;
 }
 
 export function computeDataHash(data: CardData): string {

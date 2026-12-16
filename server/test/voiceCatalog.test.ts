@@ -70,8 +70,11 @@ test('F1 catálogo: voz homologada entra no hash canônico e qualquer edição d
   };
   assert.notEqual(computeDataHash(base), computeDataHash(selected));
   assert.notEqual(computeDataHash(selected), computeDataHash({ ...selected, voice_revision: 2 }));
+  // Decisão do Estúdio (16/dez/2026): Fish é motor permitido (primeiro,
+  // com OmniVoice de fallback); motor desconhecido segue inválido.
+  assert.notEqual(computeDataHash(selected), computeDataHash({ ...selected, engine: 'fish' }));
   assert.throws(
-    () => computeDataHash({ ...selected, engine: 'fish' as never }),
+    () => computeDataHash({ ...selected, engine: 'desconhecido' as never }),
     (error: unknown) => error instanceof ApiError && error.httpStatus === 422,
   );
 });
