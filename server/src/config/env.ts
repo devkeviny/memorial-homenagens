@@ -8,6 +8,12 @@ export interface AppConfig {
     readonly serviceUrl?: string;
     readonly apiKey?: string;
   };
+  /** Gateway Hermes do atendimento (F3/T3.3); ausente fora de produção. */
+  readonly gateway?: {
+    readonly baseUrl: string;
+    readonly apiKey: string;
+    readonly profile: string;
+  };
 }
 
 export type EnvInput = Readonly<Record<string, string | undefined>>;
@@ -66,9 +72,41 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
     }
   }
 
+  // F3/T3.3: gateway Hermes do perfil memorial-atendimento. Produção exige
+  // URL + chave (fail-closed); fora de produção, ou os dois ou nenhum.
+  const gatewayUrl = env.MEMORIAL_GATEWAY_URL?.trim() || undefined;
+  const gatewayApiKey = env.MEMORIAL_GATEWAY_API_KEY?.trim() || undefined;
+  let gateway: AppConfig['gateway'];
+  if (nodeEnv === 'production') {
+    if (!gatewayUrl) throw new ConfigError('MEMORIAL_GATEWAY_URL é obrigatório');
+    if (!gatewayApiKey) throw new ConfigError('MEMORIAL_GATEWAY_API_KEY é obrigatório');
+  }
+  if (gatewayUrl || gatewayApiKey) {
+    if (!gatewayUrl) throw new ConfigError('MEMORIAL_GATEWAY_URL é obrigatório');
+    if (!gatewayApiKey) throw new ConfigError('MEMORIAL_GATEWAY_API_KEY é obrigatório');
+    let parsedGateway: URL;
+    try {
+      parsedGateway = new URL(gatewayUrl);
+    } catch {
+      throw new ConfigError('MEMORIAL_GATEWAY_URL deve ser uma URL válida');
+    }
+    if (parsedGateway.protocol !== 'https:' && parsedGateway.protocol !== 'http:') {
+      throw new ConfigError('MEMORIAL_GATEWAY_URL deve usar http ou https');
+    }
+    if (gatewayApiKey.length < 16) {
+      throw new ConfigError('MEMORIAL_GATEWAY_API_KEY deve ter ao menos 16 caracteres');
+    }
+    gateway = {
+      baseUrl: gatewayUrl.replace(/\/+$/, ''),
+      apiKey: gatewayApiKey,
+      profile: env.MEMORIAL_GATEWAY_PROFILE?.trim() || 'memorial-atendimento',
+    };
+  }
+
   return {
     nodeEnv,
     sessionSecret,
     audio: { enabled: audioEnabled, serviceUrl, apiKey },
+    gateway,
   };
 }

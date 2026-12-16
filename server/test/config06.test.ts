@@ -23,8 +23,14 @@ test('T6 config: produção sem SESSION_SECRET aborta boot com erro sem valor de
       return true;
     },
   );
-  const config = loadConfig({ NODE_ENV: 'production', SESSION_SECRET: `  ${SECRET}  ` });
+  const config = loadConfig({
+    NODE_ENV: 'production',
+    SESSION_SECRET: `  ${SECRET}  `,
+    MEMORIAL_GATEWAY_URL: 'http://hermes-agent-teste:8642',
+    MEMORIAL_GATEWAY_API_KEY: 'chave-gateway-de-teste-0123456789',
+  });
   assert.equal(config.sessionSecret, SECRET);
+  assert.equal(config.gateway?.profile, 'memorial-atendimento');
 });
 
 test('T6 config: áudio só liga com configuração completa; flag inválida aborta', () => {

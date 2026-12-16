@@ -2,7 +2,18 @@ import { ApiError, buildCard, validateCardData, type CardData, type VoiceCatalog
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 
-export interface AtendimentoPort { respond(message: string): Promise<unknown> }
+/** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
+export interface AtendimentoContext {
+  sessionId: string;
+  /** Progresso já coletado e persistido (fonte da verdade do memorial-api). */
+  progress?: Partial<CardData>;
+}
+
+export interface AtendimentoPort {
+  respond(message: string, context?: AtendimentoContext): Promise<unknown>;
+  /** Sinal opcional: a sessão conversacional do provedor foi reiniciada. */
+  takeSessionReset?(sessionId: string): boolean;
+}
 export class FakeAtendimentoAdapter implements AtendimentoPort {
   constructor(private readonly response: unknown) {}
   async respond(): Promise<unknown> { return this.response; }
@@ -23,7 +34,7 @@ export class AtendimentoService {
     let reply: string;
     let data: CardData | undefined;
     try {
-      const raw = await this.port.respond(message);
+      const raw = await this.port.respond(message, { sessionId, progress: previous });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
       const obj = raw as Record<string, unknown>;
       if (Object.keys(obj).some((k) => !['reply', 'state'].includes(k)) || typeof obj.reply !== 'string' || !obj.reply.trim()) throw new Error('envelope');
@@ -96,6 +107,7 @@ export class AtendimentoService {
     }
     const session = this.store.saveChatTurn(sessionId, token, before.data_version, message, reply, data, progress, previous);
     return { reply, state: progress, data_version: session.data_version, status: session.status,
-      confirmation_card: session.data ? buildCard(session.data, session.data_version) : undefined };
+      confirmation_card: session.data ? buildCard(session.data, session.data_version) : undefined,
+      ...(this.port.takeSessionReset?.(sessionId) ? { session_reset: true } : {}) };
   }
 }
