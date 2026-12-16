@@ -141,11 +141,13 @@ Hermes (`run.log`, `run-cd.log`, `run-cd2.log`,
 
 ## O que resta, em ordem (gates do Kevinny marcados)
 
-1. **Homologação de vozes por escuta** (gate dele): amostras em
-   `~/workspace/memorial-fase4/vozes/` (Fish + OmniVoice
-   feminina/masculina prontas). Homologar com
-   `scripts/manage_voice_catalog.ts`. Ciência dele sobre o egress do
-   Fish via OpenRouter.
+1. **Vozes — decisão do Kevinny em 16/dez 18:57**: ele ouviu as
+   amostras e **só a primeira (Fish) está boa**. As amostras OmniVoice
+   geradas pela Muse **não** foram aprovadas — não catalogar. Ele vai
+   gerar novas amostras depois e o Hermes cadastra para ele
+   (`scripts/manage_voice_catalog.ts`). Fish segue como motor
+   principal (ciência dele sobre o egress via OpenRouter); OmniVoice
+   continua fallback técnico até as novas amostras dele entrarem.
 2. **Músicas padrão reais**: ele envia os arquivos; ingestão via
    `POST /v1/vinheta/catalog`; remover a faixa de prova
    `piano-prova-frente-c-e208ef45` quando as reais entrarem.
