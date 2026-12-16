@@ -1,0 +1,33 @@
+# Memorial 005 — Atendimento isolado e retomada de sessão (plano)
+
+Escopo: somente documentação local. Nada foi executado, provisionado, contatado ou inferido.
+Fontes: `brief.md` (12/12) e `/opt/data/cache/scratch/memorial-correcao-20261211/platform.md` (11–12/12). Não reauditar transporte/repositório.
+
+## 1. Fatos já comprovados (histórico, não revalidados agora)
+- Rota no gateway multiplex: `POST http://127.0.0.1:8642/p/memorial-atendimento/v1/chat/completions`; espelhos `/v1/responses`, `/v1/models`, `/v1/capabilities`, `/api/sessions` e `/api/sessions/{id}/chat`. Prefixo registrado para todas as rotas OpenAI-compat, com middleware de escopo fail-closed para perfil desconhecido.
+- `gateway_state.json` (11/12) listava `memorial-atendimento` em `served_profiles` e `api_server` conectado em `http://127.0.0.1:8642`. Só o gateway multiplex tinha listener; slot s6 do perfil era supervisor, sem porta própria.
+- Auth por perfil: `Authorization: Bearer <API_SERVER_KEY do memorial-atendimento>`; `_check_auth` resolve a chave dentro do escopo do perfil e não herda a do default (≥16 chars; senão 401 `gateway_auth_error`).
+- Sessão: stateless omitindo cabeçalhos; histórico do gateway com `X-Hermes-Session-Id: <id>` (exige API key; rejeita path inseguro/CRLF; máx. 256 chars); memória por canal com `X-Hermes-Session-Key: <chave>`. Resposta devolve `X-Hermes-Session-Id` (e a session key quando enviada) para encadear chamadas.
+- Corpo OpenAI: `model: "memorial-atendimento"`, `messages`, `stream` opcional. Stream usa SSE com headers `X-Hermes-*`; sem stream, JSON de chat completion.
+- Bloqueio comprovado em 11/12: `.env` do perfil sem `API_SERVER_KEY` (grep = 0) → 401 em todo acesso; listener só loopback, inacessível de Vercel/internet.
+
+## 2. O que falta operar (não executado)
+- Provisionar `API_SERVER_KEY` forte (≥32 bytes aleatórios) apenas no `.env` do perfil; nunca no frontend, log ou payload. Nome no backend: `MEMORIAL_GATEWAY_API_KEY` (valor = chave do perfil), sem expor `OMNIROUTE_*`/`AUDIO_API_KEY`.
+- Caminho privado backend→gateway: o backend Memorial (Coolify) precisa alcançar o gateway por rede privada/túnel/proxy autenticado com allowlist do IP do backend. Não publicar `127.0.0.1:8642`; React nunca chama o gateway. Existe hipótese de desenho, não topologia comprovada.
+- Validar resposta: parse do JSON/SSE, presença de `choices[0].message`, `X-Hermes-Session-Id` devolvido, conteúdo não vazio, schema do card estruturado (seção 3), limite de tamanho e redação de dados sensíveis. Resposta inválida = falha de borda, sem retry cego.
+- Provar que o perfil continua isolado (só conversa/coleta; sem terminal/memória global/ferramentas de geração) após qualquer provisionamento. Não contatar/despachar `memorial-atendimento` nesta etapa.
+
+## 3. Contrato mínimo do `memorial-api` (a implementar pelo Coder; proposta)
+- Borda única: `POST /api/atendimento/mensagem`; somente o backend chama `POST /p/memorial-atendimento/v1/chat/completions`. O perfil isolado não chama audio-service nem qualquer outro serviço; somente `memorial-api` pode solicitar geração, e apenas após confirmação explícita versionada, com áudio desligado por padrão.
+- Mapeamento de sessão: `atendimento_id` interno → `X-Hermes-Session-Id` opaco e `X-Hermes-Session-Key: memorial:<atendimento_id>`. Persistir o `sessionId` devolvido para retomada; nunca aceitar sessionId/chave vindos do navegador. Retomada = reenviar o id persistido; se ausente/expirado, recriar sessão e registrar a quebra de continuidade.
+- Requisição: `{model:"memorial-atendimento", messages:[...], stream:false}` no MVP; `stream=true` só se a UX exigir, com SSE e cancelamento por fechamento do stream. Uma etapa por vez, com aprovação do usuário.
+- Timeout proposto (não há contrato de cliente no código): conexão 10s, leitura 120s; sem retry automático em 401/4xx; no máximo 1 retry idempotente em 5xx/timeout com backoff, preservando o mesmo `atendimento_id`. Timeout/cancelamento não pode deixar geração de áudio pendente.
+- Erros de borda (sem vazar detalhe do gateway): 401/403 do gateway → `ATENDIMENTO_INDISPONIVEL` (falha de configuração, alerta operacional); 5xx/timeout/conexão → `ATENDIMENTO_INDISPONIVEL` com mensagem humana e opção de retomar depois; resposta inválida/schema quebrado → `RESPOSTA_INVALIDA`; sessão desconhecida → recriar e sinalizar `SESSAO_REINICIADA`. Nunca devolver stack, headers internos ou chaves.
+- Resposta estruturada a validar (card): `{atendimento_id, session_id, etapa, mensagem, coleta:{campo,valor,confianca?}[], pendencias:string[], requer_confirmacao:boolean, versao_confirmacao?:string, audio:{habilitado:false, status:"desligado"}}`. Rejeitar campos extras de geração/áudio; o perfil só conversa e coleta, nunca agenda clone/geração. Confirmação explícita versionada é pré-condição separada, fora deste contrato de mensagem.
+
+## 4. Riscos e testes futuros (não executados)
+- Riscos: loopback tratado como “privado” e exposto por engano; vazamento de chave em log/frontend; sessão cruzada entre atendimentos; retomada com histórico de outro usuário; prompt injection tentando acionar ferramentas/geração; coleta indevida de voz de familiar; envio externo implícito (Fish) sem consentimento; resposta parcial/SSE órfã; timeout com efeito colateral; dados sensíveis em auditoria.
+- Testes futuros: 401 sem chave e com chave de outro perfil; 401/5xx/timeout/indisponibilidade mapeados sem vazamento; isolamento de sessão A/B; retomada após reinício do backend; rejeição de session id com CRLF/path e >256 chars; schema do card válido/ inválido/extras; tentativa de extrair áudio/voz do chat bloqueada; confirmação versionada obrigatória e áudio default off; allowlist de rede e ausência de rota pública; escuta de sotaque apenas após etapa autorizada (OmniVoice local primeiro; Fish só com referência compatível e autorização separada).
+- Pendências para o Coder: confirmar topologia real de rede privada, nome/local das envs, persistência de `atendimento_id`↔sessão, política de expiração/retomada, formato final do card e testes de contrato com gateway simulado (sem inferência real).
+
+RESUMO: Plano local do atendimento isolado: rota e headers estão documentados no histórico, mas hoje faltam `API_SERVER_KEY` do perfil e caminho privado backend→gateway; `memorial-api` deve ser a única borda, com sessão por atendimento, timeout 10s/120s, erros sanitizados, card estruturado validado, áudio desligado por padrão e geração só após confirmação versionada. Nenhuma alteração/execução realizada.

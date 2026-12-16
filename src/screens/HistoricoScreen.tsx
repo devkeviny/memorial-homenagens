@@ -11,19 +11,12 @@ import {
   ImageIcon, 
   LayoutGrid, 
   Calendar,
-  Cloud,
   Database as DbIcon,
   RefreshCw,
   Loader2
 } from 'lucide-react';
 import { ScreenId, HistoryItem } from '../types';
-import { createSolemnAudioBlob } from '../utils/canvasHelper';
-import { 
-  fetchHomenagens, 
-  deleteHomenagem, 
-  clearAllHomenagens, 
-  isSupabaseConfigured 
-} from '../lib/supabase';
+import { validateArtifactUrl } from '../lib/memorialApi';
 
 interface HistoricoScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -35,53 +28,38 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
   const [playingItemId, setPlayingItemId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isCloudActive, setIsCloudActive] = useState<boolean>(isSupabaseConfigured());
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  useEffect(() => {
-    loadHistory();
-  }, []);
-
-  const loadHistory = async (isManualRefresh: boolean = false) => {
-    if (isManualRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
+  const loadHistory = (_isManualRefresh = false) => {
     try {
-      const homenagens = await fetchHomenagens();
-      if (homenagens && homenagens.length > 0) {
-        setItems(homenagens);
-      } else {
-        // Sample fallback item so the screen immediately illustrates saved media
-        const sample: HistoryItem[] = [
-          {
-            id: 'sample_01',
-            type: 'vinheta',
-            name: 'Dona Helena Silveira',
-            dateStr: '20/11/2026 14:30',
-            timestamp: Date.now() - 86400000,
-            audioDuration: '00:42',
-            audioTitle: 'Vinheta Solene - Dona Helena Silveira',
-            details: {
-              nascimento: '10/03/1939',
-              falecimento: '19/11/2026',
-              velorio: 'Memorial Esperança - Sala 1',
-              sepultamento: 'Cemitério da Saudade',
-              mensagem: '“Sua bondade continuará iluminando os passos de todos nós.”'
-            },
-            source: 'local'
-          }
-        ];
-        setItems(sample);
-      }
-      setIsCloudActive(isSupabaseConfigured());
-    } catch (e) {
-      console.error('Error loading history:', e);
+      const raw = localStorage.getItem('memorial_historico');
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      setItems(Array.isArray(parsed) ? parsed : []);
+    } catch (error) {
+      console.error('Erro ao carregar histórico local:', error);
+      setItems([]);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
+  };
+
+  useEffect(() => { loadHistory(); }, []);
+
+  const saveLocal = (updated: HistoryItem[]): boolean => {
+    try {
+      localStorage.setItem('memorial_historico', JSON.stringify(updated));
+      setItems(updated);
+      return true;
+    } catch (error) {
+      console.error('Erro ao salvar histórico local:', error);
+      window.alert('Não foi possível atualizar o histórico local.');
+      return false;
+    }
+  };
+
+  const validAudio = (item: HistoryItem): string | null => {
+    try { return validateArtifactUrl(item.audioUrl); } catch { return null; }
   };
 
   const handleClearHistory = async () => {
@@ -90,8 +68,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         audioRef.current.pause();
       }
       setPlayingItemId(null);
-      await clearAllHomenagens();
-      setItems([]);
+      saveLocal([]);
     }
   };
 
@@ -102,8 +79,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
       setPlayingItemId(null);
     }
     const updated = items.filter((item) => item.id !== id);
-    setItems(updated);
-    await deleteHomenagem(id);
+    saveLocal(updated);
   };
 
   // Play audio preview
@@ -121,11 +97,8 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         audioRef.current.pause();
       }
 
-      let audioUrl = item.audioUrl;
-      if (!audioUrl || audioUrl.startsWith('audio:')) {
-        const audioBlob = createSolemnAudioBlob();
-        audioUrl = URL.createObjectURL(audioBlob);
-      }
+      const audioUrl = validAudio(item);
+      if (!audioUrl) return;
 
       const audio = new Audio(audioUrl);
       audioRef.current = audio;
@@ -146,16 +119,15 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
     }
   };
 
-  const handleDownloadAudio = (title?: string) => {
-    const audioBlob = createSolemnAudioBlob();
-    const url = URL.createObjectURL(audioBlob);
+  const handleDownloadAudio = (item: HistoryItem) => {
+    const url = validAudio(item);
+    if (!url) return;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${title || 'vinheta-solene'}.wav`;
+    a.download = `${item.audioTitle || 'vinheta-solene'}.wav`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
 
   const handleDownloadImage = (dataUrl: string, filename: string) => {
@@ -186,20 +158,13 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-elevated border border-hairline text-secondary font-sans">
               {items.length} {items.length === 1 ? 'salva' : 'salvas'}
             </span>
-            {isCloudActive ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-sans">
-                <Cloud className="w-3 h-3" />
-                <span>Nuvem Supabase Ativa</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-elevated border border-hairline text-secondary font-sans">
-                <DbIcon className="w-3 h-3" />
-                <span>Armazenamento Local Seguro</span>
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-elevated border border-hairline text-secondary font-sans">
+              <DbIcon className="w-3 h-3" />
+              <span>Armazenamento local</span>
+            </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
-            Suas criações salvas com áudios e imagens acessíveis diretamente neste dispositivo e sincronizadas na nuvem quando disponível.
+            Suas homenagens salvas neste navegador.
           </p>
         </div>
 
@@ -231,7 +196,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         <div className="flex flex-col items-center justify-center p-12 text-center rounded-3xl bg-surface border border-hairline card-tactile my-auto">
           <Loader2 className="w-8 h-8 text-accent-wine animate-spin mb-3" />
           <p className="text-sm font-bold text-primary font-sans">Carregando homenagens...</p>
-          <span className="text-xs text-secondary mt-1 font-sans">Consultando persistência local e nuvem Supabase</span>
+          <span className="text-xs text-secondary mt-1 font-sans">Consultando armazenamento local</span>
         </div>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 text-center rounded-3xl bg-surface border border-hairline card-tactile my-auto">
@@ -242,7 +207,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             Nenhuma homenagem salva ainda
           </h2>
           <p className="text-xs sm:text-sm text-secondary max-w-md mb-6 leading-relaxed font-sans">
-            As vinhetas em áudio e artes visuais geradas no chat ou no editor ficarão armazenadas automaticamente aqui no seu navegador.
+            As homenagens salvas neste navegador aparecerão aqui.
           </p>
           <button
             onClick={() => onNavigate('chat')}
@@ -255,7 +220,8 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         <div className="space-y-6">
           {items.map((item, index) => {
             const isRecent = index === 0;
-            const hasAudio = item.type === 'vinheta' || Boolean(item.audioDuration);
+            const hasAudio = item.type === 'vinheta' || Boolean(item.audioUrl);
+            const audioUrl = validAudio(item);
             const hasImages = Boolean(item.artRatio34Url || item.artRatio916Url || item.previewUrl);
 
             return (
@@ -287,12 +253,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                             Mais Recente
                           </span>
                         )}
-                        {item.source === 'supabase' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
-                            <Cloud className="w-2.5 h-2.5" />
-                            <span>Nuvem</span>
-                          </span>
-                        )}
+
                       </div>
                       <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">
                         {item.name}
@@ -391,16 +352,12 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                             {item.audioTitle || `Vinheta Solene em Áudio - ${item.name}`}
                           </h4>
                           <span className="text-xs text-secondary font-sans">
-                            Masterizado com Voz Solene e Trilha Orquestrada
+                            {audioUrl ? 'Áudio salvo' : 'Áudio indisponível'}
                           </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 self-start sm:self-auto">
-                        <span className="text-xs font-mono text-secondary bg-surface px-2 py-1 rounded-md border border-hairline">
-                          {item.audioDuration || '00:42'}
-                        </span>
-                      </div>
+
                     </div>
 
                     {/* Equalizer Bars */}
@@ -426,6 +383,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-hairline">
                       <button
                         onClick={() => handlePlayAudio(item)}
+                        disabled={!audioUrl}
                         className="flex items-center gap-2 px-5 py-2.5 rounded-xl btn-tactile-white text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer font-sans"
                       >
                         {playingItemId === item.id ? (
@@ -442,7 +400,8 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                       </button>
 
                       <button
-                        onClick={() => handleDownloadAudio(item.audioTitle || `vinheta-${item.name}`)}
+                        onClick={() => handleDownloadAudio(item)}
+                        disabled={!audioUrl}
                         className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-tactile text-primary text-xs font-semibold transition-all cursor-pointer font-sans"
                       >
                         <Download className="w-3.5 h-3.5 text-accent-wine" />

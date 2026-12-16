@@ -14,7 +14,11 @@ import { execFileSync, execSync } from 'child_process';
 
 const TARGET_DIR = '/opt/data/artes-teste';
 const CHROMIUM_BIN = '/opt/data/.local/bin/chromium';
-const SCRATCH_DIR = '/home/hermes/.hermes/profiles/coder/cache/scratch';
+const SCRATCH_DIR = process.env.HERMES_HOME
+  ? process.env.HERMES_HOME.includes('/profiles/')
+    ? path.join(process.env.HERMES_HOME, 'cache/scratch')
+    : path.join(process.env.HERMES_HOME, 'profiles/coder/cache/scratch')
+  : path.join(process.env.TMPDIR || '/tmp', 'hermes-scratch');
 
 if (!fs.existsSync(TARGET_DIR)) {
   fs.mkdirSync(TARGET_DIR, { recursive: true });

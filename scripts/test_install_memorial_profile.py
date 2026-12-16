@@ -30,11 +30,25 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 INSTALLER = REPO / "scripts" / "install_memorial_profile.py"
 
-SCRATCH = pathlib.Path("/home/hermes/.hermes/profiles/coder/cache/scratch")
+# Portabilidade: nunca fixa home antigo. Usa HERMES_HOME se existir;
+# caso contrário usa TMPDIR/tempfile (fixture local).
+_hermes_home = os.environ.get("HERMES_HOME")
+if _hermes_home:
+    _home_path = pathlib.Path(_hermes_home)
+    # HERMES_HOME pode apontar para a raiz do Hermes (/opt/data) ou para o
+    # próprio perfil (/opt/data/profiles/coder).
+    SCRATCH = (
+        _home_path / "cache" / "scratch"
+        if _home_path.name == "coder" or "/profiles/" in str(_home_path)
+        else _home_path / "profiles" / "coder" / "cache" / "scratch"
+    )
+else:
+    SCRATCH = pathlib.Path(tempfile.gettempdir()) / "hermes-scratch"
 FIXTURE = SCRATCH / "fixture-memorial-atendimento"
 
 # String sintética (NÃO é credencial real) montada por concatenação.
