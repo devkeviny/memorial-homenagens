@@ -141,25 +141,29 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     const needsContext =
       hasProgress(progress) &&
       (knownHermesId === undefined || (sessionId ? this.contextPending.has(sessionId) : false));
-    if (needsContext && sessionId) this.contextPending.delete(sessionId);
 
     const messages: Array<{ role: string; content: string }> = [];
     if (needsContext) {
       messages.push({ role: 'user', content: contextMessage(progress as Partial<CardData>) });
     }
-    if (sessionId && context && (context.receiptId || context.lastJob)) {
-      // Sem recibo e sem job, o estado inicial não precisa de contexto
-      // (a SOUL já instrui a coleta); o contexto entra quando algo muda.
-      const signature = `${context.receiptId ?? '-'}:${context.lastJob?.job_id ?? '-'}:${context.lastJob?.status ?? '-'}`;
-      if (this.toolsContextSent.get(sessionId) !== signature) {
-        this.toolsContextSent.set(sessionId, signature);
-        messages.push({ role: 'user', content: toolsContextMessage(context) });
-      }
+    const signature = context && sessionId
+      ? JSON.stringify([context.receiptId ?? null, context.lastJob?.job_id ?? null, context.lastJob?.status ?? null, context.lastJob?.render_id ?? null])
+      : undefined;
+    if (context && sessionId && signature !== undefined && this.toolsContextSent.get(sessionId) !== signature) {
+      messages.push({ role: 'user', content: toolsContextMessage(context) });
     }
     messages.push({ role: 'user', content: message });
 
-    const { envelope, returnedSessionId } = await this.callGateway(messages, sessionId, hermesId);
+    const { envelope, returnedSessionId, sessionRecreated } = await this.callGateway(messages, sessionId, hermesId);
 
+    if (sessionId) {
+      if (needsContext) this.contextPending.delete(sessionId);
+      if (signature !== undefined) this.toolsContextSent.set(sessionId, signature);
+    }
+    if (sessionId && sessionRecreated) {
+      this.contextPending.add(sessionId);
+      this.toolsContextSent.delete(sessionId);
+    }
     if (sessionId && returnedSessionId) {
       if (knownHermesId !== undefined && returnedSessionId !== knownHermesId) {
         // O gateway recriou a sessão: histórico perdido. O progresso segue
@@ -167,6 +171,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
         // turno; o serviço sinaliza `session_reset` na resposta da API.
         this.pendingResets.add(sessionId);
         this.contextPending.add(sessionId);
+        this.toolsContextSent.delete(sessionId);
       }
       this.hermesSessionByMemorial.set(sessionId, returnedSessionId.slice(0, SESSION_HEADER_MAX));
     }
@@ -177,7 +182,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     messages: Array<{ role: string; content: string }>,
     sessionId: string | undefined,
     hermesId: string | undefined,
-  ): Promise<{ envelope: unknown; returnedSessionId?: string }> {
+  ): Promise<{ envelope: unknown; returnedSessionId?: string; sessionRecreated: boolean }> {
     const url = `${this.baseUrl}/p/${encodeURIComponent(this.profile)}/v1/chat/completions`;
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -211,6 +216,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
           this.hermesSessionByMemorial.delete(sessionId);
           this.pendingResets.add(sessionId);
           this.contextPending.add(sessionId);
+          this.toolsContextSent.delete(sessionId);
           sessionRecreated = true;
           throw new AtendimentoGatewayError();
         }
@@ -227,7 +233,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
         const payload: unknown = await response.json().catch(() => {
           throw new AtendimentoGatewayError();
         });
-        return { envelope: this.parseEnvelope(payload), returnedSessionId };
+        return { envelope: this.parseEnvelope(payload), returnedSessionId, sessionRecreated };
       } catch (error) {
         if (error instanceof AtendimentoGatewayError) {
           if (attempt === 0 && sessionRecreated) {

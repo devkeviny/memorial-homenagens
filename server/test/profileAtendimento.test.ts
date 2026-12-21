@@ -95,7 +95,11 @@ test('T3.3 adapter: caminho feliz mapeia sessão, auth e corpo OpenAI', async (t
   assert.equal(req.headers['x-hermes-session-key'], 'memorial:sess-1');
   assert.equal(req.body.model, 'memorial-atendimento');
   assert.equal(req.body.stream, false);
-  assert.deepEqual(req.body.messages, [{ role: 'user', content: 'Olá' }]);
+  assert.equal(req.body.messages.length, 2);
+  assert.match(req.body.messages[0].content, /sessão sess-1/);
+  assert.match(req.body.messages[0].content, /nenhuma vinheta pode ser gerada/);
+  assert.equal(req.body.messages[1].content, 'Olá');
+  assert.equal(JSON.stringify(req.body).includes(TEST_KEY), false);
   assert.equal(adapter.takeSessionReset('sess-1'), false);
 });
 
@@ -169,10 +173,11 @@ test('T3.3 session_reset: id novo sinaliza e o turno seguinte reenvia o progress
   await service.chat(session.session_id, session_token, 'sou de Salvador');
   const third = mock.requests[2]!;
   assert.equal(third.headers['x-hermes-session-id'], 'recreated-42');
-  assert.equal(third.body.messages.length, 2);
+  assert.equal(third.body.messages.length, 3);
   assert.match(third.body.messages[0].content, /Dados já coletados/);
   assert.match(third.body.messages[0].content, /Ana/);
-  assert.equal(third.body.messages[1].content, 'sou de Salvador');
+  assert.match(third.body.messages[1].content, /Contexto do sistema/);
+  assert.equal(third.body.messages[2].content, 'sou de Salvador');
 });
 
 test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo não-JSON = erro', async (t) => {
@@ -215,6 +220,40 @@ test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo
   mode = 'badjson';
   await assert.rejects(adapter.respond('oi', { sessionId: 's1' }), AtendimentoGatewayError);
   assert.equal(mock.requests.length, 6);
+});
+
+test('contexto operacional: entrega, mudança, falha e reset sem progresso', async (t) => {
+  let fail = false;
+  let reset = false;
+  let current = 'gateway-1';
+  const mock = await startMockGateway((_req, res) => {
+    if (fail) { res.writeHead(401); res.end(); return; }
+    if (reset) { current = 'gateway-2'; reset = false; }
+    completion(res, { reply: 'ok', state: {} }, current);
+  });
+  t.after(() => mock.close());
+  const adapter = new ProfileAtendimentoAdapter({ baseUrl: mock.baseUrl, apiKey: TEST_KEY });
+  const ctx = { sessionId: 'session-test', progress: {} };
+  const hasTools = (i: number) => mock.requests[i]!.body.messages.some((m: {content: string}) => m.content.includes('Contexto do sistema'));
+  fail = true;
+  await assert.rejects(adapter.respond('início', ctx), AtendimentoGatewayError);
+  fail = false;
+  await adapter.respond('início', ctx);
+  await adapter.respond('continua', ctx);
+  assert.equal(hasTools(0), true);
+  assert.equal(hasTools(1), true);
+  assert.equal(hasTools(2), false);
+  await adapter.respond('confirmado', { ...ctx, receiptId: 'receipt-test' });
+  assert.equal(hasTools(3), true);
+  await adapter.respond('editado', ctx);
+  assert.equal(hasTools(4), true);
+  reset = true;
+  await adapter.respond('reset', ctx);
+  await adapter.respond('após reset', ctx);
+  assert.equal(hasTools(6), true);
+  await adapter.respond('outra sessão', { sessionId: 'other-session', progress: {} });
+  assert.equal(hasTools(7), true);
+  assert.match(mock.requests[7]!.body.messages[0].content, /other-session/);
 });
 
 test('T3.3 config: produção exige gateway; dev aceita ausente; parcial aborta', () => {
