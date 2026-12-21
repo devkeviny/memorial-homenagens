@@ -681,7 +681,10 @@ export class SqliteSessionStore implements SessionStore {
       const next: CardData = { ...session.data };
       if (musica) next.musica = { ...musica };
       else delete next.musica;
-      computeDataHash(next); // valida antes de gravar
+      const nextHash = computeDataHash(next); // valida antes de gravar
+      // Apenas a seleção integralmente igual ao card é no-op: metadados
+      // alterados também exigem nova confirmação explícita.
+      if (nextHash === computeDataHash(session.data)) return { session, versioned: false };
       const result = this.db
         .prepare(
           `UPDATE memorial_sessions

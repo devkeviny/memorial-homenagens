@@ -256,6 +256,54 @@ test('F4 HTTP: ferramentas exigem chave escopada e recibo; sem recibo, zero desp
   assert.equal(status.body.result.job_id, generated.body.result.job_id);
 });
 
+test('F4 HTTP: reconfirmar música idêntica preserva recibo; mudança invalida', async (t) => {
+  const adapter = new AudioServiceJobAdapter({ baseUrl: 'http://127.0.0.1:9', apiKey: 'test-only', confirmationKey: 'chave-de-recibos-com-mais-de-32-caracteres' });
+  adapter.listCatalog = async () => [
+    { id: 'piano_suave_solene', title: 'Piano Suave Solene', duration_s: 24 },
+    { id: 'orgao_solene', title: 'Órgão Solene', duration_s: 30 },
+  ];
+  const fake = new FakeJobPort();
+  const { baseUrl, runtime } = await boot(t, { audioAdapter: adapter, jobPort: fake, audioEnabled: true, toolsKey: TOOLS_KEY });
+  const a = await confirmedSession(baseUrl, { ...baseData, musica: { fonte: 'catalogo', catalog_id: 'piano_suave_solene', titulo: 'Piano Suave Solene' } });
+  const before = runtime.store.getSession(a.id)!;
+  const tool = (catalog_id: string, session_id = a.id) => jsonFetch(`${baseUrl}/internal/tools/confirmar_musica`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-memorial-tools-key': TOOLS_KEY },
+    body: JSON.stringify({ session_id, catalog_id }),
+  });
+  const same = await tool('piano_suave_solene');
+  assert.equal(same.status, 200);
+  assert.equal(same.body.result.versioned, false);
+  assert.deepEqual(runtime.store.getSession(a.id), before);
+  assert.equal(same.body.result.confirmation_card.data_hash, computeDataHash(before.data!));
+  const unauthorized = await jsonFetch(`${baseUrl}/internal/tools/gerar_vinheta`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-memorial-tools-key': TOOLS_KEY },
+    body: JSON.stringify({ session_id: a.id }),
+  });
+  assert.equal(unauthorized.status, 403);
+  assert.equal(fake.calls, 0);
+  const invalid = await tool('inexistente');
+  assert.equal(invalid.status, 404);
+  assert.deepEqual(runtime.store.getSession(a.id), before);
+  const b = await confirmedSession(baseUrl, { ...baseData, musica: { fonte: 'catalogo', catalog_id: 'piano_suave_solene', titulo: 'Piano Suave Solene' } });
+  assert.equal((await tool('piano_suave_solene', b.id)).body.result.versioned, false);
+  const changed = await tool('orgao_solene');
+  const valid = await jsonFetch(`${baseUrl}/internal/tools/gerar_vinheta`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-memorial-tools-key': TOOLS_KEY },
+    body: JSON.stringify({ session_id: b.id, recibo_id: b.receiptId }),
+  });
+  assert.equal(valid.status, 202);
+  assert.equal(fake.calls, 1);
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.result.versioned, true);
+  const stale = await jsonFetch(`${baseUrl}/internal/tools/gerar_vinheta`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-memorial-tools-key': TOOLS_KEY },
+    body: JSON.stringify({ session_id: a.id, recibo_id: a.receiptId }),
+  });
+  assert.equal(stale.status, 403);
+  assert.equal(fake.calls, 1);
+  assert.equal(runtime.store.listJobs(a.id).length, 0);
+});
+
 test('F4 HTTP: música do catálogo entra no card e trocar invalida a confirmação', async (t) => {
   const adapter = new AudioServiceJobAdapter({
     baseUrl: 'http://127.0.0.1:9',
