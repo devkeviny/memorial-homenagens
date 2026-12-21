@@ -95,10 +95,11 @@ test('T3.3 adapter: caminho feliz mapeia sessão, auth e corpo OpenAI', async (t
   assert.equal(req.headers['x-hermes-session-key'], 'memorial:sess-1');
   assert.equal(req.body.model, 'memorial-atendimento');
   assert.equal(req.body.stream, false);
-  assert.equal(req.body.messages.length, 2);
+  assert.equal(req.body.messages.length, 1);
+  assert.equal(req.body.messages[0].role, 'user');
   assert.match(req.body.messages[0].content, /sessão sess-1/);
   assert.match(req.body.messages[0].content, /nenhuma vinheta pode ser gerada/);
-  assert.equal(req.body.messages[1].content, 'Olá');
+  assert.match(req.body.messages[0].content, /\n\nOlá$/);
   assert.equal(JSON.stringify(req.body).includes(TEST_KEY), false);
   assert.equal(adapter.takeSessionReset('sess-1'), false);
 });
@@ -173,11 +174,11 @@ test('T3.3 session_reset: id novo sinaliza e o turno seguinte reenvia o progress
   await service.chat(session.session_id, session_token, 'sou de Salvador');
   const third = mock.requests[2]!;
   assert.equal(third.headers['x-hermes-session-id'], 'recreated-42');
-  assert.equal(third.body.messages.length, 3);
+  assert.equal(third.body.messages.length, 1);
   assert.match(third.body.messages[0].content, /Dados já coletados/);
   assert.match(third.body.messages[0].content, /Ana/);
-  assert.match(third.body.messages[1].content, /Contexto do sistema/);
-  assert.equal(third.body.messages[2].content, 'sou de Salvador');
+  assert.match(third.body.messages[0].content, /Contexto do sistema/);
+  assert.match(third.body.messages[0].content, /\n\nsou de Salvador$/);
 });
 
 test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo não-JSON = erro', async (t) => {

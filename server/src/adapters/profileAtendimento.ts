@@ -142,17 +142,20 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
       hasProgress(progress) &&
       (knownHermesId === undefined || (sessionId ? this.contextPending.has(sessionId) : false));
 
-    const messages: Array<{ role: string; content: string }> = [];
+    // O gateway processa apenas a última mensagem user do request. Contextos e
+    // texto do visitante devem permanecer juntos no mesmo turno.
+    const parts: string[] = [];
     if (needsContext) {
-      messages.push({ role: 'user', content: contextMessage(progress as Partial<CardData>) });
+      parts.push(contextMessage(progress as Partial<CardData>));
     }
     const signature = context && sessionId
       ? JSON.stringify([context.receiptId ?? null, context.lastJob?.job_id ?? null, context.lastJob?.status ?? null, context.lastJob?.render_id ?? null])
       : undefined;
     if (context && sessionId && signature !== undefined && this.toolsContextSent.get(sessionId) !== signature) {
-      messages.push({ role: 'user', content: toolsContextMessage(context) });
+      parts.push(toolsContextMessage(context));
     }
-    messages.push({ role: 'user', content: message });
+    parts.push(message);
+    const messages = [{ role: 'user', content: parts.join('\n\n') }];
 
     const { envelope, returnedSessionId, sessionRecreated } = await this.callGateway(messages, sessionId, hermesId);
 
