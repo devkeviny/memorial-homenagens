@@ -1,50 +1,254 @@
 -- ==============================================================================
--- SCHEMA SUPABASE: MEMORIAL DE HOMENAGENS
+-- SCHEMA SUPABASE: MEMORIAL DE HOMENAGENS — R3 (sessão + posse por Bearer)
 -- Projeto: devkeviny/memorial-homenagens
--- Data: 2026-11-26
+-- Revisão: 2026-12-24 (Security) — SUBSTITUI a versão pública de 2026-11-26.
+-- ==============================================================================
+-- POR QUÊ FOI REESCRITO (specs/005-memorial-ptbr/R3-RECONCILIACAO.md §1:
+--   "O SQL de specs/004-supabase-schema.sql NAO deve ser aplicado: as policies de
+--    leitura, insercao e exclusao publicas (USING (true)) contradizem R3.")
+-- A versão anterior concedia a `anon`: SELECT true, INSERT true e DELETE true —
+-- qualquer visitante anônimo com a chave publicável apagava a tabela inteira.
+--
+-- MODELO DE ACESSO (três camadas, todas verificadas pelo harness
+-- scripts/verify_supabase_rls.sh):
+--   1. `anon`            -> ZERO privilégio (REVOKE ALL, sem policy). Nenhum acesso.
+--   2. `authenticated`   -> só a própria sessão: RLS compara o claim
+--                           `memorial_token` do JWT com `token_sha256` da sessão.
+--                           Sem claim / token errado => 0 linhas (fail-closed).
+--   3. `service_role`    -> backend `memorial-api` (BYPASSRLS). Único caminho de
+--                           escrita de produção. NUNCA vai ao bundle do cliente.
+--
+-- A borda pública (navegador) é o `memorial-api` (Bearer de sessão opaco, ver
+-- specs/005-memorial-ptbr/plan.md §3) — o frontend não fala com o PostgREST.
+-- Retenção: 7 dias (R3 §1) em `expires_at` + função `memorial_purge_expired()`.
 -- ==============================================================================
 
--- 1. Tabela Principal: homenagens
-CREATE TABLE IF NOT EXISTS public.homenagens (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    nome_falecido TEXT NOT NULL,
-    data_nascimento TEXT,
-    data_falecimento TEXT,
-    cidade_cerimonia TEXT,
-    local_cerimonia TEXT,
-    horario_cerimonia TEXT,
-    mensagem_homenagem TEXT,
-    audio_url TEXT,
-    artes JSONB DEFAULT '{}'::jsonb, -- { "feed_3x4": "...", "stories_9x16": "...", "perfil": "..." }
-    status TEXT DEFAULT 'concluido',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('America/Sao_Paulo'::text, now()) NOT NULL
+create extension if not exists pgcrypto;  -- digest()/gen_random_uuid() em Supabase
+
+-- ------------------------------------------------------------------------------
+-- 1. Sessão de atendimento (dona de todo dado do visitante)
+-- ------------------------------------------------------------------------------
+create table if not exists public.memorial_sessions (
+    session_id          text primary key
+                        check (session_id ~ '^[A-Za-z0-9_-]{16,64}$'),
+    token_sha256        text not null unique          -- hex(sha256(token)); token nunca em claro
+                        check (token_sha256 ~ '^[0-9a-f]{64}$'),
+    status              text not null default 'collecting'
+                        check (status in ('collecting','awaiting_confirmation','confirmed','generating','done')),
+    data_version        integer not null default 0 check (data_version >= 0),
+    card_data           jsonb not null default '{}'::jsonb
+                        check (octet_length(card_data::text) <= 16384),   -- teto do payload da API
+    gateway_session_id  text,
+    created_at          timestamptz not null default now(),
+    updated_at          timestamptz not null default now(),
+    expires_at          timestamptz not null default now() + interval '7 days'
 );
+create index if not exists idx_memorial_sessions_expires_at on public.memorial_sessions (expires_at);
 
--- 2. Índices para Consulta Rápida
-CREATE INDEX IF NOT EXISTS idx_homenagens_created_at ON public.homenagens (created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_homenagens_nome ON public.homenagens (nome_falecido);
+-- ------------------------------------------------------------------------------
+-- 2. Mensagens do atendimento (histórico da conversa, por sessão)
+-- ------------------------------------------------------------------------------
+create table if not exists public.memorial_messages (
+    id          bigint generated always as identity primary key,
+    session_id  text not null references public.memorial_sessions (session_id) on delete cascade,
+    role        text not null check (role in ('user','assistant')),
+    content     text not null check (char_length(content) between 1 and 8000),
+    created_at  timestamptz not null default now(),
+    expires_at  timestamptz not null default now() + interval '7 days'
+);
+create index if not exists idx_memorial_messages_session_created
+    on public.memorial_messages (session_id, created_at);
+create index if not exists idx_memorial_messages_expires_at on public.memorial_messages (expires_at);
 
--- 3. Habilitação de Row Level Security (RLS)
-ALTER TABLE public.homenagens ENABLE ROW LEVEL SECURITY;
+-- ------------------------------------------------------------------------------
+-- 3. Homenagens (card concluído) — mesma chave de posse: session_id
+--    NOTA: `artes` guarda referências (URL/caminho canônico do artefato), nunca
+--    data: URL base64 — o teto abaixo impede que a tabela vire depósito de mídia.
+-- ------------------------------------------------------------------------------
+create table if not exists public.memorial_homenagens (
+    id                  uuid primary key default gen_random_uuid(),
+    session_id          text not null references public.memorial_sessions (session_id) on delete cascade,
+    nome_falecido       text not null check (char_length(nome_falecido) between 1 and 200),
+    data_nascimento     text check (char_length(data_nascimento) <= 32),
+    data_falecimento    text check (char_length(data_falecimento) <= 32),
+    cidade_cerimonia    text check (char_length(cidade_cerimonia) <= 200),
+    local_cerimonia     text check (char_length(local_cerimonia) <= 200),
+    horario_cerimonia   text check (char_length(horario_cerimonia) <= 64),
+    mensagem_homenagem  text check (char_length(mensagem_homenagem) <= 4000),
+    audio_url           text check (char_length(audio_url) <= 512),
+    artes               jsonb not null default '{}'::jsonb
+                        check (octet_length(artes::text) <= 32768),
+    status              text not null default 'rascunho'
+                        check (status in ('rascunho','concluido')),
+    created_at          timestamptz not null default now(),
+    expires_at          timestamptz not null default now() + interval '7 days'
+);
+create index if not exists idx_memorial_homenagens_session_created
+    on public.memorial_homenagens (session_id, created_at desc);
+create index if not exists idx_memorial_homenagens_expires_at on public.memorial_homenagens (expires_at);
 
--- 4. Políticas de Acesso Público Respeitoso (Anon)
--- Leitura pública de homenagens
-CREATE POLICY "Leitura pública de homenagens"
-ON public.homenagens
-FOR SELECT
-TO anon, authenticated
-USING (true);
+-- ------------------------------------------------------------------------------
+-- 4. updated_at automático (sessão)
+-- ------------------------------------------------------------------------------
+create or replace function public.memorial_touch_updated_at()
+returns trigger
+language plpgsql
+security invoker
+set search_path = pg_catalog, public
+as $$
+begin
+    new.updated_at := now();
+    return new;
+end;
+$$;
 
--- Inserção de nova homenagem por qualquer visitante (sem login obrigatório no app solene)
-CREATE POLICY "Inserção pública de homenagens"
-ON public.homenagens
-FOR INSERT
-TO anon, authenticated
-WITH CHECK (true);
+drop trigger if exists trg_memorial_sessions_touch on public.memorial_sessions;
+create trigger trg_memorial_sessions_touch
+    before update on public.memorial_sessions
+    for each row execute function public.memorial_touch_updated_at();
 
--- Exclusão de homenagem do próprio usuário/dispositivo
-CREATE POLICY "Exclusão pública de homenagens"
-ON public.homenagens
-FOR DELETE
-TO anon, authenticated
-USING (true);
+-- ------------------------------------------------------------------------------
+-- 5. RLS: ligar + FORÇAR em todas as tabelas; ZERO policy para `anon`
+-- ------------------------------------------------------------------------------
+alter table public.memorial_sessions   enable row level security;
+alter table public.memorial_sessions   force  row level security;
+alter table public.memorial_messages   enable row level security;
+alter table public.memorial_messages   force  row level security;
+alter table public.memorial_homenagens enable row level security;
+alter table public.memorial_homenagens force  row level security;
+
+-- ------------------------------------------------------------------------------
+-- 6. Privilégios: anon revogado; authenticated só com as policies; service_role total
+-- ------------------------------------------------------------------------------
+revoke all on public.memorial_sessions   from public, anon, authenticated;
+revoke all on public.memorial_messages   from public, anon, authenticated;
+revoke all on public.memorial_homenagens from public, anon, authenticated;
+
+-- `anon` NUNCA recebe nada: nenhum SELECT, nenhum INSERT, nenhum DELETE.
+revoke all on public.memorial_sessions   from anon;
+revoke all on public.memorial_messages   from anon;
+revoke all on public.memorial_homenagens from anon;
+
+-- `authenticated`: apenas o necessário, sempre filtrado por RLS (claim memorial_token).
+grant select, insert, update, delete on public.memorial_sessions   to authenticated;
+grant select, insert, update, delete on public.memorial_messages   to authenticated;
+grant select, insert, update, delete on public.memorial_homenagens to authenticated;
+grant usage, select on sequence public.memorial_messages_id_seq     to authenticated;
+
+-- `service_role`: backend memorial-api (única borda de escrita em produção).
+grant all on public.memorial_sessions   to service_role;
+grant all on public.memorial_messages   to service_role;
+grant all on public.memorial_homenagens to service_role;
+grant usage, select on sequence public.memorial_messages_id_seq to service_role;
+
+-- ------------------------------------------------------------------------------
+-- 7. Policies por sessão (camada `authenticated`)
+--    Posse = sha256(claim `memorial_token`) == token_sha256 da sessão.
+--    Sem claim ou token desconhecido => a expressão é NULL => nada é visível/gravável.
+-- ------------------------------------------------------------------------------
+drop policy if exists memorial_sessions_own_session on public.memorial_sessions;
+create policy memorial_sessions_own_session
+    on public.memorial_sessions
+    for all
+    to authenticated
+    using (
+        token_sha256 = encode(
+            digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+            'hex')
+    )
+    with check (
+        token_sha256 = encode(
+            digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+            'hex')
+    );
+
+drop policy if exists memorial_messages_own_session on public.memorial_messages;
+create policy memorial_messages_own_session
+    on public.memorial_messages
+    for all
+    to authenticated
+    using (
+        exists (
+            select 1 from public.memorial_sessions s
+            where s.session_id = memorial_messages.session_id
+              and s.token_sha256 = encode(
+                    digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+                    'hex')
+        )
+    )
+    with check (
+        exists (
+            select 1 from public.memorial_sessions s
+            where s.session_id = memorial_messages.session_id
+              and s.token_sha256 = encode(
+                    digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+                    'hex')
+        )
+    );
+
+drop policy if exists memorial_homenagens_own_session on public.memorial_homenagens;
+create policy memorial_homenagens_own_session
+    on public.memorial_homenagens
+    for all
+    to authenticated
+    using (
+        exists (
+            select 1 from public.memorial_sessions s
+            where s.session_id = memorial_homenagens.session_id
+              and s.token_sha256 = encode(
+                    digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+                    'hex')
+        )
+    )
+    with check (
+        exists (
+            select 1 from public.memorial_sessions s
+            where s.session_id = memorial_homenagens.session_id
+              and s.token_sha256 = encode(
+                    digest(coalesce(current_setting('request.jwt.claims', true)::jsonb ->> 'memorial_token', ''), 'sha256'),
+                    'hex')
+        )
+    );
+
+-- ------------------------------------------------------------------------------
+-- 8. Retenção de 7 dias (R3 §1) — purga de expirados, só pelo backend
+-- ------------------------------------------------------------------------------
+create or replace function public.memorial_purge_expired()
+returns table (sessions_removed bigint, messages_removed bigint, homenagens_removed bigint)
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+    v_s bigint;
+    v_m bigint;
+    v_h bigint;
+begin
+    -- Filhos de sessão expirada contam como expirados (posse é da sessão).
+    delete from public.memorial_messages
+     where expires_at <= now()
+        or session_id in (select session_id from public.memorial_sessions where expires_at <= now());
+    get diagnostics v_m = row_count;
+    delete from public.memorial_homenagens
+     where expires_at <= now()
+        or session_id in (select session_id from public.memorial_sessions where expires_at <= now());
+    get diagnostics v_h = row_count;
+    delete from public.memorial_sessions where expires_at <= now();
+    get diagnostics v_s = row_count;
+    return query select v_s, v_m, v_h;
+end;
+$$;
+
+revoke all on function public.memorial_purge_expired() from public, anon, authenticated;
+grant execute on function public.memorial_purge_expired() to service_role;
+revoke all on function public.memorial_touch_updated_at() from public, anon, authenticated;
+
+-- ------------------------------------------------------------------------------
+-- 9. Operação (fora do DDL; aplicar conforme decisão de infra)
+--    - pg_cron:  select cron.schedule('memorial-purge', '17 * * * *',
+--                  $$select * from public.memorial_purge_expired()$$);
+--    - Backups: restore deve rodar `select public.memorial_purge_expired();`
+--      antes de reabrir o tráfego (restore não ressuscita expirado — R3 §1).
+--    - A chave `service_role` vive só no `memorial-api`; `sb_publishable_` (anon)
+--      não é usada por nenhum cliente do memorial (R3 §1: supabase.ts é legado).
+-- ------------------------------------------------------------------------------
