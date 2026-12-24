@@ -66,10 +66,13 @@ export interface ChatMessage {
     velorio: string;
     sepultamento: string;
     mensagem: string;
+    cidade?: string;
+    data_version?: number;
   };
   isAudioResult?: boolean;
   audioTitle?: string;
   audioDuration?: string;
+  audioUrl?: string;
   isArtResult?: boolean;
   artRatio34Url?: string;
   artRatio916Url?: string;

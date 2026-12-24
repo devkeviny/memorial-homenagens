@@ -1,0 +1,680 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
+import { FileArtifactStore } from './artifacts/fileArtifactStore.js';
+import { assertVoiceSelectable, MemoryVoiceCatalog } from './catalog/voiceCatalog.js';
+import { ConfigError } from './config/env.js';
+import { createSafeLogger } from './http/safeLog.js';
+import { DisabledJobPort, type JobPort } from './jobs/jobPort.js';
+import { JobPoller } from './jobs/jobPoller.js';
+import {
+  ApiError,
+  buildCard,
+  computeDataHash,
+  hashToken,
+  validateCardData,
+  type CardData,
+  type MemorialJob,
+  type MemorialSession,
+  type MusicSelection,
+  type VoiceCatalog,
+} from './types.js';
+import { AtendimentoService, type AtendimentoPort } from './services/atendimentoService.js';
+import { VinhetaService } from './services/vinhetaService.js';
+import { SqliteSessionStore } from './store/sqliteStore.js';
+import type { SessionStore } from './store/sessionStore.js';
+
+export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => void;
+
+export interface MemorialRuntimeOptions {
+  store?: SqliteSessionStore;
+  catalog?: VoiceCatalog;
+  jobPort?: JobPort;
+  /** Adapter real do audio-service (busca/catálogo/vozes + JobPort). */
+  audioAdapter?: AudioServiceJobAdapter;
+  /** Chave escopada das ferramentas internas do agente (MCP). */
+  toolsKey?: string;
+  atendimento?: AtendimentoPort;
+  atendimentoService?: AtendimentoService;
+  audioEnabled?: boolean;
+  artifactDir?: string;
+  dbPath?: string;
+  nodeEnv?: 'development' | 'test' | 'production';
+  logger?: (line: string) => void;
+}
+
+export interface MemorialRuntime {
+  handler: RequestHandler;
+  store: SqliteSessionStore;
+  catalog: VoiceCatalog;
+  jobPort: JobPort;
+  audioAdapter?: AudioServiceJobAdapter;
+  toolsKey?: string;
+  poller: JobPoller;
+  artifacts: FileArtifactStore;
+  atendimento: AtendimentoService;
+  vinheta: VinhetaService;
+  audioEnabled: boolean;
+  close(): void;
+}
+
+class UnavailableAtendimentoAdapter implements AtendimentoPort {
+  async respond(): Promise<unknown> {
+    throw new Error('Atendimento não configurado');
+  }
+}
+
+function json(res: ServerResponse, status: number, body: unknown): number {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(JSON.stringify(body));
+  return status;
+}
+
+function bearer(req: IncomingMessage): string | undefined {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return undefined;
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(header.trim());
+  return match?.[1];
+}
+
+function readJson(req: IncomingMessage, limit = 16 * 1024): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer) => {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > limit) {
+        // Não destrói o socket: o cliente precisa receber o 413.
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(bytes);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        reject(new ApiError('invalid_data', 'Payload JSON excede 16 KB', 413));
+        return;
+      }
+      if (size === 0) {
+        resolve(undefined);
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new ApiError('invalid_data', 'JSON inválido', 400));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function plainSession(session: MemorialSession): Record<string, unknown> {
+  return {
+    session_id: session.session_id,
+    data_version: session.data_version,
+    status: session.status,
+    data: session.data,
+    data_hash: session.data ? computeDataHash(session.data) : undefined,
+    confirmed_at: session.confirmed_at,
+    confirmation_expires_at: session.confirmation_expires_at,
+    receipt_id: session.confirmation_receipt_id ?? null,
+  };
+}
+
+const PUBLIC_METRIC_KEYS = [
+  'lufs',
+  'true_peak_dbtp',
+  'duck_measured_db',
+  'duck_target_db',
+  'duration_s',
+  'cached',
+  'render_id',
+  'voice_music_ratio_db',
+];
+
+function publicMetrics(job: MemorialJob): Record<string, unknown> | null {
+  if (!job.metrics) return null;
+  const out: Record<string, unknown> = {};
+  for (const key of PUBLIC_METRIC_KEYS) {
+    if (job.metrics[key] !== undefined) out[key] = job.metrics[key];
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function publicJob(job: MemorialJob, artifacts: FileArtifactStore): Record<string, unknown> {
+  const first = job.artifacts?.[0];
+  const persisted = first ? Boolean(artifacts.getMetadata(first.artifact_id)) : false;
+  const durationS = typeof job.metrics?.duration_s === 'number' ? job.metrics.duration_s : undefined;
+  return {
+    job_id: job.job_id,
+    status: job.status,
+    error: job.error ?? null,
+    duration_ms: first?.duration_ms ?? (durationS !== undefined ? Math.round(durationS * 1000) : null),
+    artifact_url: persisted && first ? `/api/memorial/artifacts/${encodeURIComponent(first.artifact_id)}` : null,
+    render_id: job.render_id ?? null,
+    engine_used: job.engine_used ?? null,
+    adjustment_of: job.adjustment_of ?? null,
+    metrics: publicMetrics(job),
+    artifacts: (job.artifacts ?? []).map((artifact) => ({
+      artifact_id: artifact.artifact_id,
+      duration_ms: artifact.duration_ms,
+      persisted: Boolean(artifacts.getMetadata(artifact.artifact_id)),
+    })),
+  };
+}
+
+function requireToken(store: SessionStore, token: string | undefined): MemorialSession {
+  if (!token) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+  const session = store.findSessionByToken(hashToken(token));
+  if (!session) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+  return session;
+}
+
+function requireOwnedSession(
+  store: SessionStore,
+  token: string | undefined,
+  sessionId: string,
+): MemorialSession {
+  const auth = requireToken(store, token);
+  const target = store.getSession(sessionId);
+  if (!target) throw new ApiError('job_not_found', 'Sessão não encontrada', 404);
+  if (target.session_id !== auth.session_id) throw new ApiError('forbidden', 'Posse de sessão não autorizada', 403);
+  return target;
+}
+
+function ownedArtifact(runtime: MemorialRuntime, sessionId: string, artifactId: string): boolean {
+  return runtime.store
+    .listJobs(sessionId)
+    .some((job) => job.artifacts?.some((artifact) => artifact.artifact_id === artifactId) ?? false);
+}
+
+function routePattern(pathname: string): string {
+  if (pathname === '/healthz') return '/healthz';
+  if (pathname === '/api/memorial/voices') return '/api/memorial/voices';
+  if (pathname === '/api/memorial/sessions') return '/api/memorial/sessions';
+  if (pathname === '/api/memorial/chat') return '/api/memorial/chat';
+  if (pathname === '/api/memorial/history') return '/api/memorial/history';
+  if (pathname === '/api/memorial/vinheta/generate') return '/api/memorial/vinheta/generate';
+  if (pathname === '/api/memorial/music/catalog') return '/api/memorial/music/catalog';
+  if (pathname === '/api/memorial/music/search') return '/api/memorial/music/search';
+  if (pathname === '/api/memorial/music/confirm') return '/api/memorial/music/confirm';
+  if (/^\/api\/memorial\/jobs\/[^/]+\/adjust$/.test(pathname)) return '/api/memorial/jobs/:id/adjust';
+  if (/^\/internal\/tools\/[^/]+$/.test(pathname)) return '/internal/tools/:name';
+  if (/^\/api\/memorial\/sessions\/[^/]+\/data$/.test(pathname)) return '/api/memorial/sessions/:id/data';
+  if (/^\/api\/memorial\/sessions\/[^/]+\/confirm$/.test(pathname)) return '/api/memorial/sessions/:id/confirm';
+  if (/^\/api\/memorial\/sessions\/[^/]+$/.test(pathname)) return '/api/memorial/sessions/:id';
+  if (/^\/api\/memorial\/jobs\/[^/]+$/.test(pathname)) return '/api/memorial/jobs/:id';
+  if (/^\/api\/memorial\/artifacts\/[^/]+$/.test(pathname)) return '/api/memorial/artifacts/:id';
+  return 'unmatched';
+}
+
+function buildCardSafe(session: MemorialSession) {
+  if (!session.data) return undefined;
+  return buildCard(session.data, session.data_version);
+}
+
+/**
+ * Resolve a confirmação de música contra a fonte real: catálogo precisa
+ * existir; YouTube é canonicalizado pela busca (o título/canal gravados
+ * são os do candidato que o visitante viu, nunca texto livre do cliente).
+ */
+async function resolveMusicConfirmation(
+  runtime: MemorialRuntime,
+  body: Record<string, unknown>,
+): Promise<MusicSelection | null> {
+  if (body.musica === null || body.remove === true) return null;
+  if (!runtime.audioAdapter) throw new ApiError('music_unavailable', 'Música indisponível', 503);
+  const catalogId = body.catalog_id;
+  const youtubeUrl = body.youtube_url;
+  if (typeof catalogId === 'string' && catalogId.trim()) {
+    const tracks = await runtime.audioAdapter.listCatalog();
+    const track = tracks.find((t) => t.id === catalogId.trim());
+    if (!track) throw new ApiError('music_not_found', 'Música não encontrada no catálogo', 404);
+    return { fonte: 'catalogo', catalog_id: track.id, titulo: track.title };
+  }
+  if (typeof youtubeUrl === 'string' && youtubeUrl.trim()) {
+    const result = await runtime.audioAdapter.searchMusic(youtubeUrl.trim(), 1);
+    const candidate = result.candidates[0];
+    if (!candidate || !candidate.url) throw new ApiError('music_not_found', 'Vídeo não encontrado', 404);
+    return {
+      fonte: 'youtube',
+      youtube_url: candidate.url,
+      titulo: candidate.title,
+      canal: candidate.uploader,
+    };
+  }
+  throw new ApiError('invalid_data', 'Informe catalog_id ou youtube_url', 400);
+}
+
+function toolsAuthorized(runtime: MemorialRuntime, req: IncomingMessage): boolean {
+  if (!runtime.toolsKey) return false;
+  const header = req.headers['x-memorial-tools-key'];
+  if (typeof header !== 'string' || header.length !== runtime.toolsKey.length) return false;
+  return timingSafeEqual(Buffer.from(header), Buffer.from(runtime.toolsKey));
+}
+
+/**
+ * Ferramentas fechadas do agente memorial (Fase 4). Conjunto fixo, sem
+ * shell/FFmpeg livre: cada operação valida sessão e, para gerar, exige o
+ * recibo emitido no clique de confirmação do visitante.
+ */
+async function handleTool(
+  runtime: MemorialRuntime,
+  req: IncomingMessage,
+  send: (status: number, body: unknown) => number,
+  name: string,
+): Promise<number> {
+  if (!toolsAuthorized(runtime, req)) {
+    return send(401, { error: { code: 'invalid_session', message: 'Não autorizado' } });
+  }
+  if (name === '_stats' && req.method === 'GET') {
+    return send(200, { counters: runtime.audioAdapter?.counters ?? null });
+  }
+  if (req.method !== 'POST') {
+    return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+  }
+  const body = (await readJson(req)) as Record<string, unknown> | undefined;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+  const sessionId = body.session_id;
+  if (typeof sessionId !== 'string' || !sessionId) throw new ApiError('invalid_data', 'session_id é obrigatório', 400);
+  const session = runtime.store.getSession(sessionId);
+  if (!session) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+  const adapter = runtime.audioAdapter;
+
+  switch (name) {
+    case 'buscar_musica': {
+      if (!adapter) throw new ApiError('music_unavailable', 'Busca de música indisponível', 503);
+      const termo = body.termo;
+      if (typeof termo !== 'string' || !termo.trim()) throw new ApiError('invalid_data', 'termo é obrigatório', 400);
+      const result = await adapter.searchMusic(termo.trim(), 3);
+      return send(200, { ok: true, result });
+    }
+    case 'listar_catalogo': {
+      if (!adapter) throw new ApiError('music_unavailable', 'Catálogo indisponível', 503);
+      const tracks = await adapter.listCatalog();
+      return send(200, { ok: true, result: { tracks } });
+    }
+    case 'listar_vozes': {
+      const catalogo = runtime.catalog.listPublicVoices();
+      const servico = adapter ? await adapter.listServiceVoices() : [];
+      const vozesServico = servico.map((v) => ({
+        id: typeof v.id === 'string' ? v.id : typeof v.voice_id === 'string' ? v.voice_id : undefined,
+        name: typeof v.name === 'string' ? v.name : undefined,
+        language: typeof v.language === 'string' ? v.language : undefined,
+        kind: typeof v.kind === 'string' ? v.kind : undefined,
+      }));
+      return send(200, {
+        ok: true,
+        result: {
+          padrao_pt_br: { motores: ['fish-v1 (primeiro)', 'omnivoice (fallback)'], generos: ['voz-solene-feminina', 'voz-solene-masculina'] },
+          catalogo_homologado: catalogo,
+          vozes_servico: vozesServico,
+        },
+      });
+    }
+    case 'confirmar_musica': {
+      const musica = await resolveMusicConfirmation(runtime, body);
+      const { session: updated, versioned } = runtime.store.setMusicSelectionBySession(sessionId, musica);
+      return send(200, {
+        ok: true,
+        result: {
+          musica,
+          versioned,
+          confirmation_card: updated.data ? buildCard(updated.data, updated.data_version) : null,
+        },
+      });
+    }
+    case 'gerar_vinheta': {
+      const reciboId = body.recibo_id;
+      if (typeof reciboId !== 'string' || !reciboId) {
+        throw new ApiError('receipt_invalid', 'Recibo de confirmação obrigatório', 403);
+      }
+      const owner = runtime.store.findSessionByReceipt(reciboId);
+      if (!owner || owner.session_id !== sessionId) {
+        throw new ApiError('receipt_invalid', 'Recibo não pertence à sessão', 403);
+      }
+      const result = await runtime.vinheta.generateAuthorized({
+        receiptId: reciboId,
+        audioEnabled: runtime.audioEnabled,
+      });
+      return send(202, { ok: true, result });
+    }
+    case 'ajustar_vinheta': {
+      const jobId = body.job_id;
+      if (typeof jobId !== 'string' || !jobId) throw new ApiError('invalid_data', 'job_id é obrigatório', 400);
+      const result = await runtime.vinheta.adjust({
+        sessionId,
+        jobId,
+        overrides: body.overrides,
+        audioEnabled: runtime.audioEnabled,
+      });
+      return send(202, { ok: true, result });
+    }
+    case 'status_vinheta': {
+      const jobId = body.job_id;
+      if (typeof jobId !== 'string' || !jobId) throw new ApiError('invalid_data', 'job_id é obrigatório', 400);
+      const job = runtime.store.getJob(jobId);
+      if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+      if (job.session_id !== sessionId) throw new ApiError('forbidden', 'Job não pertence à sessão', 403);
+      return send(200, { ok: true, result: publicJob(job, runtime.artifacts) });
+    }
+    default:
+      return send(404, { error: { code: 'not_found', message: 'Ferramenta não encontrada' } });
+  }
+}
+
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  runtime: MemorialRuntime,
+): Promise<number> {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const path = url.pathname;
+  const method = req.method ?? 'GET';
+  const send = (status: number, body: unknown): number => json(res, status, body);
+  const unauthorized = () => send(401, { error: { code: 'invalid_session', message: 'Sessão inválida' } });
+
+  if (path === '/healthz') {
+    if (method !== 'GET') return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+    return send(200, { status: 'ok' });
+  }
+
+  if (path === '/api/memorial/voices') {
+    if (method !== 'GET') return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+    const voices = runtime.catalog.listPublicVoices();
+    return send(200, {
+      voices,
+      default_mode: { mode: 'default_pt_br', label: 'Narração padrão PT-BR' },
+      preselected: null,
+      has_catalog: voices.length > 0,
+    });
+  }
+
+  if (path === '/api/memorial/sessions') {
+    if (method !== 'POST') return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+    const created = runtime.store.createSession();
+    return send(201, {
+      session_id: created.session.session_id,
+      session_token: created.session_token,
+      data_version: created.session.data_version,
+      status: created.session.status,
+    });
+  }
+
+  const sessionDataMatch = /^\/api\/memorial\/sessions\/([^/]+)\/data$/.exec(path);
+  const sessionConfirmMatch = /^\/api\/memorial\/sessions\/([^/]+)\/confirm$/.exec(path);
+  const sessionMatch = /^\/api\/memorial\/sessions\/([^/]+)$/.exec(path);
+  const jobMatch = /^\/api\/memorial\/jobs\/([^/]+)$/.exec(path);
+  const artifactMatch = /^\/api\/memorial\/artifacts\/([^/]+)$/.exec(path);
+  const token = bearer(req);
+
+  if (sessionDataMatch && method === 'PATCH') {
+    const sessionId = sessionDataMatch[1]!;
+    requireOwnedSession(runtime.store, token, sessionId);
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const data = body.data;
+    const version = body.data_version;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('invalid_data', 'data inválida', 400);
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) throw new ApiError('invalid_data', 'data_version inválida', 400);
+    validateCardData(data as CardData);
+    assertVoiceSelectable(data as CardData, runtime.catalog, 'write');
+    const result = runtime.store.updateCardData(sessionId, token!, data as CardData, version);
+    if (result.status === 'not_found') throw new ApiError('job_not_found', 'Sessão não encontrada', 404);
+    if (result.status === 'version_conflict') {
+      throw new ApiError('version_conflict', 'Versão dos dados mudou', 409, { current_version: result.current_version });
+    }
+    return send(200, plainSession(result.session));
+  }
+
+  if (sessionConfirmMatch && method === 'POST') {
+    const sessionId = sessionConfirmMatch[1]!;
+    const session = requireOwnedSession(runtime.store, token, sessionId);
+    if (!session.data) throw new ApiError('incomplete_data', 'Card incompleto; confirme após completar os dados', 409);
+    assertVoiceSelectable(session.data, runtime.catalog, 'confirm');
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const version = body.data_version;
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) throw new ApiError('invalid_data', 'data_version inválida', 400);
+    const result = runtime.store.confirm(sessionId, token!, version);
+    if (result.status === 'not_found') throw new ApiError('job_not_found', 'Sessão não encontrada', 404);
+    const current = runtime.store.getSession(sessionId)!;
+    return send(200, {
+      confirmation_token: result.confirmation_token,
+      receipt_id: result.receipt_id,
+      data_version: result.data_version,
+      data_hash: result.data_hash,
+      confirmed_at: result.confirmed_at,
+      expires_at: current.confirmation_expires_at,
+    });
+  }
+
+  if (sessionMatch && method === 'GET') {
+    requireOwnedSession(runtime.store, token, sessionMatch[1]!);
+    return send(200, plainSession(runtime.store.getSession(sessionMatch[1]!)!));
+  }
+
+  if (path === '/api/memorial/chat' && method === 'POST') {
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const sessionId = body.session_id;
+    const message = body.message;
+    if (typeof sessionId !== 'string' || typeof message !== 'string') throw new ApiError('invalid_data', 'session_id e message são obrigatórios', 400);
+    requireOwnedSession(runtime.store, token, sessionId);
+    const result = await runtime.atendimento.chat(sessionId, token!, message);
+    return send(200, result);
+  }
+
+  if (path === '/api/memorial/vinheta/generate' && method === 'POST') {
+    const auth = requireToken(runtime.store, token);
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const sessionId = body.session_id;
+    const confirmationToken = body.confirmation_token;
+    const version = body.data_version;
+    if (typeof sessionId !== 'string') throw new ApiError('invalid_data', 'session_id inválido', 400);
+    if (typeof confirmationToken !== 'string' || !confirmationToken) throw new ApiError('confirmation_required', 'Confirmação obrigatória', 409);
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) throw new ApiError('invalid_data', 'data_version inválida', 400);
+    if (sessionId !== auth.session_id) throw new ApiError('forbidden', 'Posse de sessão não autorizada', 403);
+    const result = await runtime.vinheta.generate({
+      sessionId,
+      sessionToken: token!,
+      confirmationToken,
+      dataVersion: version,
+      audioEnabled: runtime.audioEnabled,
+    });
+    return send(result.httpStatus, {
+      job_id: result.job_id,
+      status: result.status,
+      replayed: result.replayed,
+      provider_job_id: result.provider_job_id ?? null,
+      render_id: result.render_id ?? null,
+    });
+  }
+
+  // --- Música (Fase 4): catálogo, busca e confirmação do candidato ---
+  if (path === '/api/memorial/music/catalog' && method === 'GET') {
+    requireToken(runtime.store, token);
+    if (!runtime.audioAdapter) throw new ApiError('music_unavailable', 'Catálogo de músicas indisponível', 503);
+    const tracks = await runtime.audioAdapter.listCatalog();
+    return send(200, { tracks });
+  }
+
+  if (path === '/api/memorial/music/search' && method === 'POST') {
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const sessionId = body.session_id;
+    const query = body.query;
+    if (typeof sessionId !== 'string' || typeof query !== 'string' || !query.trim()) {
+      throw new ApiError('invalid_data', 'session_id e query são obrigatórios', 400);
+    }
+    requireOwnedSession(runtime.store, token, sessionId);
+    if (!runtime.audioAdapter) throw new ApiError('music_unavailable', 'Busca de música indisponível', 503);
+    const limit = typeof body.limit === 'number' ? Math.min(10, Math.max(1, Math.trunc(body.limit))) : 3;
+    const result = await runtime.audioAdapter.searchMusic(query.trim(), limit);
+    return send(200, result);
+  }
+
+  if (path === '/api/memorial/music/confirm' && method === 'POST') {
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const sessionId = body.session_id;
+    if (typeof sessionId !== 'string') throw new ApiError('invalid_data', 'session_id inválido', 400);
+    requireOwnedSession(runtime.store, token, sessionId);
+    const musica = await resolveMusicConfirmation(runtime, body);
+    const { session, versioned } = runtime.store.setMusicSelection(sessionId, token!, musica);
+    return send(200, {
+      session: plainSession(session),
+      versioned,
+      confirmation_card: session.data ? buildCardSafe(session) : undefined,
+    });
+  }
+
+  const adjustMatch = /^\/api\/memorial\/jobs\/([^/]+)\/adjust$/.exec(path);
+  if (adjustMatch && method === 'POST') {
+    const auth = requireToken(runtime.store, token);
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const result = await runtime.vinheta.adjust({
+      sessionId: auth.session_id,
+      sessionToken: token!,
+      jobId: adjustMatch[1]!,
+      overrides: body.overrides,
+      audioEnabled: runtime.audioEnabled,
+    });
+    return send(result.httpStatus, {
+      job_id: result.job_id,
+      status: result.status,
+      replayed: result.replayed,
+      provider_job_id: result.provider_job_id ?? null,
+      render_id: result.render_id ?? null,
+    });
+  }
+
+  // --- Ferramentas internas do agente (MCP): chave escopada, rede interna ---
+  const toolsMatch = /^\/internal\/tools\/([a-z_]+)$/.exec(path);
+  if (toolsMatch) {
+    return handleTool(runtime, req, send, toolsMatch[1]!);
+  }
+
+  if (jobMatch && method === 'GET') {
+    const auth = requireToken(runtime.store, token);
+    const job = runtime.store.getJob(jobMatch[1]!);
+    if (!job) throw new ApiError('job_not_found', 'Job não encontrado', 404);
+    if (job.session_id !== auth.session_id) throw new ApiError('forbidden', 'Posse de job não autorizada', 403);
+    return send(200, publicJob(job, runtime.artifacts));
+  }
+
+  if (path === '/api/memorial/history' && method === 'GET') {
+    const auth = requireToken(runtime.store, token);
+    const jobs = runtime.store.listJobs(auth.session_id).map((job) => publicJob(job, runtime.artifacts));
+    return send(200, { jobs });
+  }
+
+  if (artifactMatch && method === 'GET') {
+    const auth = requireToken(runtime.store, token);
+    const artifactId = artifactMatch[1]!;
+    const metadata = runtime.artifacts.getMetadata(artifactId);
+    if (!metadata) throw new ApiError('artifact_not_found', 'Artefato não encontrado', 404);
+    if (!ownedArtifact(runtime, auth.session_id, artifactId)) throw new ApiError('forbidden', 'Posse de artefato não autorizada', 403);
+    const record = runtime.artifacts.get(artifactId);
+    if (!record) throw new ApiError('artifact_not_found', 'Artefato não encontrado', 404);
+    res.writeHead(200, {
+      'content-type': record.contentType,
+      'content-length': record.bytes.length,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(record.bytes);
+    return 200;
+  }
+
+  return send(404, { error: { code: 'not_found', message: 'Rota não encontrada' } });
+}
+
+export function createMemorialServer(runtime: MemorialRuntime) {
+  return createServer(runtime.handler);
+}
+
+export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): MemorialRuntime {
+  const nodeEnv = options.nodeEnv ?? (process.env.NODE_ENV === 'production' ? 'production' : 'test');
+  if (nodeEnv === 'production') {
+    if (!options.atendimento && !options.atendimentoService) {
+      throw new ConfigError('produção exige AtendimentoPort real (não use FakeAtendimento)');
+    }
+    if (!options.jobPort) {
+      throw new ConfigError('produção exige JobPort real (DisabledJobPort quando áudio está desligado)');
+    }
+    if (!options.artifactDir && !process.env.MEMORIAL_ARTIFACT_DIR) {
+      throw new ConfigError('produção exige MEMORIAL_ARTIFACT_DIR');
+    }
+    if (!options.dbPath && !options.store) {
+      throw new ConfigError('produção exige dbPath/persistência');
+    }
+  }
+
+  const store = options.store ?? new SqliteSessionStore(options.dbPath ?? (nodeEnv === 'production' ? './data/memorial.db' : ':memory:'));
+  const catalog = options.catalog ?? new MemoryVoiceCatalog();
+  const jobPort = options.jobPort ?? options.audioAdapter ?? new DisabledJobPort();
+  const audioEnabled = options.audioEnabled ?? false;
+  const artifactDir = options.artifactDir ?? (nodeEnv === 'production' ? process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts' : mkdtempSync(join(tmpdir(), 'memorial-artifacts-')));
+  const artifacts = new FileArtifactStore(artifactDir, store);
+  const atendimento = options.atendimentoService ?? new AtendimentoService(store, options.atendimento ?? new UnavailableAtendimentoAdapter(), catalog);
+  const vinheta = new VinhetaService(store, jobPort, catalog);
+  const logger = createSafeLogger(options.logger);
+  const poller = new JobPoller(store, jobPort, artifacts, {
+    logger: (event) => logger({ event: String(event.event ?? 'job.event') }),
+  });
+
+  const runtime: MemorialRuntime = {
+    handler: (req, res) => {
+      const started = Date.now();
+      const method = req.method ?? 'GET';
+      const path = (() => {
+        try {
+          return new URL(req.url ?? '/', 'http://localhost').pathname;
+        } catch {
+          return 'unmatched';
+        }
+      })();
+      void handle(req, res, runtime)
+        .then((status) => {
+          logger({ event: 'http.request', method, route: routePattern(path), status, duration_ms: Date.now() - started });
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ApiError) {
+            json(res, error.httpStatus, { error: { code: error.code, message: error.message } });
+          } else {
+            json(res, 500, { error: { code: 'internal_error', message: 'Erro interno' } });
+          }
+          logger({ event: 'http.error', method, route: routePattern(path), status: 500, duration_ms: Date.now() - started });
+        });
+    },
+    store,
+    catalog,
+    jobPort,
+    audioAdapter: options.audioAdapter,
+    toolsKey: options.toolsKey,
+    poller,
+    artifacts,
+    atendimento,
+    vinheta,
+    audioEnabled,
+    close: () => {
+      poller.stop();
+      store.close();
+    },
+  };
+  return runtime;
+}

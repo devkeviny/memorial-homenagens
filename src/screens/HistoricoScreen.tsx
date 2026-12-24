@@ -1,175 +1,209 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { 
-  Radio, 
-  Trash2, 
-  Download, 
-  Play, 
-  Pause, 
-  Volume2, 
-  ArrowLeft, 
-  ImageIcon, 
-  LayoutGrid, 
-  Calendar,
-  Cloud,
-  Database as DbIcon,
-  RefreshCw,
-  Loader2
-} from 'lucide-react';
-import { ScreenId, HistoryItem } from '../types';
-import { createSolemnAudioBlob } from '../utils/canvasHelper';
-import { 
-  fetchHomenagens, 
-  deleteHomenagem, 
-  clearAllHomenagens, 
-  isSupabaseConfigured 
-} from '../lib/supabase';
+import { Radio, Trash2, Download, Play, Pause, ArrowLeft, RefreshCw, Loader2, AlertTriangle, Database as DbIcon } from 'lucide-react';
+import { ScreenId } from '../types';
+import { MemorialApi } from '../lib/memorialApi';
+import { formatDuration, jobView, describeError, JobView } from '../lib/chatState';
 
 interface HistoricoScreenProps {
   onNavigate: (screen: ScreenId) => void;
   onOpenPix: () => void;
 }
 
-export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) => {
-  const [items, setItems] = useState<HistoryItem[]>([]);
-  const [playingItemId, setPlayingItemId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isCloudActive, setIsCloudActive] = useState<boolean>(isSupabaseConfigured());
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+type RowSource = 'server' | 'cache';
 
-  useEffect(() => {
-    loadHistory();
+interface HistoryRow extends JobView {
+  name: string;
+  order: number;
+}
+
+interface CacheEnvelope {
+  cachedAt: string;
+  rows: HistoryRow[];
+}
+
+const CACHE_KEY = 'memorial_historico_cache_v2';
+
+const STATUS_TONE: Record<string, string> = {
+  done: 'text-primary',
+  failed: 'text-red-700 dark:text-red-400',
+};
+
+function readCache(): CacheEnvelope | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const envelope = parsed as Partial<CacheEnvelope>;
+    if (typeof envelope.cachedAt !== 'string' || !Array.isArray(envelope.rows)) return null;
+    return {
+      cachedAt: envelope.cachedAt,
+      rows: envelope.rows.filter((row): row is HistoryRow => Boolean(row) && typeof row === 'object' && typeof (row as HistoryRow).jobId === 'string'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(rows: HistoryRow[]): void {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ cachedAt: new Date().toISOString(), rows } satisfies CacheEnvelope));
+  } catch { /* storage cheio/desabilitado: o histórico do servidor continua sendo a fonte */ }
+}
+
+function clearCache(): void {
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* nada a limpar */ }
+}
+
+function formatCachedAt(iso: string): string {
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return 'horário desconhecido';
+  return new Date(parsed).toLocaleString('pt-BR');
+}
+
+export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) => {
+  const apiRef = useRef<MemorialApi | null>(null);
+  const getApi = useCallback(() => (apiRef.current ??= new MemorialApi()), []);
+
+  const [rows, setRows] = useState<HistoryRow[]>([]);
+  const [source, setSource] = useState<RowSource | null>(null);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState('');
+
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [audioBusyId, setAudioBusyId] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState('');
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlsRef = useRef<string[]>([]);
+  // Cachê síncrono (ref) por job: download/play usam o mesmo bytes recém-baixado
+  // sem depender do estado do React (que só atualiza no próximo render).
+  const audioCacheRef = useRef<Record<string, { url: string; bytes: Blob }>>({});
+
+  const releaseAudio = useCallback(() => {
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+    for (const url of objectUrlsRef.current) URL.revokeObjectURL(url);
+    objectUrlsRef.current = [];
+    audioCacheRef.current = {};
+    setPlayingId(null);
   }, []);
 
-  const loadHistory = async (isManualRefresh: boolean = false) => {
-    if (isManualRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
+  useEffect(() => () => releaseAudio(), [releaseAudio]);
+
+  const loadFromServer = useCallback(async (isManual: boolean) => {
+    if (isManual) setIsRefreshing(true); else setIsLoading(true);
+    setError('');
+    const api = getApi();
     try {
-      const homenagens = await fetchHomenagens();
-      if (homenagens && homenagens.length > 0) {
-        setItems(homenagens);
+      const history = await api.getHistory();
+      let name = 'Homenagem';
+      try {
+        const state = await api.getState();
+        const data = state.data as { nome?: unknown } | undefined;
+        if (data && typeof data.nome === 'string' && data.nome.trim()) name = data.nome;
+      } catch { /* nome é complementar; o job continua sendo exibido */ }
+      const mapped: HistoryRow[] = history.map((job, index) => ({
+        ...jobView(job),
+        name,
+        order: index,
+      }));
+      setRows(mapped);
+      setSource('server');
+      setCachedAt(null);
+      writeCache(mapped);
+    } catch (err) {
+      const cached = readCache();
+      if (cached && cached.rows.length > 0) {
+        setRows(cached.rows);
+        setSource('cache');
+        setCachedAt(cached.cachedAt);
+        setError(`Não foi possível falar com o servidor (${describeError(err)}). Mostrando o cache local deste navegador.`);
       } else {
-        // Sample fallback item so the screen immediately illustrates saved media
-        const sample: HistoryItem[] = [
-          {
-            id: 'sample_01',
-            type: 'vinheta',
-            name: 'Dona Helena Silveira',
-            dateStr: '20/11/2026 14:30',
-            timestamp: Date.now() - 86400000,
-            audioDuration: '00:42',
-            audioTitle: 'Vinheta Solene - Dona Helena Silveira',
-            details: {
-              nascimento: '10/03/1939',
-              falecimento: '19/11/2026',
-              velorio: 'Memorial Esperança - Sala 1',
-              sepultamento: 'Cemitério da Saudade',
-              mensagem: '“Sua bondade continuará iluminando os passos de todos nós.”'
-            },
-            source: 'local'
-          }
-        ];
-        setItems(sample);
+        setRows([]);
+        setSource(null);
+        setCachedAt(null);
+        setError(`${describeError(err)} Não há cache local para mostrar.`);
       }
-      setIsCloudActive(isSupabaseConfigured());
-    } catch (e) {
-      console.error('Error loading history:', e);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  };
+  }, [getApi]);
 
-  const handleClearHistory = async () => {
-    if (window.confirm('Tem certeza de que deseja limpar todo o histórico de homenagens salvas neste dispositivo?')) {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      setPlayingItemId(null);
-      await clearAllHomenagens();
-      setItems([]);
+  useEffect(() => { void loadFromServer(false); }, [loadFromServer]);
+
+  const ensureAudio = useCallback(async (row: HistoryRow): Promise<{ url: string; bytes: Blob } | null> => {
+    if (!row.artifactUrl) return null;
+    const existing = audioCacheRef.current[row.jobId];
+    if (existing) return existing;
+    setAudioBusyId(row.jobId);
+    setAudioError('');
+    try {
+      const bytes = await getApi().fetchArtifactBytes(row.artifactUrl);
+      const url = URL.createObjectURL(bytes);
+      objectUrlsRef.current.push(url);
+      const entry = { url, bytes };
+      audioCacheRef.current = { ...audioCacheRef.current, [row.jobId]: entry };
+      return entry;
+    } catch (err) {
+      setAudioError(describeError(err));
+      return null;
+    } finally {
+      setAudioBusyId(null);
     }
-  };
+  }, [getApi]);
 
-  const handleDeleteItem = async (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (playingItemId === id && audioRef.current) {
-      audioRef.current.pause();
-      setPlayingItemId(null);
-    }
-    const updated = items.filter((item) => item.id !== id);
-    setItems(updated);
-    await deleteHomenagem(id);
-  };
-
-  // Play audio preview
-  const handlePlayAudio = (item: HistoryItem) => {
-    if (playingItemId === item.id) {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-      setPlayingItemId(null);
+  const togglePlay = async (row: HistoryRow) => {
+    if (!row.artifactUrl) return;
+    if (playingId === row.jobId) {
+      audioRef.current?.pause();
+      setPlayingId(null);
       return;
     }
-
+    const cached = await ensureAudio(row);
+    if (!cached) return;
+    if (audioRef.current) audioRef.current.pause();
+    const audio = new Audio(cached.url);
+    audioRef.current = audio;
+    audio.onended = () => setPlayingId(null);
     try {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-
-      let audioUrl = item.audioUrl;
-      if (!audioUrl || audioUrl.startsWith('audio:')) {
-        const audioBlob = createSolemnAudioBlob();
-        audioUrl = URL.createObjectURL(audioBlob);
-      }
-
-      const audio = new Audio(audioUrl);
-      audioRef.current = audio;
-
-      audio.onended = () => {
-        setPlayingItemId(null);
-      };
-
-      audio.play().then(() => {
-        setPlayingItemId(item.id);
-      }).catch((err) => {
-        console.warn('Playback error:', err);
-        setPlayingItemId(null);
-      });
-    } catch (err) {
-      console.error('Error generating audio:', err);
-      setPlayingItemId(null);
+      await audio.play();
+      setPlayingId(row.jobId);
+    } catch {
+      setPlayingId(null);
+      setAudioError('O navegador bloqueou a reprodução. Toque novamente para ouvir.');
     }
   };
 
-  const handleDownloadAudio = (title?: string) => {
-    const audioBlob = createSolemnAudioBlob();
-    const url = URL.createObjectURL(audioBlob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${title || 'vinheta-solene'}.wav`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const download = async (row: HistoryRow) => {
+    if (!row.artifactUrl) return;
+    const cached = await ensureAudio(row);
+    if (!cached) return;
+    const extension = cached.bytes.type.includes('mpeg') ? 'mp3' : 'wav';
+    const anchor = document.createElement('a');
+    anchor.href = cached.url;
+    anchor.download = `vinheta-${(row.name || 'memorial').toLowerCase().replace(/\s+/g, '-')}-${row.jobId.slice(0, 8)}.${extension}`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
   };
 
-  const handleDownloadImage = (dataUrl: string, filename: string) => {
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const handleClearCache = () => {
+    if (!window.confirm('Limpar o cache local deste navegador? O histórico do servidor não é apagado.')) return;
+    clearCache();
+    if (source === 'cache') { setRows([]); setSource(null); setCachedAt(null); }
   };
+
+  const badge = useMemo(() => {
+    if (source === 'server') return { label: 'Histórico do servidor', tone: 'text-secondary' };
+    if (source === 'cache') return { label: 'Cache local (não é o servidor)', tone: 'text-red-700 dark:text-red-400' };
+    return { label: 'Sem dados', tone: 'text-secondary' };
+  }, [source]);
 
   return (
-    <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 py-6 max-w-5xl mx-auto select-none font-sans animate-fadeIn">
-      {/* Top Header */}
+    <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 py-6 max-w-5xl mx-auto font-sans animate-fadeIn">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-hairline">
         <div>
           <button
@@ -184,65 +218,63 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
               Meu Histórico de Homenagens
             </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-elevated border border-hairline text-secondary font-sans">
-              {items.length} {items.length === 1 ? 'salva' : 'salvas'}
+              {rows.length} {rows.length === 1 ? 'geração' : 'gerações'}
             </span>
-            {isCloudActive ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-sans">
-                <Cloud className="w-3 h-3" />
-                <span>Nuvem Supabase Ativa</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-elevated border border-hairline text-secondary font-sans">
-                <DbIcon className="w-3 h-3" />
-                <span>Armazenamento Local Seguro</span>
-              </span>
-            )}
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
+              <DbIcon className="w-3 h-3" />
+              <span>{badge.label}</span>
+            </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
-            Suas criações salvas com áudios e imagens acessíveis diretamente neste dispositivo e sincronizadas na nuvem quando disponível.
+            Gerações reais da sua sessão no memorial-api. Nada é simulado; se o servidor não responder, o cache local aparece rotulado.
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
           <button
-            onClick={() => loadHistory(true)}
+            onClick={() => void loadFromServer(true)}
             disabled={isRefreshing}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
-            title="Atualizar histórico"
+            title="Consultar o histórico no servidor"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-            <span>{isRefreshing ? 'Atualizando...' : 'Atualizar'}</span>
+            <span>{isRefreshing ? 'Consultando...' : 'Atualizar'}</span>
           </button>
-
-          {items.length > 0 && (
-            <button
-              onClick={handleClearHistory}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-red-600 dark:hover:text-red-400 btn-tactile transition-colors cursor-pointer font-sans"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Limpar Histórico</span>
-            </button>
-          )}
+          <button
+            onClick={handleClearCache}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-red-600 dark:hover:text-red-400 btn-tactile transition-colors cursor-pointer font-sans"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Limpar cache local</span>
+          </button>
         </div>
       </div>
 
-      {/* Main List */}
+      {source === 'cache' && cachedAt && (
+        <div role="alert" className="mb-4 p-3.5 rounded-xl border border-amber-300 bg-surface text-xs text-secondary flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <span>
+            Cache local salvo em <strong className="text-primary">{formatCachedAt(cachedAt)}</strong> — pode estar desatualizado e não substitui o histórico do servidor.
+          </span>
+        </div>
+      )}
+      {error && <p role="alert" className="mb-4 p-3.5 rounded-xl border border-red-300 text-red-700 bg-surface text-xs sm:text-sm">{error}</p>}
+      {audioError && <p role="alert" className="mb-4 p-3.5 rounded-xl border border-red-300 text-red-700 bg-surface text-xs sm:text-sm">{audioError}</p>}
+
       {isLoading ? (
         <div className="flex flex-col items-center justify-center p-12 text-center rounded-3xl bg-surface border border-hairline card-tactile my-auto">
           <Loader2 className="w-8 h-8 text-accent-wine animate-spin mb-3" />
           <p className="text-sm font-bold text-primary font-sans">Carregando homenagens...</p>
-          <span className="text-xs text-secondary mt-1 font-sans">Consultando persistência local e nuvem Supabase</span>
+          <span className="text-xs text-secondary mt-1 font-sans">Consultando o histórico da sua sessão</span>
         </div>
-      ) : items.length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 text-center rounded-3xl bg-surface border border-hairline card-tactile my-auto">
           <div className="w-16 h-16 rounded-full bg-surface-elevated border border-hairline flex items-center justify-center text-accent-wine mb-4 shadow-sm">
             <Radio className="w-8 h-8" />
           </div>
-          <h2 className="text-xl font-bold text-primary mb-2 font-sans">
-            Nenhuma homenagem salva ainda
-          </h2>
+          <h2 className="text-xl font-bold text-primary mb-2 font-sans">Nenhuma homenagem gerada ainda</h2>
           <p className="text-xs sm:text-sm text-secondary max-w-md mb-6 leading-relaxed font-sans">
-            As vinhetas em áudio e artes visuais geradas no chat ou no editor ficarão armazenadas automaticamente aqui no seu navegador.
+            Quando a vinheta for gerada no atendimento, ela aparece aqui com o status real e o áudio guardado no servidor.
           </p>
           <button
             onClick={() => onNavigate('chat')}
@@ -252,230 +284,71 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
           </button>
         </div>
       ) : (
-        <div className="space-y-6">
-          {items.map((item, index) => {
-            const isRecent = index === 0;
-            const hasAudio = item.type === 'vinheta' || Boolean(item.audioDuration);
-            const hasImages = Boolean(item.artRatio34Url || item.artRatio916Url || item.previewUrl);
-
+        <div className="space-y-5">
+          {rows.map((row, index) => {
+            const isPlaying = playingId === row.jobId;
+            const hasAudio = Boolean(row.artifactUrl);
             return (
               <motion.div
-                key={item.id}
+                key={row.jobId}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.2, delay: index * 0.04 }}
-                className={`relative flex flex-col p-5 sm:p-7 rounded-3xl bg-surface border transition-all overflow-hidden card-tactile ${
-                  isRecent 
-                    ? 'border-red-600/50 shadow-md' 
-                    : 'border-hairline shadow-sm'
-                }`}
+                className="flex flex-col p-5 sm:p-7 rounded-3xl bg-surface border border-hairline shadow-sm card-tactile gap-4"
               >
-                {/* Header Row */}
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-hairline">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-surface-elevated border border-hairline flex items-center justify-center text-primary shadow-sm">
-                      {item.type === 'vinheta' ? <Radio className="w-5 h-5 text-accent-wine" /> : <LayoutGrid className="w-5 h-5 text-accent-wine" />}
+                      <Radio className="w-5 h-5 text-accent-wine" />
                     </div>
-
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-bold tracking-wide uppercase text-accent-wine font-sans">
-                          {item.type === 'vinheta' ? 'Vinheta & Postagens' : item.type === 'post-duplo' ? 'Post Duplo' : 'Foto Perfil'}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] font-bold tracking-wide uppercase text-accent-wine font-sans">Vinheta</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-surface-elevated border border-hairline text-secondary">
+                          {row.adjustmentOf ? 'Ajuste de outra geração' : 'Geração original'}
                         </span>
-                        {isRecent && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-surface-elevated border border-hairline text-secondary">
-                            Mais Recente
-                          </span>
-                        )}
-                        {item.source === 'supabase' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
-                            <Cloud className="w-2.5 h-2.5" />
-                            <span>Nuvem</span>
-                          </span>
+                        {source === 'cache' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cache local</span>
                         )}
                       </div>
-                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">
-                        {item.name}
-                      </h3>
+                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.name}</h3>
+                      <p className="text-[11px] text-muted font-mono">job {row.jobId}</p>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-3 self-end sm:self-auto text-xs text-secondary font-sans">
-                    <div className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-muted" />
-                      <span>{item.dateStr}</span>
-                    </div>
-
-                    <button
-                      onClick={(e) => handleDeleteItem(item.id, e)}
-                      className="p-2 rounded-xl text-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-surface-elevated transition-colors cursor-pointer"
-                      title="Excluir do histórico"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  <div className="text-xs text-secondary font-sans text-right">
+                    <p className={`font-semibold ${STATUS_TONE[row.status] ?? 'text-primary'}`}>{row.statusLabel}</p>
+                    <p>{formatDuration(row.durationSeconds)}</p>
+                    {row.engineUsed && <p>motor: {row.engineUsed}</p>}
                   </div>
                 </div>
 
-                {/* Direct Visual Media Gallery */}
-                {hasImages && (
-                  <div className="mt-4 pt-2">
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="text-xs font-bold uppercase tracking-wider text-secondary flex items-center gap-1.5 font-sans">
-                        <ImageIcon className="w-3.5 h-3.5 text-accent-wine" />
-                        <span>Postagens Comemorativas Salvas</span>
-                      </span>
-                    </div>
+                {row.error && <p className="text-xs text-red-700 dark:text-red-400">Erro do serviço: {row.error}</p>}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Feed 3:4 or preview */}
-                      {(item.artRatio34Url || item.previewUrl) && (
-                        <div className="p-3.5 rounded-2xl bg-surface-elevated border border-hairline flex flex-col justify-between card-tactile">
-                          <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-black/10 dark:bg-zinc-950 border border-hairline mb-3 card-tactile flex items-center justify-center">
-                            <img
-                              src={item.artRatio34Url || item.previewUrl}
-                              alt={`Feed - ${item.name}`}
-                              className="w-full h-full object-cover"
-                            />
-                            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-surface/90 border border-hairline text-[10px] font-bold text-primary uppercase font-sans">
-                              Feed 3:4
-                            </span>
-                          </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+                  {row.duckMeasuredDb !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">duck {row.duckMeasuredDb} dB</span>}
+                  {row.lufs !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">LUFS {row.lufs}</span>}
+                  {row.durationSeconds !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">{formatDuration(row.durationSeconds)}</span>}
+                </div>
 
-                          <button
-                            onClick={() => handleDownloadImage(item.artRatio34Url || item.previewUrl!, `memorial-${item.name.toLowerCase().replace(/\\s+/g, '-')}-feed.png`)}
-                            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl btn-tactile text-primary text-xs font-bold transition-all cursor-pointer font-sans"
-                          >
-                            <Download className="w-3.5 h-3.5 text-accent-wine" />
-                            <span>Baixar Feed (PNG)</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Stories 9:16 */}
-                      {item.artRatio916Url && (
-                        <div className="p-3.5 rounded-2xl bg-surface-elevated border border-hairline flex flex-col justify-between card-tactile">
-                          <div className="relative aspect-[9/16] w-full max-h-[380px] rounded-xl overflow-hidden bg-black/10 dark:bg-zinc-950 border border-hairline mb-3 card-tactile flex items-center justify-center mx-auto">
-                            <img
-                              src={item.artRatio916Url}
-                              alt={`Stories - ${item.name}`}
-                              className="w-full h-full object-cover"
-                            />
-                            <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-md bg-surface/90 border border-hairline text-[10px] font-bold text-primary uppercase font-sans">
-                              Stories 9:16 (WhatsApp)
-                            </span>
-                          </div>
-
-                          <button
-                            onClick={() => handleDownloadImage(item.artRatio916Url!, `memorial-${item.name.toLowerCase().replace(/\\s+/g, '-')}-stories.png`)}
-                            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl btn-tactile text-primary text-xs font-bold transition-all cursor-pointer font-sans"
-                          >
-                            <Download className="w-3.5 h-3.5 text-accent-wine" />
-                            <span>Baixar Stories (PNG)</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Direct Audio Player */}
-                {hasAudio && (
-                  <div className="mt-5 p-4 sm:p-5 rounded-2xl bg-surface-elevated border border-hairline text-primary shadow-sm">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-surface border border-hairline flex items-center justify-center text-accent-wine shadow-sm shrink-0">
-                          <Volume2 className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <h4 className="text-sm font-bold text-primary font-sans">
-                            {item.audioTitle || `Vinheta Solene em Áudio - ${item.name}`}
-                          </h4>
-                          <span className="text-xs text-secondary font-sans">
-                            Masterizado com Voz Solene e Trilha Orquestrada
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 self-start sm:self-auto">
-                        <span className="text-xs font-mono text-secondary bg-surface px-2 py-1 rounded-md border border-hairline">
-                          {item.audioDuration || '00:42'}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Equalizer Bars */}
-                    <div className="flex items-center justify-between gap-1 h-9 px-3 rounded-xl bg-surface mb-3 border border-hairline">
-                      {Array.from({ length: 32 }).map((_, i) => (
-                        <span
-                          key={i}
-                          className={`w-1 rounded-full transition-all ${
-                            playingItemId === item.id
-                              ? 'bg-red-600'
-                              : 'bg-zinc-300 dark:bg-zinc-700'
-                          }`}
-                          style={{
-                            height: playingItemId === item.id
-                              ? `${Math.max(25, Math.sin(i * 0.7) * 85 + 35)}%`
-                              : `${(i % 5 + 2) * 16}%`
-                          }}
-                        />
-                      ))}
-                    </div>
-
-                    {/* Controls Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-hairline">
-                      <button
-                        onClick={() => handlePlayAudio(item)}
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl btn-tactile-white text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer font-sans"
-                      >
-                        {playingItemId === item.id ? (
-                          <>
-                            <Pause className="w-4 h-4" />
-                            <span>Pausar Homenagem</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-4 h-4 fill-current" />
-                            <span>Ouvir Vinheta</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        onClick={() => handleDownloadAudio(item.audioTitle || `vinheta-${item.name}`)}
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-tactile text-primary text-xs font-semibold transition-all cursor-pointer font-sans"
-                      >
-                        <Download className="w-3.5 h-3.5 text-accent-wine" />
-                        <span>Baixar Áudio (.wav)</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Details Summary Card */}
-                {item.details && (
-                  <div className="mt-4 p-3.5 rounded-xl bg-surface-elevated border border-hairline text-xs text-secondary space-y-1.5 font-sans">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {item.details.nascimento && (
-                        <div><span className="text-muted">Nascimento:</span> <span className="text-primary font-semibold">{item.details.nascimento}</span></div>
-                      )}
-                      {item.details.falecimento && (
-                        <div><span className="text-muted">Falecimento:</span> <span className="text-primary font-semibold">{item.details.falecimento}</span></div>
-                      )}
-                      {item.details.velorio && (
-                        <div><span className="text-muted">Velório:</span> <span className="text-primary font-semibold">{item.details.velorio}</span></div>
-                      )}
-                      {item.details.sepultamento && (
-                        <div><span className="text-muted">Sepultamento:</span> <span className="text-primary font-semibold">{item.details.sepultamento}</span></div>
-                      )}
-                    </div>
-                    {item.details.mensagem && (
-                      <p className="italic pt-2 mt-2 border-t border-hairline text-secondary">
-                        {item.details.mensagem}
-                      </p>
-                    )}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => void togglePlay(row)}
+                    disabled={!hasAudio || audioBusyId === row.jobId}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl btn-tactile-white text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer font-sans disabled:opacity-50"
+                  >
+                    {audioBusyId === row.jobId ? <Loader2 className="w-4 h-4 animate-spin" /> : isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                    <span>{isPlaying ? 'Pausar' : 'Ouvir vinheta'}</span>
+                  </button>
+                  <button
+                    onClick={() => void download(row)}
+                    disabled={!hasAudio}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-tactile text-primary text-xs font-semibold transition-all cursor-pointer font-sans disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5 text-accent-wine" />
+                    <span>Baixar áudio</span>
+                  </button>
+                  {!hasAudio && <span className="text-xs text-secondary font-sans">Áudio não disponível neste job (status {row.status}).</span>}
+                </div>
               </motion.div>
             );
           })}

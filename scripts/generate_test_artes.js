@@ -13,8 +13,44 @@ import path from 'path';
 import { execFileSync, execSync } from 'child_process';
 
 const TARGET_DIR = '/opt/data/artes-teste';
-const CHROMIUM_BIN = '/opt/data/.local/bin/chromium';
-const SCRATCH_DIR = '/home/hermes/.hermes/profiles/coder/cache/scratch';
+
+/**
+ * Localiza um Chromium real: variável de ambiente, caminho registrado pelo
+ * Hermes, binários já instalados em tools/ e, por último, o caminho legado.
+ */
+function resolveChromium() {
+  const candidates = [
+    process.env.CHROMIUM_BIN,
+    ...(fs.existsSync('/etc/hermes/chromium-executable-path')
+      ? [fs.readFileSync('/etc/hermes/chromium-executable-path', 'utf8').trim()]
+      : []),
+    ...(fs.existsSync('/opt/hermes/tools')
+      ? fs.readdirSync('/opt/hermes/tools')
+          .filter(name => name.startsWith('chromium-'))
+          .map(name => {
+            const dir = path.join('/opt/hermes/tools', name);
+            const arch = fs.readdirSync(dir).find(entry => entry.startsWith('chrome-linux')) ?? '';
+            return path.join(dir, arch, 'chrome');
+          })
+      : []),
+    '/opt/data/.local/bin/chromium',
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[candidates.length - 1];
+}
+
+const CHROMIUM_BIN = resolveChromium();
+if (!fs.existsSync(CHROMIUM_BIN)) {
+  console.error(`Chromium não encontrado (último candidato: ${CHROMIUM_BIN}). Defina CHROMIUM_BIN.`);
+  process.exit(1);
+}
+const SCRATCH_DIR = process.env.HERMES_HOME
+  ? process.env.HERMES_HOME.includes('/profiles/')
+    ? path.join(process.env.HERMES_HOME, 'cache/scratch')
+    : path.join(process.env.HERMES_HOME, 'profiles/coder/cache/scratch')
+  : path.join(process.env.TMPDIR || '/tmp', 'hermes-scratch');
 
 if (!fs.existsSync(TARGET_DIR)) {
   fs.mkdirSync(TARGET_DIR, { recursive: true });

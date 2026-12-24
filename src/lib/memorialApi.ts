@@ -1,0 +1,348 @@
+export class MemorialApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, status: number, message: string) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.name = 'MemorialApiError';
+  }
+}
+
+type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type FetchLike = typeof fetch;
+interface Options { baseUrl?: string; fetcher?: FetchLike; storage?: StorageLike }
+export interface Session { session_id: string; session_token: string }
+export type VoiceEngine = 'omnivoice' | 'fish';
+export interface MusicSelection {
+  fonte: 'catalogo' | 'youtube';
+  catalog_id?: string;
+  youtube_url?: string;
+  titulo?: string;
+  canal?: string;
+}
+export interface MemorialCard {
+  nome: string;
+  nascimento: string;
+  falecimento: string;
+  cidade: string;
+  velorio: string;
+  sepultamento: string;
+  mensagem: string;
+  voz: string;
+  /** Voz homologada escolhida explicitamente; sem os três campos o modo é PT-BR padrão. */
+  voice_profile_id?: string;
+  voice_revision?: number;
+  engine?: VoiceEngine;
+  musica?: MusicSelection | null;
+  [key: string]: unknown;
+}
+export interface ConfirmationCardPayload {
+  type: 'confirmation_card';
+  data: MemorialCard;
+  data_version: number;
+  data_hash: string;
+  actions: { id: string; label: string; action: string }[];
+}
+export interface SessionState {
+  session_id: string;
+  data_version: number;
+  status: string;
+  data?: MemorialCard;
+  data_hash?: string;
+  confirmed_at?: string;
+  confirmation_expires_at?: string;
+  receipt_id?: string | null;
+  [key: string]: unknown;
+}
+export interface PublicVoice {
+  voice_profile_id: string;
+  label: string;
+  voice_revision: number;
+  engine: VoiceEngine;
+}
+export interface VoicesResponse {
+  voices: PublicVoice[];
+  default_mode: { mode: string; label: string };
+  preselected: null;
+  has_catalog: boolean;
+}
+export interface MemorialJobArtifact {
+  artifact_id: string;
+  duration_ms: number | null;
+  persisted: boolean;
+}
+export interface MemorialJob {
+  job_id: string;
+  status: string;
+  error?: string | null;
+  duration_ms?: number | null;
+  artifact_url: string | null;
+  render_id?: string | null;
+  engine_used?: string | null;
+  adjustment_of?: string | null;
+  metrics?: Record<string, unknown> | null;
+  artifacts?: MemorialJobArtifact[];
+  [key: string]: unknown;
+}
+export interface MemorialResponse {
+  reply?: string;
+  state?: Partial<MemorialCard>;
+  status?: string;
+  data_version?: number;
+  confirmation_card?: ConfirmationCardPayload;
+  /** Compatibilidade com respostas antigas; o contrato atual usa confirmation_card.data. */
+  data?: MemorialCard;
+  card?: MemorialCard;
+  confirmation_token?: string;
+  receipt_id?: string;
+  job_id?: string;
+  error?: string | null;
+  [key: string]: unknown;
+}
+const STORAGE_KEY = 'memorial_api_session';
+const ARTIFACT_PREFIX = '/api/memorial/artifacts/';
+const VOICE_ENGINES: readonly VoiceEngine[] = ['omnivoice', 'fish'];
+// Rejeição persistente por storage: um token já rejeitado nunca é reaproveitado,
+// mesmo que o storage não permita remover o valor antigo (guarda contra laço 401).
+const rejectedSessions = new WeakMap<StorageLike, Set<string>>();
+
+/** Aceita apenas o formato de identificador emitido pela rota de artefatos. */
+export function validateArtifactUrl(value: unknown): string {
+  if (typeof value !== 'string' || !/^\/api\/memorial\/artifacts\/artifact_[0-9a-f]{32}$/.test(value)) {
+    throw new MemorialApiError('invalid_artifact_url', 0, 'Endereço de artefato inválido');
+  }
+  return value;
+}
+
+/** Extrai apenas o id canônico; o fetch autenticado nunca usa a URL do servidor como veio. */
+export function artifactIdFromUrl(value: unknown): string {
+  return validateArtifactUrl(value).slice(ARTIFACT_PREFIX.length);
+}
+
+function validSession(value: unknown): value is Session {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Partial<Session>;
+  return typeof s.session_id === 'string' && /^[a-zA-Z0-9_-]+$/.test(s.session_id)
+    && typeof s.session_token === 'string' && /^\S+$/.test(s.session_token);
+}
+
+function validVoice(value: unknown): value is PublicVoice {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Partial<PublicVoice>;
+  return typeof v.voice_profile_id === 'string' && v.voice_profile_id.length > 0
+    && typeof v.label === 'string'
+    && typeof v.voice_revision === 'number' && Number.isInteger(v.voice_revision) && v.voice_revision >= 1
+    && typeof v.engine === 'string' && (VOICE_ENGINES as readonly string[]).includes(v.engine);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function invalidResponse(status = 0): MemorialApiError {
+  return new MemorialApiError('invalid_response', status, 'Resposta inválida');
+}
+
+export class MemorialApi {
+  private readonly baseUrl: string;
+  private readonly fetcher: FetchLike;
+  private readonly storage?: StorageLike;
+  private session?: Session;
+  private sessionPromise?: Promise<Session>;
+  /** Tokens rejeitados nesta instância (cobre o caso sem storage). */
+  private readonly rejected = new Set<string>();
+
+  constructor(options: Options = {}) {
+    this.baseUrl = (options.baseUrl ?? '/api/memorial').replace(/\/+$/, '');
+    this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    try { this.storage = options.storage ?? (typeof window !== 'undefined' ? window.sessionStorage : undefined); } catch { /* storage desabilitado */ }
+    try {
+      const saved = this.storage?.getItem(STORAGE_KEY);
+      const parsed: unknown = saved ? JSON.parse(saved) : undefined;
+      const usable = validSession(parsed) && !this.isRejected(parsed.session_token);
+      if (usable) this.session = parsed;
+    } catch { /* fallback em memória */ }
+  }
+
+  /** true quando existe sessão em memória (permite hidratar sem criar uma nova). */
+  hasSession(): boolean {
+    return this.session !== undefined;
+  }
+
+  /** Token já rejeitado nesta instância ou neste storage. */
+  private isRejected(token: string): boolean {
+    if (this.rejected.has(token)) return true;
+    return Boolean(this.storage && rejectedSessions.get(this.storage)?.has(token));
+  }
+
+  private clearSession(expected?: Session): void {
+    if (expected && this.session !== expected) return;
+    if (expected) {
+      this.rejected.add(expected.session_token);
+      if (this.storage) {
+        const rejected = rejectedSessions.get(this.storage) ?? new Set<string>();
+        rejected.add(expected.session_token);
+        rejectedSessions.set(this.storage, rejected);
+      }
+    }
+    this.session = undefined;
+    try { this.storage?.removeItem(STORAGE_KEY); } catch { /* fallback em memória */ }
+  }
+
+  private async errorFrom(response: Response): Promise<MemorialApiError> {
+    let payload: unknown;
+    try { payload = await response.json(); } catch { payload = undefined; }
+    const error = isRecord(payload) && isRecord(payload.error) ? payload.error : undefined;
+    const code = error && typeof error.code === 'string' ? error.code : 'request_failed';
+    const message = error && typeof error.message === 'string' ? error.message : 'Serviço indisponível';
+    return new MemorialApiError(code, response.status, message);
+  }
+
+  private async request(path: string, method: string, body?: unknown, session?: Session): Promise<unknown> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (session) headers.Authorization = `Bearer ${session.session_token}`;
+    const response = await this.fetcher(`${this.baseUrl}${path}`, {
+      method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    if (!response.ok) {
+      if (response.status === 401 && session) this.clearSession(session);
+      throw await this.errorFrom(response);
+    }
+    let payload: unknown;
+    try { payload = await response.json(); } catch { payload = undefined; }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw invalidResponse(response.status);
+    return payload;
+  }
+
+  /**
+   * Cria (ou reaproveita) a sessão. Concorrência: chamadas simultâneas
+   * compartilham a mesma promise — nunca nascem duas sessões por engano.
+   * Um token já rejeitado não é reutilizado (isRejected).
+   */
+  async createSession(): Promise<Session> {
+    if (this.session && !this.isRejected(this.session.session_token)) return this.session;
+    if (this.session) this.clearSession(this.session);
+    if (!this.sessionPromise) {
+      this.sessionPromise = (async () => {
+        const response = await this.request('/sessions', 'POST');
+        if (!validSession(response)) throw invalidResponse();
+        if (this.isRejected(response.session_token)) throw invalidResponse();
+        this.session = response;
+        try { this.storage?.setItem(STORAGE_KEY, JSON.stringify(response)); } catch { /* fallback em memória */ }
+        return response;
+      })();
+    }
+    const pending = this.sessionPromise;
+    try { return await pending; } finally { if (this.sessionPromise === pending) this.sessionPromise = undefined; }
+  }
+
+  async getState(): Promise<SessionState> {
+    const s = await this.createSession();
+    const payload = await this.request(`/sessions/${encodeURIComponent(s.session_id)}`, 'GET', undefined, s);
+    return this.parseState(payload);
+  }
+
+  private parseState(payload: unknown): SessionState {
+    if (!isRecord(payload)) throw invalidResponse();
+    if (typeof payload.session_id !== 'string') throw invalidResponse();
+    if (typeof payload.data_version !== 'number' || !Number.isInteger(payload.data_version) || payload.data_version < 0) throw invalidResponse();
+    if (typeof payload.status !== 'string') throw invalidResponse();
+    if (payload.data !== undefined && payload.data !== null && !isRecord(payload.data)) throw invalidResponse();
+    const state = { ...payload } as SessionState;
+    return { ...state, session_id: payload.session_id, data_version: payload.data_version, status: payload.status };
+  }
+
+  async sendChat(message: string): Promise<MemorialResponse> {
+    const s = await this.createSession();
+    const payload = await this.request('/chat', 'POST', { session_id: s.session_id, message }, s);
+    return payload as MemorialResponse;
+  }
+
+  async confirm(dataVersion: number): Promise<unknown> {
+    const s = await this.createSession();
+    return this.request(`/sessions/${encodeURIComponent(s.session_id)}/confirm`, 'POST', { data_version: dataVersion }, s);
+  }
+
+  async patchData(data: Record<string, unknown>, dataVersion: number): Promise<SessionState> {
+    const s = await this.createSession();
+    const payload = await this.request(`/sessions/${encodeURIComponent(s.session_id)}/data`, 'PATCH', { data, data_version: dataVersion }, s);
+    return this.parseState(payload);
+  }
+
+  async generate(confirmationToken: string, dataVersion: number): Promise<unknown> {
+    const s = await this.createSession();
+    return this.request('/vinheta/generate', 'POST', { session_id: s.session_id, confirmation_token: confirmationToken, data_version: dataVersion }, s);
+  }
+
+  /** Histórico da sessão atual (jobs reais persistidos no memorial-api). */
+  async getHistory(): Promise<MemorialJob[]> {
+    const s = await this.createSession();
+    const payload = await this.request('/history', 'GET', undefined, s);
+    if (!isRecord(payload) || !Array.isArray(payload.jobs)) throw invalidResponse();
+    return payload.jobs.map((job) => this.parseJob(job));
+  }
+
+  /** Catálogo público de vozes homologadas (sem autenticação, sem pré-seleção). */
+  async getVoices(): Promise<VoicesResponse> {
+    const payload = await this.request('/voices', 'GET');
+    if (!isRecord(payload) || !Array.isArray(payload.voices)) throw invalidResponse();
+    const voices = payload.voices.map((voice) => {
+      if (!validVoice(voice)) throw invalidResponse();
+      return {
+        voice_profile_id: voice.voice_profile_id,
+        label: voice.label,
+        voice_revision: voice.voice_revision,
+        engine: voice.engine,
+      } satisfies PublicVoice;
+    });
+    const defaultMode = isRecord(payload.default_mode) ? payload.default_mode : {};
+    return {
+      voices,
+      default_mode: {
+        mode: typeof defaultMode.mode === 'string' ? defaultMode.mode : 'default_pt_br',
+        label: typeof defaultMode.label === 'string' ? defaultMode.label : 'Narração padrão PT-BR',
+      },
+      preselected: null,
+      has_catalog: typeof payload.has_catalog === 'boolean' ? payload.has_catalog : voices.length > 0,
+    };
+  }
+
+  /**
+   * Baixa os bytes do áudio autenticado por Bearer. O token nunca vai na URL:
+   * a rota é montada a partir do baseUrl + id canônico validado.
+   */
+  async fetchArtifactBytes(artifactUrl: string): Promise<Blob> {
+    const artifactId = artifactIdFromUrl(artifactUrl);
+    const s = await this.createSession();
+    const response = await this.fetcher(`${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}`, {
+      method: 'GET',
+      headers: { Accept: 'audio/*, application/octet-stream', Authorization: `Bearer ${s.session_token}` },
+    });
+    if (!response.ok) {
+      if (response.status === 401) this.clearSession(s);
+      throw await this.errorFrom(response);
+    }
+    const contentType = response.headers?.get?.('content-type') ?? '';
+    if (contentType.includes('json')) throw invalidResponse(response.status);
+    const blob = await response.blob();
+    if (!blob || blob.size === 0) throw new MemorialApiError('invalid_response', response.status, 'Áudio vazio');
+    return blob;
+  }
+
+  private parseJob(value: unknown): MemorialJob {
+    if (!isRecord(value)) throw invalidResponse();
+    if (typeof value.job_id !== 'string' || typeof value.status !== 'string') {
+      throw new MemorialApiError('invalid_response', 0, 'Job inválido');
+    }
+    const artifact = value.artifact_url == null ? null : validateArtifactUrl(value.artifact_url);
+    return { ...value, job_id: value.job_id, status: value.status, artifact_url: value.status === 'done' ? artifact : null } as MemorialJob;
+  }
+
+  async getJob(jobId: string): Promise<MemorialJob> {
+    const s = await this.createSession();
+    const result = await this.request(`/jobs/${encodeURIComponent(jobId)}`, 'GET', undefined, s);
+    return this.parseJob(result);
+  }
+}
