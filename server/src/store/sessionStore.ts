@@ -52,6 +52,27 @@ export interface CreateJobTxInput {
   beforeCommit?: (data: CardData) => void;
 }
 
+export interface PurgeArtifactRef {
+  artifact_id: string;
+  content_type: string;
+}
+
+export interface PurgeOptions {
+  /** ISO UTC: sessões/artefatos com recência anterior a este instante expiram. */
+  cutoff: string;
+}
+
+export interface PurgeResult {
+  cutoff: string;
+  sessions_removed: number;
+  chat_removed: number;
+  chat_progress_removed: number;
+  jobs_removed: number;
+  artifacts_removed: number;
+  /** Artefatos cujo metadado saiu; o chamador remove os arquivos do disco. */
+  artifacts: PurgeArtifactRef[];
+}
+
 export interface SessionStore {
   readonly kind: 'memory' | 'sqlite';
   createSession(now?: string): CreateSessionResult;
@@ -130,5 +151,11 @@ export interface SessionStore {
     },
   ): import('../types.js').MemorialJob;
   failJob(jobId: string, errorCode: string, now?: string): import('../types.js').MemorialJob;
+  /**
+   * Expurgo de retenção (R3 §1): remove sessões expiradas (recência anterior ao
+   * corte) com seus filhos e artefatos sem referência restante; sessões com job
+   * em andamento são preservadas.
+   */
+  purgeExpired(options: PurgeOptions): PurgeResult;
   close(): void;
 }

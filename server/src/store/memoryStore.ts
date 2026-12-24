@@ -23,6 +23,8 @@ import type {
   ConfirmResult,
   CreateJobTxInput,
   CreateSessionResult,
+  PurgeOptions,
+  PurgeResult,
   SessionStore,
   UpdateDataResult,
 } from './sessionStore.js';
@@ -407,10 +409,49 @@ export class MemorySessionStore implements SessionStore {
     return cloneJob(job);
   }
 
+  purgeExpired(options: PurgeOptions): PurgeResult {
+    const cutoffMs = Date.parse(options.cutoff);
+    const result: PurgeResult = {
+      cutoff: options.cutoff,
+      sessions_removed: 0,
+      chat_removed: 0,
+      chat_progress_removed: 0,
+      jobs_removed: 0,
+      artifacts_removed: 0,
+      artifacts: [],
+    };
+    const active = new Set<string>();
+    for (const job of this.jobs.values()) {
+      if (job.status === 'pending_dispatch' || job.status === 'queued' || job.status === 'running') {
+        active.add(job.session_id);
+      }
+    }
+    const expired = new Set<string>();
+    for (const session of this.sessions.values()) {
+      const recency = Date.parse(session.updated_at ?? session.created_at);
+      if (recency < cutoffMs && !active.has(session.session_id)) expired.add(session.session_id);
+    }
+    for (const sessionId of expired) {
+      this.sessions.delete(sessionId);
+      result.sessions_removed += 1;
+    }
+    for (const [jobId, job] of [...this.jobs.entries()]) {
+      if (!expired.has(job.session_id)) continue;
+      this.jobs.delete(jobId);
+      this.jobsByKey.delete(job.idempotency_key);
+      result.jobs_removed += 1;
+    }
+    for (const sessionId of expired) {
+      if (this.chatProgress.delete(sessionId)) result.chat_progress_removed += 1;
+    }
+    return result;
+  }
+
   close(): void {
     this.sessions.clear();
     this.jobs.clear();
     this.jobsByKey.clear();
+    this.chatProgress.clear();
   }
 
   private requireSession(sessionId: string, sessionToken: string): MemorialSession {

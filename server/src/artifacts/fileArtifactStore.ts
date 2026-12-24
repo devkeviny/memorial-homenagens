@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, writeFileSync, readFileSync, realpathSync, readdirSync, lstatSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ApiError, type ArtifactMetadata } from '../types.js';
 
@@ -67,5 +67,49 @@ export class FileArtifactStore {
 
   getMetadata(id: string): ArtifactMetadata | undefined {
     return this.metadata.getArtifact(this.canonicalId(id));
+  }
+
+  /**
+   * Remove o arquivo de um artefato expirado. O metadado pode já ter sido
+   * purgado do banco; por isso o caminho é derivado do id + content_type.
+   */
+  remove(id: string, contentType: string): boolean {
+    const canonical = this.canonicalId(id);
+    const ext = MIME_EXT[contentType];
+    if (!ext) return false;
+    const path = resolve(this.root, `${canonical}.${ext}`);
+    if (!path.startsWith(this.root + '/')) throw new ApiError('invalid_data', 'Caminho de artefato inválido', 400);
+    try {
+      unlinkSync(path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Remove arquivos de artefato sem metadado e com mtime anterior ao corte
+   * (órfãos de crash entre escrita e commit, ou sobras de expurgo anterior).
+   */
+  pruneOrphans(cutoffMs: number): string[] {
+    const removed: string[] = [];
+    for (const name of readdirSync(this.root)) {
+      const match = /^(artifact_[a-f0-9]{32})\.[a-z0-9]+$/.exec(name);
+      if (!match) continue;
+      const id = match[1]!;
+      const path = resolve(this.root, name);
+      if (!path.startsWith(this.root + '/')) continue;
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isFile() || stat.mtimeMs >= cutoffMs) continue;
+        if (this.metadata.getArtifact(id)) continue;
+        unlinkSync(path);
+        removed.push(id);
+      } catch {
+        continue;
+      }
+    }
+    return removed;
   }
 }
