@@ -10,6 +10,8 @@
     "build:server": "tsc -p tsconfig.server.json",
     "test:server": "npm run build:server && node --test dist-server/server/test/*.test.js",
     "test:artes": "node scripts/generate_test_artes.js",
+    "test:client": "node --test src/lib/*.test.mjs src/screens/*.test.mjs",
+    "test": "npm run test:client",
     "test:supabase": "node scripts/test_supabase_integration.js",
     "test:audio:trava": "python3 scripts/test_audio_flow.py --dry-run",
     "test:perfil:instalador": "python3 scripts/test_install_memorial_profile.py",
