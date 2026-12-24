@@ -35,8 +35,8 @@ Nada de segredo neste documento: tokens/chaves nunca foram impressos.
 | E13 | Artefato exige sessão | **PASS** | `GET /artifacts/artifact_…` sem Bearer → **401** |
 | E14 | Histórico | **PASS** | `GET /api/memorial/history` → 1 job `done` com `artifact_url` |
 | E15 | Fluxo completo no SITE publicado (browser) | **PASS 9/10** | P1 site, P3 card real, P4 voz, P5 confirmação, P6 dispatch, P7 job `done` (`motor fish-v1`, LUFS −13,3), P8 player por bytes, P9 MP3 `audio/mpeg` decodificável (37,2 s, 894.572 bytes), P10 zero erro de console |
-| E16 | Ações **"Eu quero a música"** e **"Eu quero a imagem"** no chat publicado | **FAIL** | Não existem no bundle publicado (341fbab): `document.body.innerText` sem os dois rótulos. Eu implementei as ações em `a914afd` (branch `bot/hermes-mem005-r3`); ver A1–A4 abaixo |
-| A1–A4 | Ações rápidas no build com `a914afd` falando com a API de produção | **PASS 5/5** | A1 os dois rótulos existem; A2 "Eu quero a imagem" mostra aviso honesto e permanece em `#chat`; A2b "Abrir Postagens (imagens)" → `#postagens` ("Escolha o formato da sua homenagem"); A3 "Eu quero a música" gerou turno real do agente (pediu nome/artista/link); A4 zero erro de console |
+| E16 | Ações **"Eu quero a música"** e **"Eu quero a imagem"** no chat publicado | **PASS (após deploy)** | 1ª medição: FAIL no bundle de 341fbab. Implementadas em `a914afd`; @sysops abriu o PR #5 e mergeou em `main` = `d98f736f…`, deploy Vercel `dpl_A5hczZQ2CwW5HwQmGAGn8jnueGA8`, bundle publicado **`assets/index-Csa34FvP.js`**. Re-medido em Chromium real no domínio: **5/5 PASS** (A1–A4 abaixo) |
+| A1–A4 | Ações rápidas **no site publicado** (bundle `index-Csa34FvP.js`, `main` = `d98f736f`) | **PASS 5/5** | A1 os dois rótulos existem; A2 "Eu quero a imagem" mostra aviso honesto e permanece em `#chat`; A2b "Abrir Postagens (imagens)" → `#postagens` ("Escolha o formato da sua homenagem"); A3 "Eu quero a música" gerou turno real do agente de produção (ofereceu as 3 trilhas do acervo — Piano Suave Solene, Cordas Serenas, Violão Memorial — e pediu nome/artista/link); A4 zero erro de console. Arquivo: `acoes_rapidas_posdeploy.json` |
 
 ## Observações que importam para o Kevinny
 
@@ -50,9 +50,15 @@ Nada de segredo neste documento: tokens/chaves nunca foram impressos.
    ("Piano Prova Frente C"). Pendência já conhecida do handoff.
 3. **Redeploys durante a verificação:** o memorial-api trocou de imagem 3× entre 22:56Z e
    23:00Z (b618dcb → adfbd30b → f4f3a995). Depois de cada troca as sondas continuaram
-   PASSANDO (healthz 200, 401 sem token, catálogo 4 faixas, yt-dlp 3 candidatos).
-4. **Deploy do site:** o bundle publicado ainda é o de 341fbab (sem as duas ações). Pedi ao
-   @sysops publicar `a914afd` e confirmar o hash do bundle.
+   PASSANDO (healthz 200, 401 sem token, catálogo 4 faixas, yt-dlp 3 candidatos). O build
+   context do serviço Coolify passou de `#bot/hermes-mem005-r3` para **`#main`** (o
+   memorial-api agora builda da main e já traz o expurgo de 7 dias — `retention:7d`).
+4. **Deploy do site (fechado):** @sysops abriu o PR #5, mergeou em `main` (`d98f736f…`) e
+   publicou na Vercel (`dpl_A5hczZQ2CwW5HwQmGAGn8jnueGA8`, alias
+   `memorial-homenagens.vercel.app`), bundle **`assets/index-Csa34FvP.js`**. Re-checado em
+   Chromium no domínio: ações presentes e funcionando (5/5 PASS). A Vercel **não** tem Git
+   link nem auto-deploy neste projeto: cada publicação exige PR → `main` → deploy pelo
+   @sysops.
 
 ## Arquivos de evidência (sanitizados)
 
