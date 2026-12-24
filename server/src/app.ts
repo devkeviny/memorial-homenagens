@@ -25,6 +25,7 @@ import {
 } from './types.js';
 import { AtendimentoService, type AtendimentoPort } from './services/atendimentoService.js';
 import { VinhetaService } from './services/vinhetaService.js';
+import { RetentionPurger } from './services/retentionPurge.js';
 import { SqliteSessionStore } from './store/sqliteStore.js';
 import type { SessionStore } from './store/sessionStore.js';
 
@@ -58,6 +59,7 @@ export interface MemorialRuntime {
   artifacts: FileArtifactStore;
   atendimento: AtendimentoService;
   vinheta: VinhetaService;
+  retention: RetentionPurger;
   audioEnabled: boolean;
   close(): void;
 }
@@ -280,6 +282,10 @@ async function handleTool(
   }
   if (name === '_stats' && req.method === 'GET') {
     return send(200, { counters: runtime.audioAdapter?.counters ?? null });
+  }
+  if (name === 'purge_expired') {
+    if (req.method !== 'POST') return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+    return send(200, { ok: true, result: runtime.retention.run() });
   }
   if (req.method !== 'POST') {
     return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
@@ -636,6 +642,9 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
   const poller = new JobPoller(store, jobPort, artifacts, {
     logger: (event) => logger({ event: String(event.event ?? 'job.event') }),
   });
+  const retention = new RetentionPurger(store, artifacts, {
+    logger: (entry) => logger(entry),
+  });
 
   const runtime: MemorialRuntime = {
     handler: (req, res) => {
@@ -670,9 +679,11 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     artifacts,
     atendimento,
     vinheta,
+    retention,
     audioEnabled,
     close: () => {
       poller.stop();
+      retention.stop();
       store.close();
     },
   };

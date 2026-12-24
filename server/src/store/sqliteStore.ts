@@ -28,6 +28,9 @@ import type {
   ConfirmResult,
   CreateJobTxInput,
   CreateSessionResult,
+  PurgeArtifactRef,
+  PurgeOptions,
+  PurgeResult,
   SessionStore,
   UpdateDataResult,
 } from './sessionStore.js';
@@ -777,6 +780,102 @@ export class SqliteSessionStore implements SessionStore {
     return this.getJob(jobId)!;
   }
 
+  /**
+   * Expurgo de retenção (R3 §1) em transação única:
+   * - sessões com recência (updated_at/created_at) anterior ao corte e sem job
+   *   em andamento saem junto com chat, progresso e jobs;
+   * - artefatos só saem se não restar nenhum job (de sessão preservada) que os
+   *   referencie — ids são content-addressed e podem ser compartilhados;
+   * - artefatos órfãos com created_at anterior ao corte também saem.
+   */
+  purgeExpired(options: PurgeOptions): PurgeResult {
+    const cutoff = options.cutoff;
+    const result: PurgeResult = {
+      cutoff,
+      sessions_removed: 0,
+      chat_removed: 0,
+      chat_progress_removed: 0,
+      jobs_removed: 0,
+      artifacts_removed: 0,
+      artifacts: [],
+    };
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const purgeSessions = this.db
+        .prepare(
+          `SELECT session_id FROM memorial_sessions
+           WHERE COALESCE(updated_at, created_at) < ?
+             AND session_id NOT IN (
+               SELECT DISTINCT session_id FROM memorial_jobs
+               WHERE status IN ('pending_dispatch', 'queued', 'running')
+             )
+           ORDER BY session_id`,
+        )
+        .all(cutoff) as Array<{ session_id: string }>;
+      const sessionIds = purgeSessions.map((row) => row.session_id);
+      const candidates = new Set<string>();
+
+      for (const batch of chunk(sessionIds, SQL_IN_BATCH)) {
+        const placeholders = batch.map(() => '?').join(',');
+        const jobs = this.db
+          .prepare(`SELECT artifacts_json FROM memorial_jobs WHERE session_id IN (${placeholders})`)
+          .all(...batch) as Array<{ artifacts_json: string | null }>;
+        for (const job of jobs) {
+          for (const artifactId of artifactIdsFromJson(job.artifacts_json)) candidates.add(artifactId);
+        }
+        result.chat_removed += changesOf(
+          this.db.prepare(`DELETE FROM memorial_chat WHERE session_id IN (${placeholders})`).run(...batch),
+        );
+        result.chat_progress_removed += changesOf(
+          this.db.prepare(`DELETE FROM memorial_chat_progress WHERE session_id IN (${placeholders})`).run(...batch),
+        );
+        result.jobs_removed += changesOf(
+          this.db.prepare(`DELETE FROM memorial_jobs WHERE session_id IN (${placeholders})`).run(...batch),
+        );
+        result.sessions_removed += changesOf(
+          this.db.prepare(`DELETE FROM memorial_sessions WHERE session_id IN (${placeholders})`).run(...batch),
+        );
+      }
+
+      const oldArtifacts = this.db
+        .prepare('SELECT artifact_id FROM memorial_artifacts WHERE created_at < ?')
+        .all(cutoff) as Array<{ artifact_id: string }>;
+      for (const row of oldArtifacts) candidates.add(row.artifact_id);
+
+      if (candidates.size > 0) {
+        const remaining = this.db
+          .prepare('SELECT artifacts_json FROM memorial_jobs WHERE artifacts_json IS NOT NULL')
+          .all() as Array<{ artifacts_json: string | null }>;
+        const referenced = new Set<string>();
+        for (const row of remaining) {
+          for (const artifactId of artifactIdsFromJson(row.artifacts_json)) referenced.add(artifactId);
+        }
+        const getArtifact = this.db.prepare(
+          'SELECT artifact_id, content_type FROM memorial_artifacts WHERE artifact_id = ?',
+        );
+        const deleteArtifact = this.db.prepare('DELETE FROM memorial_artifacts WHERE artifact_id = ?');
+        for (const artifactId of candidates) {
+          if (referenced.has(artifactId)) continue;
+          const row = getArtifact.get(artifactId) as PurgeArtifactRef | undefined;
+          if (!row) continue;
+          deleteArtifact.run(artifactId);
+          result.artifacts_removed += 1;
+          result.artifacts.push({ artifact_id: row.artifact_id, content_type: row.content_type });
+        }
+      }
+
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        /* transação já encerrada */
+      }
+      throw error;
+    }
+  }
+
   close(): void {
     this.db.close();
   }
@@ -805,4 +904,33 @@ function reject(
 ): BeginGenerationResult {
   const httpStatus = code === 'audio_unavailable' ? 503 : 409;
   return { status: 'rejected', error: new ApiError(code, message, httpStatus) };
+}
+
+const SQL_IN_BATCH = 200;
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const batches: T[][] = [];
+  for (let i = 0; i < items.length; i += size) batches.push(items.slice(i, i + size));
+  return batches;
+}
+
+function changesOf(result: { changes: number | bigint }): number {
+  return Number(result.changes);
+}
+
+function artifactIdsFromJson(json: string | null): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const ids: string[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id = (entry as { artifact_id?: unknown }).artifact_id;
+      if (typeof id === 'string' && id.length > 0) ids.push(id);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
 }
