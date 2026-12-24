@@ -11,7 +11,7 @@ const CARD_STRINGS = ['nome', 'nascimento', 'falecimento', 'cidade', 'velorio', 
 export function isCardLike(value: unknown): value is MemorialCard {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const card = value as Record<string, unknown>;
-  return CARD_STRINGS.every((key) => typeof card[key] === 'string');
+  return CARD_STRINGS.every((key) => typeof card[key] === 'string' && (card[key] as string).trim() !== '');
 }
 
 /** Valida o confirmation_card vindo do servidor; nunca inventa campos. */
@@ -56,7 +56,16 @@ export function readChatResponse(response: MemorialResponse): ChatTurnView {
     return { reply, confirmationCard: null, card: null, version, status, invalidCard: true };
   }
   const legacy = isCardLike(response.data) ? response.data : isCardLike(response.card) ? response.card : null;
-  return { reply, confirmationCard: null, card: legacy, version, status, invalidCard: false };
+  // Contrato real do memorial-api (F1) com catálogo homologado NÃO vazio: enquanto
+  // a voz não foi escolhida explicitamente, POST /chat devolve o state com os 8
+  // campos base completos e SEM confirmation_card (data_version 0, status
+  // "collecting"). Esse state card-like É o card da tela — sem ele o visitante
+  // nunca veria o card nem o seletor de voz. Sem os campos de voz no card, a
+  // seleção continua pendente (voiceSelectionState => choose) e a confirmação
+  // segue bloqueada até a escolha explícita (fail-closed).
+  const stateCard = !legacy && isCardLike(response.state) ? response.state : null;
+  const card = legacy ?? stateCard;
+  return { reply, confirmationCard: null, card, version, status, invalidCard: false };
 }
 
 export interface HydratedSession {
@@ -157,6 +166,10 @@ export function describeError(error: unknown): string {
       case 'confirmation_required':
       case 'receipt_invalid':
         return 'A confirmação não está mais válida. Revise os dados e confirme novamente.';
+      case 'incomplete_data':
+        return 'O servidor ainda não considera os dados completos. Revise o card e escolha a voz aprovada antes de confirmar.';
+      case 'stale_version':
+        return 'Os dados mudaram no servidor. Recarregue os dados antes de continuar.';
       case 'stale_confirmation':
         return 'A voz selecionada mudou no catálogo depois da confirmação. Gere um novo card e confirme novamente.';
       case 'invalid_data':

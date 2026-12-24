@@ -100,6 +100,43 @@ export function reduceDictation(state: DictationState, event: DictationEvent): D
   }
 }
 
+/**
+ * Item de `event.results` do SpeechRecognition do navegador: array-like de
+ * alternativas (a primeira é a transcrição) com flag `isFinal` no resultado.
+ * A lista de resultados é CUMULATIVA na sessão de escuta: o mesmo enunciado
+ * aparece como parcial e depois como final na MESMA posição.
+ */
+export type DictationResult = ArrayLike<{ transcript?: unknown }> & { isFinal?: boolean };
+
+/** Transcrição acumulada dos resultados atuais, sem duplicar parciais/finais. */
+export function dictationTranscript(results: ArrayLike<DictationResult> | null | undefined): string {
+  if (!results) return '';
+  const parts: string[] = [];
+  for (let i = 0; i < results.length; i += 1) {
+    const result = results[i];
+    const alternative = result && result[0];
+    const raw = alternative && typeof alternative.transcript === 'string' ? alternative.transcript.trim() : '';
+    if (raw) parts.push(raw);
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Monta o texto do campo a partir do texto-base capturado ao iniciar o ditado
+ * + os resultados atuais do reconhecimento. Sempre RECOMPÕE (substitui o
+ * segmento ditado), nunca faz append — o onresult é cumulativo e dispara para
+ * parciais e finais; somar ao campo duplicaria o texto ("olá olá tudo bem").
+ */
+export function composeDictationText(
+  baseText: string,
+  results: ArrayLike<DictationResult> | null | undefined,
+): string {
+  const base = typeof baseText === 'string' ? baseText.trim() : '';
+  const spoken = dictationTranscript(results);
+  if (!spoken) return base;
+  return base ? `${base} ${spoken}` : spoken;
+}
+
 /** Detecta o reconhecimento de fala nativo do navegador (sem gravar áudio). */
 export function dictationAvailable(scope: unknown = globalThis): boolean {
   if (!scope || typeof scope !== 'object') return false;

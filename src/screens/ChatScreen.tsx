@@ -8,10 +8,10 @@ import {
   describeError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
 } from '../lib/chatState';
 import {
-  approvedVoices, canConfirmVoice, voiceSelectionState, withVoiceSelection, withoutVoiceSelection, VoiceOption, VoiceMode,
+  approvedVoices, canConfirmVoice, cardVoice, voiceSelectionState, withVoiceSelection, withoutVoiceSelection, VoiceOption, VoiceMode,
 } from '../lib/voiceSelection';
 import {
-  dictationAvailable, initialDictationState, reduceDictation, DictationState, DictationEvent,
+  composeDictationText, dictationAvailable, initialDictationState, reduceDictation, DictationState, DictationEvent,
 } from '../lib/dictation';
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import { DynamicOrb } from '../components/DynamicOrb';
@@ -96,6 +96,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const [dictation, setDictation] = useState<DictationState>(() => initialDictationState());
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  /** Texto do campo no instante em que o ditado começou; o segmento ditado o substitui. */
+  const dictationBaseRef = useRef('');
 
   const nextId = useRef(0);
   const append = useCallback((sender: Message['sender'], text: string) => {
@@ -121,6 +123,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setAudioError('');
     try {
       const bytes = await getApi().fetchArtifactBytes(artifactUrl);
+      // Os bytes mudaram: o player antigo aponta para a URL revogada; descartar
+      // antes de trocar evita tocar uma object URL já revogada.
+      if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+      setPlaying(false);
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
       const url = URL.createObjectURL(bytes);
       objectUrlRef.current = url;
@@ -223,6 +229,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const saveEditing = () => {
     if (!draft || version === null) return;
+    // Catálogo homologado não vazio: o servidor exige voz homologada no PATCH.
+    // Sem escolha explícita (inclusive sem pré-seleção), salvar aqui só daria 422.
+    if (voices && voices.voices.length > 0 && cardVoice(draft) === null) {
+      setError('Escolha a voz aprovada da homenagem antes de salvar alterações nos dados.');
+      return;
+    }
     void run(async () => {
       try {
         const saved = await getApi().patchData({ ...draft }, version);
@@ -464,15 +476,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     recognition.lang = 'pt-BR';
     recognition.interimResults = true;
     recognition.continuous = false;
+    // Texto-base capturado agora: cada onresult RECOMPÕE o campo (base + transcrição
+    // atual), sem append — event.results é cumulativo e emite parciais e finais.
+    dictationBaseRef.current = input;
     recognition.onstart = () => applyDictation({ type: 'started' });
     recognition.onresult = (event) => {
-      let transcript = '';
-      for (let i = 0; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        if (result && result[0]) transcript += result[0].transcript;
-      }
-      const text = transcript.trim();
-      if (text) setInput(previous => (previous ? `${previous} ${text}` : text));
+      setInput(composeDictationText(dictationBaseRef.current, event.results));
       applyDictation({ type: 'result' });
     };
     recognition.onerror = (event) => {

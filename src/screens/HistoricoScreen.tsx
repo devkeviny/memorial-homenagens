@@ -74,20 +74,20 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
   const [error, setError] = useState('');
 
   const [playingId, setPlayingId] = useState<string | null>(null);
-  const [audioUrls, setAudioUrls] = useState<Record<string, string>>({});
-  const [audioBlobs, setAudioBlobs] = useState<Record<string, Blob>>({});
   const [audioBusyId, setAudioBusyId] = useState<string | null>(null);
   const [audioError, setAudioError] = useState('');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
+  // Cachê síncrono (ref) por job: download/play usam o mesmo bytes recém-baixado
+  // sem depender do estado do React (que só atualiza no próximo render).
+  const audioCacheRef = useRef<Record<string, { url: string; bytes: Blob }>>({});
 
   const releaseAudio = useCallback(() => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     for (const url of objectUrlsRef.current) URL.revokeObjectURL(url);
     objectUrlsRef.current = [];
+    audioCacheRef.current = {};
     setPlayingId(null);
-    setAudioUrls({});
-    setAudioBlobs({});
   }, []);
 
   useEffect(() => () => releaseAudio(), [releaseAudio]);
@@ -134,9 +134,9 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
 
   useEffect(() => { void loadFromServer(false); }, [loadFromServer]);
 
-  const ensureAudio = useCallback(async (row: HistoryRow): Promise<string | null> => {
+  const ensureAudio = useCallback(async (row: HistoryRow): Promise<{ url: string; bytes: Blob } | null> => {
     if (!row.artifactUrl) return null;
-    const existing = audioUrls[row.jobId];
+    const existing = audioCacheRef.current[row.jobId];
     if (existing) return existing;
     setAudioBusyId(row.jobId);
     setAudioError('');
@@ -144,16 +144,16 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
       const bytes = await getApi().fetchArtifactBytes(row.artifactUrl);
       const url = URL.createObjectURL(bytes);
       objectUrlsRef.current.push(url);
-      setAudioUrls(previous => ({ ...previous, [row.jobId]: url }));
-      setAudioBlobs(previous => ({ ...previous, [row.jobId]: bytes }));
-      return url;
+      const entry = { url, bytes };
+      audioCacheRef.current = { ...audioCacheRef.current, [row.jobId]: entry };
+      return entry;
     } catch (err) {
       setAudioError(describeError(err));
       return null;
     } finally {
       setAudioBusyId(null);
     }
-  }, [audioUrls, getApi]);
+  }, [getApi]);
 
   const togglePlay = async (row: HistoryRow) => {
     if (!row.artifactUrl) return;
@@ -162,10 +162,10 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
       setPlayingId(null);
       return;
     }
-    const url = await ensureAudio(row);
-    if (!url) return;
+    const cached = await ensureAudio(row);
+    if (!cached) return;
     if (audioRef.current) audioRef.current.pause();
-    const audio = new Audio(url);
+    const audio = new Audio(cached.url);
     audioRef.current = audio;
     audio.onended = () => setPlayingId(null);
     try {
@@ -179,12 +179,11 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
 
   const download = async (row: HistoryRow) => {
     if (!row.artifactUrl) return;
-    const url = await ensureAudio(row);
-    const bytes = audioBlobs[row.jobId];
-    if (!url) return;
-    const extension = bytes && bytes.type.includes('mpeg') ? 'mp3' : 'wav';
+    const cached = await ensureAudio(row);
+    if (!cached) return;
+    const extension = cached.bytes.type.includes('mpeg') ? 'mp3' : 'wav';
     const anchor = document.createElement('a');
-    anchor.href = url;
+    anchor.href = cached.url;
     anchor.download = `vinheta-${(row.name || 'memorial').toLowerCase().replace(/\s+/g, '-')}-${row.jobId.slice(0, 8)}.${extension}`;
     document.body.appendChild(anchor);
     anchor.click();

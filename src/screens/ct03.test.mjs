@@ -42,6 +42,7 @@ test('CT03 Chat usa o contrato real: hidratação, card, edição, voz aprovada,
     'nextPollDecision(',      // polling controlado com limite
     'voiceSelectionState(',   // seleção explícita
     'canConfirmVoice(',       // trava quando não há voz aprovada
+    'composeDictationText(',  // ditado recompõe o texto (sem duplicar parcial+final)
     'describeError(',         // erros honestos
   ];
   for (const needle of required) {

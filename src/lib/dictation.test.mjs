@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   TEXT_ALTERNATIVE_HINT,
+  composeDictationText,
   dictationAvailable,
+  dictationTranscript,
   initialDictationState,
   reduceDictation,
 } from './dictation.ts';
@@ -73,4 +75,40 @@ test('fim de escuta volta para idle e reset limpa o estado', () => {
   assert.equal(s.phase, 'idle');
   const reset = reduceDictation({ phase: 'denied', message: 'x' }, { type: 'reset' });
   assert.deepEqual(reset, initialDictationState());
+});
+
+function srResult(transcript, isFinal = false) {
+  return Object.assign([{ transcript }], { isFinal });
+}
+
+test('ditado: onresult cumulativo (parcial + final) não duplica o texto', () => {
+  // SpeechRecognition emite o mesmo enunciado como parcial e depois como final
+  // na MESMA posição de event.results; o campo é recomposto, nunca somado.
+  const partial = [srResult('olá', false)];
+  assert.equal(composeDictationText('', partial), 'olá');
+  const final = [srResult('olá tudo bem', true)];
+  assert.equal(composeDictationText('', final), 'olá tudo bem');
+  assert.notEqual(composeDictationText('', final), 'olá olá tudo bem');
+
+  // Texto digitado antes do ditado é preservado; o segmento ditado substitui o parcial.
+  assert.equal(composeDictationText('Querida mãe,', partial), 'Querida mãe, olá');
+  assert.equal(composeDictationText('Querida mãe,', final), 'Querida mãe, olá tudo bem');
+});
+
+test('ditado: múltiplos enunciados mantêm ordem e o último parcial é substituído pelo final', () => {
+  const results = [srResult('olá tudo bem', true), srResult('e', false)];
+  assert.equal(dictationTranscript(results), 'olá tudo bem e');
+  assert.equal(composeDictationText('  ', results), 'olá tudo bem e');
+  results[1] = srResult('e feliz', true);
+  assert.equal(composeDictationText('', results), 'olá tudo bem e feliz');
+});
+
+test('ditado: sem resultados ou transcrição vazia preserva o texto-base', () => {
+  assert.equal(dictationTranscript(null), '');
+  assert.equal(dictationTranscript(undefined), '');
+  assert.equal(dictationTranscript([]), '');
+  assert.equal(composeDictationText('texto digitado', []), 'texto digitado');
+  assert.equal(composeDictationText('texto digitado', [[]]), 'texto digitado');
+  assert.equal(composeDictationText('', [srResult('   ', false)]), '');
+  assert.equal(composeDictationText(undefined, [srResult('oi', true)]), 'oi');
 });

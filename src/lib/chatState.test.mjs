@@ -67,6 +67,52 @@ test('resposta sem card mantém versão e status sem inventar dados', () => {
   assert.equal(view.invalidCard, false);
 });
 
+const baseStateCard = {
+  nome: 'Maria Aparecida Souza',
+  nascimento: '03/04/1948',
+  falecimento: '10/12/2026',
+  cidade: 'Teófilo Otoni',
+  velorio: '12/12/2026 às 9h, Capela Central',
+  sepultamento: '12/12/2026 às 15h, Cemitério Municipal',
+  mensagem: 'Saudades eternas.',
+  voz: 'voz-solene-feminina',
+};
+
+test('contrato real com catálogo não vazio: state card-like sem confirmation_card vira card (v0, collecting)', () => {
+  const view = readChatResponse({ reply: 'Confira os dados.', state: baseStateCard, data_version: 0, status: 'collecting' });
+  assert.equal(view.invalidCard, false);
+  assert.equal(view.confirmationCard, null);
+  assert.equal(view.card.nome, 'Maria Aparecida Souza');
+  assert.equal(view.version, 0);
+  assert.equal(view.status, 'collecting');
+  // Sem campos de voz: a seleção continua pendente (voiceSelectionState => choose).
+  assert.equal('engine' in view.card, false);
+  assert.equal('voice_profile_id' in view.card, false);
+});
+
+test('state parcial ou com campo vazio NÃO vira card (fail-closed)', () => {
+  const partial = readChatResponse({ reply: 'Qual a cidade?', state: { nome: 'Maria' }, data_version: 0, status: 'collecting' });
+  assert.equal(partial.card, null);
+  assert.equal(partial.invalidCard, false);
+  const blank = readChatResponse({ reply: 'x', state: { ...baseStateCard, cidade: '   ' }, data_version: 0, status: 'collecting' });
+  assert.equal(blank.card, null);
+  assert.equal(blank.invalidCard, false);
+});
+
+test('confirmation_card tem precedência sobre state; card malformado nunca cai para state', () => {
+  const withCard = readChatResponse({
+    reply: 'Segue o cartão.', state: baseStateCard, data_version: 4, status: 'awaiting_confirmation', confirmation_card: confirmationCard,
+  });
+  assert.equal(withCard.confirmationCard.data_version, 4);
+  assert.equal(withCard.card.voice_profile_id, 'voz_fish_solene');
+  assert.equal(withCard.version, 4);
+  const malformed = readChatResponse({
+    reply: 'x', state: baseStateCard, data_version: 4, confirmation_card: { type: 'confirmation_card' },
+  });
+  assert.equal(malformed.invalidCard, true);
+  assert.equal(malformed.card, null);
+});
+
 test('hydrateSession usa estado real e reconhece confirmação ainda válida', () => {
   const now = Date.parse('2026-12-22T12:00:00Z');
   const hydrated = hydrateSession({
@@ -131,6 +177,8 @@ test('describeError traduz códigos reais do memorial-api sem inventar sucesso',
   assert.match(describeError(new MemorialApiError('version_conflict', 409, 'Versão dos dados mudou')), /Recarregue os dados/);
   assert.match(describeError(new MemorialApiError('invalid_session', 401, 'Sessão inválida')), /sessão expirou/);
   assert.match(describeError(new MemorialApiError('stale_confirmation', 409, 'x')), /novo card/);
+  assert.match(describeError(new MemorialApiError('incomplete_data', 409, 'Card incompleto')), /dados completos/);
+  assert.match(describeError(new MemorialApiError('stale_version', 409, 'x')), /Recarregue os dados/);
   assert.match(describeError(new MemorialApiError('audio_unavailable', 503, 'x')), /áudio está indisponível/);
   assert.match(describeError(new Error('rede caiu')), /rede caiu/);
   assert.match(describeError(undefined), /Serviço indisponível/);
