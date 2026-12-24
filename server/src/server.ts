@@ -47,6 +47,8 @@ async function main(): Promise<void> {
     nodeEnv: config.nodeEnv,
   });
   if (config.audio.enabled) runtime.poller.start();
+  // R3 §1: expurgo de retenção de 7 dias (roda no start e a cada 24h).
+  runtime.retention.start();
 
   const port = Number(process.env.PORT ?? 3000);
   const server = createMemorialServer(runtime);
@@ -57,7 +59,7 @@ async function main(): Promise<void> {
       resolve();
     });
   });
-  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: config.audio.enabled, catalog: 'sqlite', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
+  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: config.audio.enabled, catalog: 'sqlite', retention: '7d', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
 
   const shutdown = (signal: string) => {
     console.log(JSON.stringify({ event: 'memorial_runtime_shutdown', signal }));
