@@ -78,3 +78,30 @@ test('microfone é só ditado: nenhum envio de áudio do mic para /v1/voices em 
     assert.ok(chat.includes(needle), `ChatScreen.tsx deveria usar ${needle}`);
   }
 });
+
+test('CT03 ações rápidas: "Eu quero a música" conversa de verdade e "Eu quero a imagem" leva às artes', async () => {
+  const source = await readFile(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
+  // Rótulos exatos pedidos pelo Kevinny (24/dez/2026) e botões ligados a handlers reais.
+  for (const needle of [
+    "MUSIC_ACTION_LABEL = 'Eu quero a música'",
+    "IMAGE_ACTION_LABEL = 'Eu quero a imagem'",
+    'aria-label={MUSIC_ACTION_LABEL}',
+    'aria-label={IMAGE_ACTION_LABEL}',
+    'onClick={requestMusic}',
+    'onClick={requestImage}',
+    'sendText(MUSIC_ACTION_TEXT)',
+    "onNavigate('artes-submenu')",
+  ]) {
+    assert.ok(source.includes(needle), `ChatScreen.tsx deveria conter ${needle}`);
+  }
+  // A ação de música usa o MESMO caminho real de conversa (sendChat), nunca atalho local.
+  assert.ok(/const requestMusic = \(\) => \{[\s\S]{0,200}sendText\(MUSIC_ACTION_TEXT\)/.test(source), 'requestMusic deve enviar mensagem real pelo chat');
+  // A ação de imagem não simula geração: mostra o aviso honesto no chat e só
+  // sai da conversa quando o visitante clica em "Abrir Postagens (imagens)".
+  const imageFn = source.slice(source.indexOf('const requestImage'), source.indexOf('const requestImage') + 400);
+  assert.equal(/fetch\(|setArtFeed|setArtStory|renderSolemnArt/.test(imageFn), false, 'requestImage não pode simular geração de arte');
+  assert.ok(imageFn.includes('setImageHint(true)'), 'requestImage deve mostrar o aviso honesto de imagem');
+  assert.equal(imageFn.includes('onNavigate('), false, 'requestImage não deve tirar o visitante da conversa sem ele pedir');
+  assert.ok(source.includes('Abrir Postagens (imagens)'), 'o aviso deve oferecer o botão Abrir Postagens (imagens)');
+  assert.ok(source.includes("onClick={() => onNavigate('artes-submenu')}"), 'o botão deve abrir a área de artes de verdade');
+});

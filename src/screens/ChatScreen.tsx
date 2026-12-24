@@ -31,6 +31,12 @@ const fields: { key: keyof MemorialCard; label: string }[] = [
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_ATTEMPTS = 20;
 
+/** Textos exatos das duas ações rápidas do chat (ordem do Kevinny, 24/dez/2026). */
+export const MUSIC_ACTION_LABEL = 'Eu quero a música';
+export const IMAGE_ACTION_LABEL = 'Eu quero a imagem';
+const MUSIC_ACTION_TEXT = 'Eu quero a música na homenagem.';
+const IMAGE_ACTION_NOTICE = 'As artes em imagem (Feed 3:4, Stories 9:16 e foto de perfil) ficam na área de Postagens do site. Este atendimento por mensagem gera a vinheta narrada; para a imagem, abra as Postagens quando quiser.';
+
 /** Tipos mínimos do reconhecimento de fala do navegador (ditado apenas; nada é gravado). */
 interface SpeechRecognitionLike {
   lang: string;
@@ -89,6 +95,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const [attachedPhoto, setAttachedPhoto] = useState<string | null>(null);
   const [rawPhoto, setRawPhoto] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [imageHint, setImageHint] = useState(false);
   const [artFeed, setArtFeed] = useState<string | null>(null);
   const [artStory, setArtStory] = useState<string | null>(null);
   const [artBusy, setArtBusy] = useState(false);
@@ -208,8 +215,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     return view;
   };
 
-  const send = () => {
-    const text = input.trim();
+  const sendText = (raw: string) => {
+    const text = raw.trim();
     if (!text || busy) return;
     append('user', text);
     setInput('');
@@ -218,6 +225,27 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       const view = applyResponse(result);
       if (view.reply) append('assistant', view.reply);
     });
+  };
+
+  const send = () => sendText(input);
+
+  /**
+   * Ação "Eu quero a música": manda o pedido real ao atendimento — o agente
+   * busca no YouTube (yt-dlp) ou no acervo e só confirma com o "sim" do visitante.
+   */
+  const requestMusic = () => {
+    if (busy) return;
+    sendText(MUSIC_ACTION_TEXT);
+  };
+
+  /**
+   * Ação "Eu quero a imagem": a arte em imagem é feita na área de Postagens do
+   * site (o atendimento por mensagem gera a vinheta narrada). Mostra o aviso
+   * honesto no próprio chat e só sai da conversa quando o visitante pedir —
+   * nada de simular geração de arte aqui.
+   */
+  const requestImage = () => {
+    setImageHint(true);
   };
 
   const startEditing = () => {
@@ -525,6 +553,28 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           {hydrating && <span className="block text-xs text-secondary mt-2">Verificando se há um atendimento em andamento…</span>}
         </div>
 
+        {!card && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Ações rápidas do atendimento">
+            <button
+              type="button"
+              onClick={requestMusic}
+              disabled={busy}
+              aria-label={MUSIC_ACTION_LABEL}
+              className="min-h-11 px-4 py-2.5 rounded-2xl btn-tactile-white text-sm font-bold disabled:opacity-50"
+            >
+              {MUSIC_ACTION_LABEL}
+            </button>
+            <button
+              type="button"
+              onClick={requestImage}
+              aria-label={IMAGE_ACTION_LABEL}
+              className="min-h-11 px-4 py-2.5 rounded-2xl btn-tactile text-primary text-sm font-semibold"
+            >
+              {IMAGE_ACTION_LABEL}
+            </button>
+          </div>
+        )}
+
         {messages.map(message => (
           <div key={message.id} className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
             <div className={`p-4 sm:p-5 max-w-[88%] rounded-2xl whitespace-pre-wrap ${message.sender === 'user' ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-950' : 'bg-surface border border-hairline text-primary card-tactile'}`}>{message.text}</div>
@@ -673,6 +723,18 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </div>
         )}
 
+        {imageHint && (
+          <div role="status" className="p-4 rounded-xl bg-surface border border-hairline text-secondary space-y-3">
+            <p className="text-sm">{IMAGE_ACTION_NOTICE}</p>
+            <button
+              type="button"
+              onClick={() => onNavigate('artes-submenu')}
+              className="min-h-11 px-4 py-2.5 rounded-xl btn-tactile-white text-xs font-bold"
+            >
+              Abrir Postagens (imagens)
+            </button>
+          </div>
+        )}
         {notice && <p role="status" className="p-3 rounded-xl bg-surface border border-hairline text-xs text-secondary">{notice}</p>}
         {busy && <div role="status" className="p-4 rounded-2xl bg-surface border border-hairline w-fit"><DynamicOrb stage="Falando com o atendimento..." /></div>}
         {error && <p role="alert" className="p-4 rounded-xl border border-red-300 text-red-700 bg-surface">{error}</p>}
