@@ -158,6 +158,43 @@ for (const { name, make } of suites) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// 2ª vinheta pelo chat (t_617c5124): uma sessão em 'done' (vinheta já gerada)
+// volta a 'awaiting_confirmation' quando o chat produz um CARD NOVO (dados
+// diferentes). Sem isso, o leigo não consegue pedir outra vinheta na mesma
+// sessão e fica preso num card que já foi consumido.
+// ---------------------------------------------------------------------------
+test('sessão em done volta a awaiting_confirmation com card novo pelo chat', () => {
+  const t = { after: (_fn: () => void) => undefined } as unknown as { after: (fn: () => void) => void };
+  const dir = mkdtempSync(join(tmpdir(), 'memorial-test-'));
+  const store = new SqliteSessionStore(join(dir, 'memorial.db'));
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { session, session_token } = store.createSession();
+  // 1ª vinheta: dados completos → confirma → gera → done
+  store.saveChatTurn(session.session_id, session_token, session.data_version, 'mensagem', 'resposta', baseData, baseData, undefined);
+  const conf1 = store.confirm(session.session_id, session_token, 1);
+  if (!('confirmation_token' in conf1)) throw new Error('confirmação 1 falhou');
+  store.createJobWithConsumedToken({
+    sessionId: session.session_id,
+    sessionToken: session_token,
+    dataVersion: 1,
+    confirmationToken: conf1.confirmation_token,
+    audioEnabled: true,
+  });
+  store.completeJob(store.listJobs(session.session_id)[0]!.job_id, { artifacts: [] });
+  const antes = store.getSession(session.session_id)!;
+  assert.equal(antes.status, 'done');
+  // 2ª vinheta pelo chat: o agente devolve um card DIFERENTE (novo aviso).
+  const segunda: CardData = { ...baseData, mensagem: 'A despedida será às 9h, com missa logo após.' };
+  store.saveChatTurn(session.session_id, session_token, antes.data_version, 'outra vinheta', 'vamos lá', segunda, segunda, undefined);
+  const depois = store.getSession(session.session_id)!;
+  assert.equal(depois.status, 'awaiting_confirmation');
+  assert.equal(depois.data_version, antes.data_version + 1);
+});
+
 // Força compilação/import do módulo de persistência real mesmo quando o
 // runner escolhe um arquivo isolado.
 void (await import('../src/store/sqliteStore.js')).SqliteSessionStore;

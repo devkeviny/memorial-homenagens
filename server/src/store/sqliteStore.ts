@@ -345,6 +345,10 @@ export class SqliteSessionStore implements SessionStore {
       insert.run(sessionId, 'user', message);
       insert.run(sessionId, 'assistant', reply);
       if (data && (!session.data || computeDataHash(session.data) !== computeDataHash(data))) {
+        // Card NOVO pelo chat: vale até para a sessão em 'done' (vinheta já
+        // gerada) — o visitante pode pedir outra vinheta na mesma sessão e
+        // o card novo volta ao fluxo de confirmação (t_617c5124, erro do
+        // PATCH). Reserva reservada do update de status do turno.
         this.db.prepare(`UPDATE memorial_sessions SET data_json=?, data_version=data_version+1,
           status='awaiting_confirmation', confirmation_token_hash=NULL, confirmation_data_hash=NULL,
           confirmation_data_version=NULL, confirmation_expires_at=NULL, confirmed_at=NULL, confirmation_receipt_id=NULL, updated_at=?
