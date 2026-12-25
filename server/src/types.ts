@@ -143,6 +143,7 @@ export type ApiErrorCode =
   | 'confirmation_mismatch'
   | 'job_not_found'
   | 'artifact_not_found'
+  | 'audio_not_found'
   | 'audio_unavailable'
   | 'atendimento_unavailable'
   | 'music_unavailable'

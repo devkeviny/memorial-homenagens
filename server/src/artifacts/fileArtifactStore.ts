@@ -49,7 +49,19 @@ export class FileArtifactStore {
     const id = artifactId === undefined ? `artifact_${createHash('sha256').update(bytes).update(contentType).digest('hex').slice(0,32)}` : this.canonicalId(artifactId);
     const path = resolve(this.root, `${id}.${ext}`);
     if (!path.startsWith(this.root + '/')) throw new ApiError('invalid_data', 'Caminho de artefato inválido', 400);
-    const fd = openSync(path, 'wx', 0o600);
+    // Mesmos bytes + mesmo tipo = mesmo artifact_id: a fala do chat repete
+    // ("digitando…" várias vezes com a mesma resposta) e o arquivo já existe.
+    // EEXIST com metadado presente devolve o artefato existente sem reescrever.
+    let fd: number;
+    try {
+      fd = openSync(path, 'wx', 0o600);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const existing = this.metadata.getArtifact(id);
+      if (existing) return existing;
+      unlinkSync(path);
+      fd = openSync(path, 'wx', 0o600);
+    }
     try { writeFileSync(fd, bytes); } finally { closeSync(fd); }
     const meta = {
       artifact_id: id, content_type: contentType, size: bytes.length,

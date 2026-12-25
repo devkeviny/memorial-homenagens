@@ -72,13 +72,18 @@ test('P0-3 confirmar música (409) tem saída: reidrata o resumo e mostra "Músi
   assert.equal(chatState.includes('Recarregue os dados antes de salvar de novo'), false);
 });
 
-test('P0-5 as duas ações rápidas continuam no chat (com card: imagem leva às Postagens)', async () => {
+test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e sem "Eu quero a imagem"', async () => {
   const chat = await read('screens/ChatScreen.tsx');
-  assert.ok(chat.includes("MUSIC_ACTION_LABEL = 'Eu quero a música'"));
-  assert.ok(chat.includes("IMAGE_ACTION_LABEL = 'Eu quero a imagem'"));
-  assert.match(chat, /const requestImage = \(\) => \{[\s\S]{0,240}onNavigate\('artes-submenu'\)/);
-  // O grupo de ações não depende mais de "não ter card".
-  assert.equal(chat.includes('{!card && (\n          <div className="flex flex-wrap gap-2" role="group"'), false);
+  // Ordem do Kevinny (25/dez/2026): os botões antigos estavam errados e saíram.
+  assert.equal(chat.includes('Eu quero a imagem'), false, 'botão antigo "Eu quero a imagem" ainda está no chat');
+  assert.equal(chat.includes('Eu quero a música'), false, 'botão antigo "Eu quero a música" ainda está no chat');
+  assert.equal(chat.includes('MUSIC_ACTION_LABEL'), false);
+  assert.equal(chat.includes('IMAGE_ACTION_LABEL'), false);
+  // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
+  assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
+  assert.ok(chat.includes('setChoices(greeting.choices)'));
+  assert.ok(chat.includes('role="group" aria-label="Escolhas do atendimento"'));
+  assert.match(chat, /const choose = \(choice: ChatChoice\) => \{[\s\S]{0,120}sendText\(choice\.message\)/);
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {

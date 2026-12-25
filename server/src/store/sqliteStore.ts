@@ -24,6 +24,8 @@ import {
   type JobStatus,
 } from '../types.js';
 import type {
+  ChatAudioRecord,
+  ChatAudioStatus,
   BeginGenerationResult,
   ConfirmResult,
   CreateJobTxInput,
@@ -96,6 +98,18 @@ CREATE INDEX IF NOT EXISTS idx_chat_session ON memorial_chat(session_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON memorial_jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON memorial_jobs(session_id, idempotency_key);
+CREATE TABLE IF NOT EXISTS memorial_chat_audio (
+  audio_key TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES memorial_sessions(session_id),
+  status TEXT NOT NULL CHECK(status IN ('pending', 'ready', 'unavailable')),
+  artifact_id TEXT,
+  engine TEXT,
+  voice TEXT,
+  reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_audio_session ON memorial_chat_audio(session_id);
+CREATE INDEX IF NOT EXISTS idx_chat_audio_artifact ON memorial_chat_audio(artifact_id);
 CREATE TABLE IF NOT EXISTS memorial_artifacts (
   artifact_id TEXT PRIMARY KEY,
   content_type TEXT NOT NULL,
@@ -788,6 +802,49 @@ export class SqliteSessionStore implements SessionStore {
    *   referencie — ids são content-addressed e podem ser compartilhados;
    * - artefatos órfãos com created_at anterior ao corte também saem.
    */
+  // ---------------- fala do agente no chat ----------------
+
+  upsertChatAudio(entry: { audioKey: string; sessionId: string; status: ChatAudioStatus }): ChatAudioRecord {
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO memorial_chat_audio (audio_key, session_id, status, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(audio_key) DO UPDATE SET status=excluded.status, reason=NULL`,
+      )
+      .run(entry.audioKey, entry.sessionId, entry.status, now);
+    return this.getChatAudio(entry.audioKey)!;
+  }
+
+  getChatAudio(audioKey: string): ChatAudioRecord | undefined {
+    const row = this.db
+      .prepare('SELECT audio_key, session_id, status, artifact_id, engine, voice, reason, created_at FROM memorial_chat_audio WHERE audio_key = ?')
+      .get(audioKey) as ChatAudioRecord | undefined;
+    return row ? { ...row } : undefined;
+  }
+
+  completeChatAudio(audioKey: string, input: { artifactId: string; engine: string; voice: string }): void {
+    this.db
+      .prepare(
+        `UPDATE memorial_chat_audio SET status='ready', artifact_id=?, engine=?, voice=?, reason=NULL
+         WHERE audio_key = ?`,
+      )
+      .run(input.artifactId, input.engine, input.voice, audioKey);
+  }
+
+  failChatAudio(audioKey: string, reason: string): void {
+    this.db
+      .prepare(`UPDATE memorial_chat_audio SET status='unavailable', reason=? WHERE audio_key = ?`)
+      .run(reason.slice(0, 200), audioKey);
+  }
+
+  sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS ok FROM memorial_chat_audio WHERE session_id = ? AND artifact_id = ? LIMIT 1')
+      .get(sessionId, artifactId) as { ok: number } | undefined;
+    return Boolean(row);
+  }
+
   purgeExpired(options: PurgeOptions): PurgeResult {
     const cutoff = options.cutoff;
     const result: PurgeResult = {
@@ -829,6 +886,8 @@ export class SqliteSessionStore implements SessionStore {
         result.chat_progress_removed += changesOf(
           this.db.prepare(`DELETE FROM memorial_chat_progress WHERE session_id IN (${placeholders})`).run(...batch),
         );
+        // Fala do agente no chat expira junto com a sessão (R3: 7 dias).
+        this.db.prepare(`DELETE FROM memorial_chat_audio WHERE session_id IN (${placeholders})`).run(...batch);
         result.jobs_removed += changesOf(
           this.db.prepare(`DELETE FROM memorial_jobs WHERE session_id IN (${placeholders})`).run(...batch),
         );
@@ -850,7 +909,12 @@ export class SqliteSessionStore implements SessionStore {
         for (const row of remaining) {
           for (const artifactId of artifactIdsFromJson(row.artifacts_json)) referenced.add(artifactId);
         }
-        const getArtifact = this.db.prepare(
+        // Artefatos de fala do chat continuam vivos enquanto a linha da sessão existir.
+        const chatAudio = this.db
+          .prepare('SELECT artifact_id FROM memorial_chat_audio WHERE artifact_id IS NOT NULL')
+          .all() as Array<{ artifact_id: string }>;
+        for (const row of chatAudio) referenced.add(row.artifact_id);
+      const getArtifact = this.db.prepare(
           'SELECT artifact_id, content_type FROM memorial_artifacts WHERE artifact_id = ?',
         );
         const deleteArtifact = this.db.prepare('DELETE FROM memorial_artifacts WHERE artifact_id = ?');

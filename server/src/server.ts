@@ -5,6 +5,7 @@ import { SqliteVoiceCatalog } from './catalog/sqliteVoiceCatalog.js';
 import { DisabledJobPort } from './jobs/jobPort.js';
 import { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
 import { ProfileAtendimentoAdapter } from './adapters/profileAtendimento.js';
+import { HttpReplyVoice } from './services/chatVoiceService.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -35,12 +36,26 @@ async function main(): Promise<void> {
       })
     : undefined;
 
+  // Voz das respostas do agente no chat (25/dez/2026): o audio-service é o dono
+  // da fala (piper-v1); sem URL/chave o chat segue só com texto.
+  const replyVoice = config.chatVoice.enabled
+    ? new HttpReplyVoice({
+        baseUrl: config.chatVoice.serviceUrl,
+        apiKey: config.chatVoice.apiKey,
+        model: config.chatVoice.model,
+        voice: config.chatVoice.voice,
+        format: config.chatVoice.format,
+        timeoutMs: config.chatVoice.timeoutMs,
+      })
+    : undefined;
+
   const runtime: MemorialRuntime = createMemorialRuntime({
     store,
     catalog,
     jobPort: audioAdapter ?? new DisabledJobPort(),
     audioAdapter,
     toolsKey: config.audio.toolsKey,
+    replyVoice,
     atendimento,
     audioEnabled: config.audio.enabled,
     artifactDir: process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts',
@@ -59,7 +74,7 @@ async function main(): Promise<void> {
       resolve();
     });
   });
-  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: config.audio.enabled, catalog: 'sqlite', retention: '7d', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
+  console.log(JSON.stringify({ event: 'memorial_runtime_listening', port, audio: config.audio.enabled, chat_voice: config.chatVoice.enabled, catalog: 'sqlite', retention: '7d', atendimento: atendimento ? 'gateway' : 'indisponivel' }));
 
   const shutdown = (signal: string) => {
     console.log(JSON.stringify({ event: 'memorial_runtime_shutdown', signal }));

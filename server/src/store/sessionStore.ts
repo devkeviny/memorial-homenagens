@@ -52,6 +52,19 @@ export interface CreateJobTxInput {
   beforeCommit?: (data: CardData) => void;
 }
 
+export type ChatAudioStatus = 'pending' | 'ready' | 'unavailable';
+
+export interface ChatAudioRecord {
+  audio_key: string;
+  session_id: string;
+  status: ChatAudioStatus;
+  artifact_id?: string | null;
+  engine?: string | null;
+  voice?: string | null;
+  reason?: string | null;
+  created_at?: string;
+}
+
 export interface PurgeArtifactRef {
   artifact_id: string;
   content_type: string;
@@ -151,6 +164,16 @@ export interface SessionStore {
     },
   ): import('../types.js').MemorialJob;
   failJob(jobId: string, errorCode: string, now?: string): import('../types.js').MemorialJob;
+  /**
+   * Fala do agente no chat (25/dez/2026): estado do áudio da resposta.
+   * `audioKey` é derivado de sessão + texto da resposta (idempotente).
+   */
+  upsertChatAudio(entry: { audioKey: string; sessionId: string; status: ChatAudioStatus }): ChatAudioRecord;
+  getChatAudio(audioKey: string): ChatAudioRecord | undefined;
+  completeChatAudio(audioKey: string, input: { artifactId: string; engine: string; voice: string }): void;
+  failChatAudio(audioKey: string, reason: string): void;
+  /** Posse do artefato de fala do chat (rota de download dos artefatos). */
+  sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean;
   /**
    * Expurgo de retenção (R3 §1): remove sessões expiradas (recência anterior ao
    * corte) com seus filhos e artefatos sem referência restante; sessões com job

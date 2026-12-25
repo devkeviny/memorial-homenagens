@@ -20,6 +20,8 @@ import {
 } from '../types.js';
 import type {
   BeginGenerationResult,
+  ChatAudioRecord,
+  ChatAudioStatus,
   ConfirmResult,
   CreateJobTxInput,
   CreateSessionResult,
@@ -53,6 +55,7 @@ export class MemorySessionStore implements SessionStore {
   private readonly jobs = new Map<string, MemorialJob>();
   private readonly jobsByKey = new Map<string, string>();
   private readonly chatProgress = new Map<string, Partial<CardData>>();
+  private readonly chatAudio = new Map<string, ChatAudioRecord>();
 
   createSession(now?: string): CreateSessionResult {
     const timestamp = nowIso(now);
@@ -409,6 +412,48 @@ export class MemorySessionStore implements SessionStore {
     return cloneJob(job);
   }
 
+  // ---------------- fala do agente no chat ----------------
+
+  upsertChatAudio(entry: { audioKey: string; sessionId: string; status: ChatAudioStatus }): ChatAudioRecord {
+    const existing = this.chatAudio.get(entry.audioKey);
+    const record: ChatAudioRecord = {
+      audio_key: entry.audioKey,
+      session_id: entry.sessionId,
+      status: entry.status,
+      artifact_id: existing?.artifact_id ?? null,
+      engine: existing?.engine ?? null,
+      voice: existing?.voice ?? null,
+      reason: null,
+      created_at: existing?.created_at ?? new Date().toISOString(),
+    };
+    this.chatAudio.set(entry.audioKey, record);
+    return { ...record };
+  }
+
+  getChatAudio(audioKey: string): ChatAudioRecord | undefined {
+    const record = this.chatAudio.get(audioKey);
+    return record ? { ...record } : undefined;
+  }
+
+  completeChatAudio(audioKey: string, input: { artifactId: string; engine: string; voice: string }): void {
+    const record = this.chatAudio.get(audioKey);
+    if (!record) return;
+    this.chatAudio.set(audioKey, { ...record, status: 'ready', artifact_id: input.artifactId, engine: input.engine, voice: input.voice, reason: null });
+  }
+
+  failChatAudio(audioKey: string, reason: string): void {
+    const record = this.chatAudio.get(audioKey);
+    if (!record) return;
+    this.chatAudio.set(audioKey, { ...record, status: 'unavailable', reason: reason.slice(0, 200) });
+  }
+
+  sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean {
+    for (const record of this.chatAudio.values()) {
+      if (record.session_id === sessionId && record.artifact_id === artifactId) return true;
+    }
+    return false;
+  }
+
   purgeExpired(options: PurgeOptions): PurgeResult {
     const cutoffMs = Date.parse(options.cutoff);
     const result: PurgeResult = {
@@ -443,6 +488,10 @@ export class MemorySessionStore implements SessionStore {
     }
     for (const sessionId of expired) {
       if (this.chatProgress.delete(sessionId)) result.chat_progress_removed += 1;
+    }
+    // Fala do agente no chat expira junto com a sessão.
+    for (const [audioKey, record] of [...this.chatAudio.entries()]) {
+      if (expired.has(record.session_id)) this.chatAudio.delete(audioKey);
     }
     return result;
   }

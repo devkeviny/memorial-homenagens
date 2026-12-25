@@ -96,30 +96,33 @@ test('microfone é só ditado: nenhum envio de áudio do mic para /v1/voices em 
   }
 });
 
-test('CT03 ações rápidas: "Eu quero a música" conversa de verdade e "Eu quero a imagem" leva às artes', async () => {
+test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botões antigos', async () => {
   const source = await readFile(new URL('./ChatScreen.tsx', import.meta.url), 'utf8');
-  // Rótulos exatos pedidos pelo Kevinny (24/dez/2026) e botões ligados a handlers reais.
+  // Os botões antigos "Eu quero a música"/"Eu quero a imagem" saíram (ordem do
+  // Kevinny, 25/dez/2026): o agente abre dizendo o que faz e oferece escolhas
+  // de verdade, vindas do servidor, que mandam mensagem real pelo chat.
   for (const needle of [
-    "MUSIC_ACTION_LABEL = 'Eu quero a música'",
-    "IMAGE_ACTION_LABEL = 'Eu quero a imagem'",
-    'aria-label={MUSIC_ACTION_LABEL}',
-    'aria-label={IMAGE_ACTION_LABEL}',
-    'onClick={requestMusic}',
-    'onClick={requestImage}',
-    'sendText(MUSIC_ACTION_TEXT)',
-    "onNavigate('artes-submenu')",
+    'getGreeting()',
+    'setChoices(greeting.choices)',
+    'role="group" aria-label="Escolhas do atendimento"',
+    'onClick={() => choose(choice)}',
+    'sendText(choice.message)',
+    'CHAT_TYPING_LABEL',
+    'CHAT_RECORDING_LABEL',
+    'toggleMessageAudio',
+    'parseBold(',
+    'WHATSAPP_FONT_STACK',
   ]) {
     assert.ok(source.includes(needle), `ChatScreen.tsx deveria conter ${needle}`);
   }
-  // A ação de música usa o MESMO caminho real de conversa (sendChat), nunca atalho local.
-  assert.ok(/const requestMusic = \(\) => \{[\s\S]{0,200}sendText\(MUSIC_ACTION_TEXT\)/.test(source), 'requestMusic deve enviar mensagem real pelo chat');
-  // A ação de imagem não simula geração de arte: sem resumo, mostra o aviso
-  // honesto no chat; com o resumo em mãos (P0-5/P1-7), abre as Postagens com os
-  // dados já preenchidos — que é exatamente o que o visitante pediu.
-  const imageFn = source.slice(source.indexOf('const requestImage'), source.indexOf('const requestImage') + 400);
-  assert.equal(/fetch\(|setArtFeed|setArtStory|renderSolemnArt/.test(imageFn), false, 'requestImage não pode simular geração de arte');
-  assert.ok(imageFn.includes('setImageHint(true)'), 'sem resumo, requestImage deve mostrar o aviso honesto de imagem');
-  assert.ok(imageFn.includes("onNavigate('artes-submenu')"), 'com resumo, requestImage leva às Postagens (dados preenchidos)');
-  assert.ok(source.includes('Abrir Postagens (imagens)'), 'o aviso deve oferecer o botão Abrir Postagens (imagens)');
-  assert.ok(source.includes("onClick={() => onNavigate('artes-submenu')}"), 'o botão deve abrir a área de artes de verdade');
+  assert.equal(source.includes('Eu quero a imagem'), false, 'botão que confundia o visitante não volta');
+  assert.equal(source.includes('Eu quero a música'), false);
+  const chooseFn = source.slice(source.indexOf('const choose ='), source.indexOf('const choose =') + 300);
+  assert.ok(/sendText\(choice\.message\)/.test(chooseFn), 'a escolha precisa usar o caminho real de conversa');
+  // A abertura não pode simular nada: o texto vem do servidor e o áudio do
+  // balão só aparece quando o artefato existe (nada de chime/speechSynthesis).
+  assert.equal(/speechSynthesis|AudioContext|data:audio/.test(source), false, 'nada de áudio simulado no chat');
+  const greeting = source.slice(source.indexOf('const loadGreeting'), source.indexOf('const stopReplyAudio'));
+  assert.ok(/getApi\(\)\.getGreeting\(\)/.test(greeting), 'abertura vem do memorial-api');
+  assert.ok(/pollReplyAudio\(audio\.key, id\)/.test(greeting), 'a fala da abertura é acompanhada por polling');
 });
