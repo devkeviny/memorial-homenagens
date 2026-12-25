@@ -3,6 +3,11 @@
 Cobre o PR #9 (`feat/chat-whatsapp-voz`) e as correções do parecer do `@reviewer`
 (B1–B4, E1, E2).
 
+> **25/dez/2026 — motor novo:** a fala do agente pode vir do sidecar
+> `memorial-voice` (Phonon 40m-pt, voz Davi), selecionado por
+> `MEMORIAL_CHAT_VOICE_ENGINE=phonon`. Ver `docs/chat-voz-phonon.md`. O
+> `audio-service` continua como alternativa (`engine=audio-service`).
+
 ## Voz do agente no chat (E1)
 
 O chat devolve `reply_audio` em toda resposta do agente: `pending` → polling em

@@ -6,6 +6,7 @@ import { DisabledJobPort } from './jobs/jobPort.js';
 import { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
 import { ProfileAtendimentoAdapter } from './adapters/profileAtendimento.js';
 import { HttpReplyVoice } from './services/chatVoiceService.js';
+import { PhononVoice } from './services/phononVoice.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -36,18 +37,27 @@ async function main(): Promise<void> {
       })
     : undefined;
 
-  // Voz das respostas do agente no chat (25/dez/2026): o audio-service é o dono
-  // da fala (piper-v1); sem URL/chave o chat segue só com texto.
-  const replyVoice = config.chatVoice.enabled
-    ? new HttpReplyVoice({
-        baseUrl: config.chatVoice.serviceUrl,
-        apiKey: config.chatVoice.apiKey,
-        model: config.chatVoice.model,
-        voice: config.chatVoice.voice,
-        format: config.chatVoice.format,
-        timeoutMs: config.chatVoice.timeoutMs,
-      })
-    : undefined;
+  // Voz das respostas do agente no chat (25/dez/2026): engine `phonon` fala com
+  // o sidecar `memorial-voice` do Memorial (ptts + gradium/phonon-40m-pt, voz
+  // Davi); `audio-service` é o adaptador de sempre. Sem URL/chave o chat segue
+  // só com texto — a fala nunca derruba a conversa.
+  const replyVoice = !config.chatVoice.enabled
+    ? undefined
+    : config.chatVoice.engine === 'phonon'
+      ? new PhononVoice({
+          baseUrl: config.chatVoice.serviceUrl,
+          apiKey: config.chatVoice.apiKey,
+          voice: config.chatVoice.voice,
+          timeoutMs: config.chatVoice.timeoutMs,
+        })
+      : new HttpReplyVoice({
+          baseUrl: config.chatVoice.serviceUrl,
+          apiKey: config.chatVoice.apiKey,
+          model: config.chatVoice.model,
+          voice: config.chatVoice.voice,
+          format: config.chatVoice.format,
+          timeoutMs: config.chatVoice.timeoutMs,
+        });
 
   const runtime: MemorialRuntime = createMemorialRuntime({
     store,

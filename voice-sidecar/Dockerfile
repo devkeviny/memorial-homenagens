@@ -1,0 +1,24 @@
+FROM python:3.12-slim
+
+# Sidecar `memorial-voice`: a voz do agente (Phonon 40m-pt, voz Davi).
+# ARM64: o wheel do ptts é manylinux2014_aarch64 (medido em Neoverse-N1).
+# O modelo NÃO está na imagem: ele vive no volume `memorial-voice-models`
+# (baixado uma vez com HF_TOKEN por download_model.py). Em produção o sidecar
+# lê o volume com HF_HUB_OFFLINE=1 — sem token, sem rede para o Hugging Face.
+
+WORKDIR /app
+RUN pip install --no-cache-dir "ptts==0.10.2"
+COPY server.py download_model.py ./
+
+ENV HF_HOME=/models \
+    HF_HUB_OFFLINE=1 \
+    MEMORIAL_VOICE_PORT=8077 \
+    MEMORIAL_VOICE_CONCURRENCY=2 \
+    MEMORIAL_VOICE_THREADS=2 \
+    MEMORIAL_VOICE_MODEL=hf://gradium/phonon-40m-pt \
+    MEMORIAL_VOICE_VOICE=Davi
+
+# A chave interna entra por segredo do ambiente (MEMORIAL_VOICE_API_KEY).
+# Memória: pico medido 528 MB (4 núcleos, sem GPU).
+EXPOSE 8077
+CMD ["python", "-u", "server.py"]

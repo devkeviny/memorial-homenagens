@@ -1,0 +1,222 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import { createMemorialRuntime, createMemorialServer, type MemorialRuntime } from '../src/app.js';
+import { plainSpeechText, chatAudioKey } from '../src/services/chatVoiceService.js';
+import { PhononVoice } from '../src/services/phononVoice.js';
+import { loadConfig } from '../src/config/env.js';
+import type { AtendimentoPort } from '../src/services/atendimentoService.js';
+
+/**
+ * Voz do agente pelo sidecar `memorial-voice` (Phonon 40m-pt, voz Davi) —
+ * 25/dez/2026. O Phonon é SÓ o text-to-speech da conversa: a vinheta continua
+ * no fluxo de sempre.
+ */
+
+const WAV = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(40, 1)]);
+
+function fakeFetch(handler: (url: string, init: RequestInit) => Response | Promise<Response>): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => handler(String(input), init ?? {})) as typeof fetch;
+}
+
+test('texto falado é o mesmo do balão, sem markdown, marcador de lista, hashtag nem emoji', () => {
+  const naTela = 'Olá. Meus sentimentos pela sua perda. Eu preparo com você a **vinheta narrada**: '
+    + 'recolho os dados, você confere e eu cuido da **narração** e da **trilha** 🕊️.';
+  const falado = plainSpeechText(naTela);
+  assert.equal(
+    falado,
+    'Olá. Meus sentimentos pela sua perda. Eu preparo com você a vinheta narrada: recolho os dados, '
+    + 'você confere e eu cuido da narração e da trilha.',
+  );
+  // mesmas palavras, só sem a formatação: tirando `**` e o emoji da tela, sobra
+  // exatamente a fala (nada de resumo, paráfrase ou palavra extra)
+  assert.equal(falado, naTela.replace(/\*\*/g, '').replace(/\s*\p{Extended_Pictographic}\uFE0F?\s*/gu, ''));
+  assert.equal(falado.split(/\s+/).length, naTela.replace(/\*\*/g, '').split(/\s+/).length - 1, 'só o emoji como token sai');
+  for (const proibido of ['*', '#', '•', '🕊', '`', '_']) {
+    assert.equal(falado.includes(proibido), false, `sobrou ${proibido} na fala`);
+  }
+});
+
+test('texto falado limpa listas, títulos, itálico, código, links e emoji de reação', () => {
+  assert.equal(plainSpeechText('## Próximo passo\n\n- **Nome completo**\n- Data do falecimento'), 'Próximo passo Nome completo Data do falecimento');
+  assert.equal(plainSpeechText('1. Me diga o nome\n2. E o local'), 'Me diga o nome E o local');
+  assert.equal(plainSpeechText('Use *itálico* e _ênfase_ aqui'), 'Use itálico e ênfase aqui');
+  assert.equal(plainSpeechText('Rodou `comando` e o bloco ```código```'), 'Rodou comando e o bloco código');
+  assert.equal(plainSpeechText('```python\nprint(1)\n```'), 'print(1)');
+  assert.equal(plainSpeechText('Veja [a página](https://exemplo.com)'), 'Veja a página');
+  assert.equal(plainSpeechText('Tudo certo ✅👍'), 'Tudo certo');
+  assert.equal(plainSpeechText('  vários    espaços  '), 'vários espaços');
+  // sem espaço sobrando antes de pontuação
+  assert.equal(plainSpeechText('Pode ser **assim** .'), 'Pode ser assim.');
+});
+
+test('texto falado não destrói o que não é formatação', () => {
+  assert.equal(plainSpeechText('Capela do Planalto, dia 21/12, às 8h.'), 'Capela do Planalto, dia 21/12, às 8h.');
+  assert.equal(plainSpeechText('O arquivo é audio_key_123'), 'O arquivo é audio_key_123', 'underscore dentro de palavra fica');
+  assert.equal(plainSpeechText(''), '');
+  // idempotente: limpar duas vezes não muda nada
+  const uma = plainSpeechText('**Nota** de falecimento. 1. Nada 👍');
+  assert.equal(plainSpeechText(uma), uma);
+});
+
+test('a chave do cache da fala é calculada sobre o texto falado (mesma fala, mesma chave)', () => {
+  const comNegrito = plainSpeechText('Olá. Eu cuido da **narração**.');
+  const semNegrito = plainSpeechText('Olá. Eu cuido da narração.');
+  assert.equal(comNegrito, semNegrito);
+  assert.equal(chatAudioKey('sess_1', comNegrito), chatAudioKey('sess_1', semNegrito));
+  assert.notEqual(chatAudioKey('sess_1', comNegrito), chatAudioKey('sess_1', 'Outra fala.'));
+});
+
+test('PhononVoice: sem URL, chave ou voz fica desligado e não sintetiza', async () => {
+  const semUrl = new PhononVoice({ baseUrl: '', apiKey: 'k', voice: 'Davi' });
+  assert.equal(semUrl.enabled, false);
+  assert.equal(await semUrl.synthesize('oi'), null);
+  const semVoz = new PhononVoice({ baseUrl: 'http://memorial-voice:8077', apiKey: 'k', voice: '' });
+  assert.equal(semVoz.enabled, false, 'voz é configuração: sem voz não liga');
+  const semChave = new PhononVoice({ baseUrl: 'http://memorial-voice:8077', apiKey: '', voice: 'Davi' });
+  assert.equal(semChave.enabled, false);
+});
+
+test('PhononVoice: sucesso manda texto e voz na rede interna e devolve WAV 24 kHz', async () => {
+  let visto: { url: string; init: RequestInit } | undefined;
+  const voice = new PhononVoice({
+    baseUrl: 'http://memorial-voice:8077/',
+    apiKey: 'chave-interna',
+    voice: 'Davi',
+    fetchImpl: fakeFetch((url, init) => {
+      visto = { url, init };
+      return new Response(WAV, { status: 200, headers: { 'content-type': 'audio/wav' } });
+    }),
+  });
+  const speech = await voice.synthesize('Meus sentimentos pela sua perda.');
+  assert.ok(speech);
+  assert.equal(speech.engine, 'phonon-40m-pt');
+  assert.equal(speech.voice, 'Davi');
+  assert.equal(speech.contentType, 'audio/wav');
+  assert.equal(speech.bytes.subarray(0, 4).toString('latin1'), 'RIFF');
+  assert.equal(visto?.url, 'http://memorial-voice:8077/synthesize');
+  assert.equal((visto?.init.headers as Record<string, string>)['x-internal-key'], 'chave-interna');
+  assert.deepEqual(JSON.parse(String(visto?.init.body)), { text: 'Meus sentimentos pela sua perda.', voice: 'Davi' });
+});
+
+test('PhononVoice: sidecar fora do ar, 500, resposta que não é WAV ou timeout ⇒ null (sem erro para o visitante)', async () => {
+  const fazer = (impl: typeof fetch) => new PhononVoice({ baseUrl: 'http://memorial-voice:8077', apiKey: 'k', voice: 'Davi', fetchImpl: impl, timeoutMs: 50 });
+
+  const erro500 = await fazer(fakeFetch(() => new Response('{"error":"synthesis_failed"}', { status: 500 }))).synthesize('oi');
+  assert.equal(erro500, null);
+  const naoWav = await fazer(fakeFetch(() => new Response('<html>proxy</html>', { status: 200 }))).synthesize('oi');
+  assert.equal(naoWav, null, 'resposta que não é RIFF não vira fala');
+  const rede = await fazer(fakeFetch(() => { throw new TypeError('fetch failed'); })).synthesize('oi');
+  assert.equal(rede, null);
+  const lento = await fazer((async (_u: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    await new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    return new Response(WAV);
+  }) as unknown as typeof fetch).synthesize('oi');
+  assert.equal(lento, null, 'timeout devolve null');
+});
+
+test('config: MEMORIAL_CHAT_VOICE_ENGINE escolhe o motor; phonon pede URL interna, chave e voz', () => {
+  const phonon = loadConfig({
+    NODE_ENV: 'development',
+    MEMORIAL_CHAT_VOICE_ENGINE: 'phonon',
+    MEMORIAL_VOICE_URL: 'http://memorial-voice:8077',
+    MEMORIAL_VOICE_API_KEY: 'chave-interna',
+    MEMORIAL_CHAT_VOICE: 'Davi',
+  } as never);
+  assert.equal(phonon.chatVoice.engine, 'phonon');
+  assert.equal(phonon.chatVoice.enabled, true);
+  assert.equal(phonon.chatVoice.serviceUrl, 'http://memorial-voice:8077');
+  assert.equal(phonon.chatVoice.model, undefined, 'no Phonon o modelo é o do sidecar (nada fixo no servidor)');
+
+  const phononSemVoz = loadConfig({
+    NODE_ENV: 'development',
+    MEMORIAL_CHAT_VOICE_ENGINE: 'phonon',
+    MEMORIAL_VOICE_URL: 'http://memorial-voice:8077',
+    MEMORIAL_VOICE_API_KEY: 'chave-interna',
+  } as never);
+  assert.equal(phononSemVoz.chatVoice.enabled, false);
+
+  assert.throws(
+    () => loadConfig({ NODE_ENV: 'development', MEMORIAL_CHAT_VOICE_ENGINE: 'turbo' } as never),
+    /MEMORIAL_CHAT_VOICE_ENGINE/,
+  );
+
+  const service = loadConfig({
+    NODE_ENV: 'development',
+    MEMORIAL_CHAT_VOICE_ENGINE: 'audio-service',
+    AUDIO_SERVICE_URL: 'https://audio.exemplo.com',
+    AUDIO_SERVICE_API_KEY: 'chave',
+    MEMORIAL_CHAT_VOICE_MODEL: 'piper-v1',
+    MEMORIAL_CHAT_VOICE: 'pt_BR-faber-medium',
+  } as never);
+  assert.equal(service.chatVoice.engine, 'audio-service');
+  assert.equal(service.chatVoice.enabled, true);
+});
+
+async function setupRuntime(t: test.TestContext, voice: PhononVoice) {
+  const atendimento: AtendimentoPort = { respond: async () => ({ reply: 'Olá. Me diga o **nome completo**.' }) };
+  const runtime: MemorialRuntime = createMemorialRuntime({ atendimento, replyVoice: voice, nodeEnv: 'test', dbPath: ':memory:' });
+  const server: Server = createMemorialServer(runtime);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await runtime.chatVoice.settle();
+    await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+    runtime.close();
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('endereço');
+  const base = `http://127.0.0.1:${address.port}`;
+  const criada = (await (await fetch(`${base}/api/memorial/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()) as { session_id: string; session_token: string };
+  const auth = { authorization: `Bearer ${criada.session_token}`, 'content-type': 'application/json' };
+  return { runtime, base, session: criada, auth };
+}
+
+test('chat: fala do Phonon fica pronta como artefato da sessão e o texto falado vai limpo', async t => {
+  let recebido: { text?: string; voice?: string } = {};
+  const voice = new PhononVoice({
+    baseUrl: 'http://memorial-voice:8077',
+    apiKey: 'chave-interna',
+    voice: 'Davi',
+    fetchImpl: fakeFetch((_url, init) => {
+      recebido = JSON.parse(String(init.body));
+      return new Response(WAV, { status: 200, headers: { 'content-type': 'audio/wav' } });
+    }),
+  });
+  const { base, auth, session, runtime } = await setupRuntime(t, voice);
+  const chat = await fetch(`${base}/api/memorial/chat`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ session_id: session.session_id, message: 'Oi' }),
+  });
+  assert.equal(chat.status, 200);
+  const body = (await chat.json()) as { reply: string; reply_audio: { status: string; audio_key: string } };
+  assert.equal(body.reply, 'Olá. Me diga o **nome completo**.', 'o texto na tela mantém o negrito do chat');
+  await runtime.chatVoice.settle();
+  assert.deepEqual(recebido, { text: 'Olá. Me diga o nome completo.', voice: 'Davi' }, 'a fala recebe o texto limpo, mesmas palavras');
+  const view = (await (await fetch(`${base}/api/memorial/chat/audio/${body.reply_audio.audio_key}`, { headers: auth })).json()) as { status: string; engine?: string; voice?: string };
+  assert.equal(view.status, 'ready');
+  assert.equal(view.engine, 'phonon-40m-pt');
+  assert.equal(view.voice, 'Davi');
+});
+
+test('chat: sidecar fora do ar ⇒ unavailable e o visitante fica com o texto, sem erro', async t => {
+  const voice = new PhononVoice({
+    baseUrl: 'http://memorial-voice:8077',
+    apiKey: 'chave-interna',
+    voice: 'Davi',
+    fetchImpl: fakeFetch(() => new Response('{"error":"synthesis_failed"}', { status: 500 })),
+  });
+  const { base, auth, session, runtime } = await setupRuntime(t, voice);
+  const chat = await fetch(`${base}/api/memorial/chat`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ session_id: session.session_id, message: 'Oi' }),
+  });
+  assert.equal(chat.status, 200, 'a conversa nunca cai por falta de voz');
+  const body = (await chat.json()) as { reply: string; reply_audio: { status: string; audio_key: string; reason?: string } };
+  assert.ok(body.reply.length > 0);
+  await runtime.chatVoice.settle();
+  const poll = await fetch(`${base}/api/memorial/chat/audio/${body.reply_audio.audio_key}`, { headers: auth });
+  assert.equal(poll.status, 200);
+  const view = (await poll.json()) as { status: string; reason: string };
+  assert.equal(view.status, 'unavailable');
+  assert.equal(view.reason, 'voice_unavailable');
+});
