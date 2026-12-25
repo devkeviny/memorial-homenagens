@@ -64,6 +64,15 @@ reserva (`opened_by: "server_fallback"`) para o caso de o agente não responder 
 a conversa nunca nasce vazia. Sessão que já tem conversa devolve a primeira
 fala gravada, sem chamar o agente de novo.
 
+**A saudação inicial varia entre atendimentos** (25/dez/2026): o memorial-api
+não manda mais sempre a mesma instrução de partida — `openingKickoff(sessionId)`
+sorteia entre 4 formulações (`OPENING_KICKOFFS`) pelo hash da sessão, então cada
+atendimento recebe um tom/construção diferente e a mesma sessão mantém o seu
+(retry não troca a instrução). Toda partida pede uma abertura **nova**, escrita
+na hora pelo agente, com a primeira pergunta da coleta e sem inventar dados, e
+orienta o agente a usar **negrito** nas palavras-chave e algum emoji com
+moderação. A reserva `CHAT_GREETING` continua fixa — só entra se o agente cair.
+
 As escolhas (`CHAT_CHOICES`) mandam mensagem real pelo chat; a ação
 **"Eu quero a imagem"** (`data-action="quero-imagem"`) voltou: com os dados
 coletados abre Postagens (`artes-submenu`), que herda o card pelo estado da

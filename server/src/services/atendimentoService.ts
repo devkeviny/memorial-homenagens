@@ -1,5 +1,6 @@
 import { ApiError, buildCard, validateCardData, type CardData, type VoiceCatalog } from '../types.js';
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
+import { createHash } from 'node:crypto';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 import { CHAT_GREETING } from './chatGreeting.js';
 
@@ -25,15 +26,39 @@ export class FakeAtendimentoAdapter implements AtendimentoPort {
 }
 
 /**
- * Mensagem interna que abre o atendimento: o visitante não escreveu nada, o
- * agente fala primeiro (E2 do parecer do PR #9 — a abertura é do agente, não
+ * Instruções internas que abrem o atendimento: o visitante não escreveu nada,
+ * o agente fala primeiro (E2 do parecer do PR #9 — a abertura é do agente, não
  * uma constante do servidor).
+ *
+ * O Kevinny determinou (25/dez/2026) que a saudação inicial NÃO pode ser sempre
+ * igual: cada atendimento recebe uma partida diferente (tom e construção), e
+ * toda partida pede uma abertura NOVA, escrita na hora pelo agente. O sorteio é
+ * pelo hash da sessão: varia de uma sessão para outra e é estável para a mesma
+ * sessão (retry não troca a instrução).
  */
-export const OPENING_KICKOFF =
-  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. ' +
-  'Apresente-se em uma ou duas frases, diga o que você pode fazer (a vinheta narrada da homenagem: ' +
-  'dados da cerimônia, narração e trilha; as artes em imagem ficam na área de Postagens do site) ' +
-  'e faça a primeira pergunta para começar a coleta. Não invente nenhum dado.]';
+const ABERTURA_BASE =
+  'escreva a abertura NOVA, com suas próprias palavras (não repita uma saudação de sempre); ' +
+  'diga em uma ou duas frases o que você pode fazer (a vinheta narrada da homenagem: dados da cerimônia, ' +
+  'narração e trilha; as artes em imagem ficam na área de Postagens do site) e faça a primeira pergunta ' +
+  'para começar a coleta; use **negrito** nas palavras-chave e algum emoji com moderação; ' +
+  'não invente nenhum dado.';
+
+export const OPENING_KICKOFFS: readonly string[] = [
+  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
+    + 'Abra com uma saudação curta e calorosa: ' + ABERTURA_BASE + ']',
+  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
+    + 'Comece de forma serena e próxima, como quem recebe alguém com cuidado: ' + ABERTURA_BASE + ']',
+  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
+    + 'Dê boas-vindas em poucas palavras, com jeito de conversa de WhatsApp: ' + ABERTURA_BASE + ']',
+  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
+    + 'Apresente-se de um jeito simples e direto, sem formalidade: ' + ABERTURA_BASE + ']',
+];
+
+/** Instrução de partida desta sessão (varia entre sessões; estável na mesma). */
+export function openingKickoff(sessionId: string): string {
+  const digest = createHash('sha256').update(`abertura\n${sessionId}`).digest();
+  return OPENING_KICKOFFS[digest[0]! % OPENING_KICKOFFS.length]!;
+}
 
 export class AtendimentoService {
   constructor(
@@ -57,7 +82,7 @@ export class AtendimentoService {
     let reply: string;
     let openedBy: 'agent' | 'server_fallback' = 'agent';
     try {
-      const raw = await this.port.respond(OPENING_KICKOFF, { sessionId });
+      const raw = await this.port.respond(openingKickoff(sessionId), { sessionId });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
       const obj = raw as Record<string, unknown>;
       if (Object.keys(obj).some((key) => !['reply', 'state'].includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {

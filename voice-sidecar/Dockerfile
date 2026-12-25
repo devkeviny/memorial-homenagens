@@ -7,7 +7,12 @@ FROM python:3.12-slim
 # lê o volume com HF_HUB_OFFLINE=1 — sem token, sem rede para o Hugging Face.
 
 WORKDIR /app
-RUN pip install --no-cache-dir "ptts==0.10.2"
+# Dívida do parecer do PR #11 quitada: instalação com HASH (--require-hashes).
+# Os hashes são das wheels linux/aarch64 cp312 (a VPS é ARM Neoverse) — uma
+# build x86_64 precisa regerar o requirements.txt no alvo.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+# `tests/` fica fora da imagem pelo .dockerignore (mesma dívida).
 COPY server.py download_model.py ./
 
 ENV HF_HOME=/models \

@@ -86,8 +86,27 @@ sempre (`AUDIO_SERVICE_URL`, `AUDIO_SERVICE_API_KEY`, `MEMORIAL_CHAT_VOICE_MODEL
 
 | rota | efeito |
 |---|---|
-| `GET /health` | `{status, modelo, voz, modelo_carregado, concorrencia, threads, offline, metricas}` — sem chave |
-| `POST /synthesize` | corpo `{text, voice}`; exige `x-internal-key`; devolve `audio/wav` (24 kHz mono 16-bit) |
+| `GET /health` | `200 {status:"ok", modelo, voz, modelo_carregado:true, …}` só depois de o modelo estar em memória; **`503 {status:"loading"}`** enquanto carrega — o healthcheck do container depende disso |
+| `POST /synthesize` | corpo `{text, voice}`; exige `x-internal-key`; devolve `audio/wav` (24 kHz mono 16-bit); **`503 {error:"model_loading"}`** antes do modelo estar pronto |
+
+**O modelo carrega na subida, não na primeira fala** (25/dez/2026): `main()` sobe
+o
+HTTP, dispara o carregamento (`carregar_tts()`) e só então marca o serviço como
+pronto — `/health` responde 503 enquanto isso. Se o modelo não carregar, o
+processo **falha na subida** (exit 1) com `[memorial-voice] FALHOU carregar o
+modelo …` e a dica de conferir o volume / rodar `download_model.py --check`.
+Com isso a primeira fala não paga mais o load (medido: 13,26 s → ~2–6 s): o
+healthcheck do compose:
+
+```yaml
+healthcheck:
+  test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3).status == 200 else 1)"]
+  interval: 5s
+  timeout: 5s
+  retries: 24          # até ~2 min de carregamento (load medido: 0,95 s com cache)
+  start_period: 60s
+```
+
 
 Erros: `401` chave ausente/errada (comparada em tempo constante, mínimo de 32
 caracteres exigido na subida do sidecar e na config do memorial-api), `400`
@@ -106,6 +125,37 @@ b.encode())`): `compare_digest` com `str` só aceita ASCII e lançava `TypeError
 com acento no header — o que derrubava a thread e fechava a conexão sem
 resposta. Com bytes, qualquer header inválido (inclusive UTF-8 cru) dá **401** e
 o sidecar continua de pé.
+
+## "Homenagens" lido como "Romenagens" (25/dez/2026)
+
+O Kevinny ouviu o nome "Memorial de Homenagens" como "Memorial de Romenagens" na
+voz Davi. Em português o H é mudo (`Homenagens` = "o-n-mê-nagens"); a voz lia o
+H inicial como um som de R. Medido com o modelo real, em `ptts` 40m-pt:
+
+| trecho | ZCR na janela da palavra | energia <300 Hz | periodicidade |
+|---|---|---|---|
+| frase com "Homenagens" (antes) | 0,016 | 0,722 | 0,961 |
+| frase com "Romenagens" (controle) | 0,016 | 0,721 | 0,960 |
+| frase com "Omenagens" (**depois**) | 0,020 | 0,700 | 0,953 |
+
+Na frase, "Homenagens" sai **praticamente idêntico** a "Romenagens" (ZCR, grave e
+periodicidade iguais até a 3ª casa) e diferente de "Omenagens" — confirma o
+relato. Isolada a palavra, o modelo já lia o H como mudo (H ≈ O); o erro aparece
+no contexto "Memorial de Homenagens".
+
+**Correção, na fronteira do ChatVoiceService (`plainSpeechText`, vale para
+qualquer motor):** a lista `PRONUNCIAS` troca `\bHomenagens\b` → `Omenagens`
+**só no texto falado**; a tela continua escrita "Homenagens". WAVs da medição:
+`/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav` (+
+`h_controle_r.wav`, `w_*.wav` isoladas, e `h_medicao.json`).
+
+## Modelo carregado na subida (medido)
+
+Com o modelo em cache: **`/health` fica pronto em 0,49 s** (carregamento em
+0,15 s; antes disso o healthcheck recebe 503) e a **primeira síntese leva 3,08 s**
+para 8,48 s de áudio (RTF 0,36); as seguintes caem para **1,58 s** (4,32 s) e
+**1,19 s** (4,0 s). Em produção a primeira fala levava 13,26 s justamente por
+carregar o modelo na primeira requisição.
 
 ## Falha do Phonon (o visitante nunca vê erro)
 
