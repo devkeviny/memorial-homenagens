@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, CheckCircle2, Heart, Send, Mic, MicOff, ImagePlus, RefreshCw, Play, Pause, Download, Loader2, X,
+  Lightbulb,
 } from 'lucide-react';
 import { ScreenId } from '../types';
 import { MemorialApi, MemorialCard, MemorialResponse, MemorialJob, VoicesResponse } from '../lib/memorialApi';
@@ -20,10 +21,11 @@ import {
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import {
   CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, WHATSAPP_FONT_STACK, formatAudioSeconds, formatChatTime,
-  isTerminalAudioStatus, parseBold, readChatChoices, readReplyAudio,
+  isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readReplyAudio,
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
+import { motion, useReducedMotion } from 'framer-motion';
 import BlurText from '../components/BlurText/BlurText';
 import { ImageTouchModal } from '../components/ImageTouchModal';
 
@@ -40,7 +42,15 @@ type MessageAudio = {
   /** Motivo quando não há fala (ex.: 'rate_limited') — o balão diz a verdade. */
   reason?: string;
 };
-type Message = { id: number; sender: 'user' | 'assistant'; text: string; at: number; audio?: MessageAudio };
+type Message = {
+  id: number;
+  sender: 'user' | 'assistant';
+  text: string;
+  at: number;
+  audio?: MessageAudio;
+  /** Botões de resposta desta mensagem (pergunta fechada) — 25/dez/2026. */
+  choices?: ChatChoice[];
+};
 
 /** Traduz o `reply_audio` do servidor para o estado do balão. */
 function audioStateFrom(view: ReplyAudioView | null | undefined): MessageAudio | undefined {
@@ -91,6 +101,9 @@ const DATE_KEYS: ReadonlySet<string> = new Set(['nascimento', 'falecimento']);
 const TRANSCRIPT_KEY = 'memorial_conversation_v1';
 const POLL_READABLE_CAP = 20;
 const AUTO_POLL_HUMAN_NOTICE = 'Estamos preparando sua homenagem — leva cerca de 1 minuto. Você pode fechar esta tela que continuamos por aqui.';
+
+/** Bola de áudio estilo WhatsApp: alturas fixas da waveform (px). */
+const WAVEFORM_BARS = [8, 14, 20, 11, 17, 9, 15, 12, 19, 10, 16, 7, 13, 18, 9, 11, 15, 8];
 
 /** Ação da imagem no chat (E2 do parecer): rótulo e aviso honesto. */
 const IMAGE_ACTION_LABEL = 'Eu quero a imagem';
@@ -184,17 +197,36 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   /** Texto do campo no instante em que o ditado começou; o segmento ditado o substitui. */
   const dictationBaseRef = useRef('');
 
-  const [choices, setChoices] = useState<ChatChoice[]>([]);
+  /** Exemplo discreto da pergunta atual (nunca é enviado) — 25/dez/2026. */
+  const [example, setExample] = useState<string | undefined>(undefined);
+  /** prefers-reduced-motion: sem animação de bola de áudio nem de entrada. */
+  const reduzirMovimento = useReducedMotion() ?? false;
   const [imageHint, setImageHint] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
   const replyUrlRef = useRef<string | null>(null);
 
-  const nextId = useRef(0);
-  const append = useCallback((sender: Message['sender'], text: string, audio?: MessageAudio): number => {
+  const nextId = useRef(1);
+  /**
+   * C1 do parecer do PR #14: trava SÍNCRONA do clique em botão de escolha. O
+   * `busy` só vira true depois do re-render — dois toques com 120 ms mandavam a
+   * resposta duas vezes. O ref fecha a porta no primeiro toque e só reabre no
+   * `finally` do turno.
+   */
+  const choiceLock = useRef(false);
+  const append = useCallback((sender: Message['sender'], text: string, audio?: MessageAudio, choices?: ChatChoice[]): number => {
     const id = ++nextId.current;
-    setMessages(previous => [...previous, { id, sender, text, at: Date.now(), ...(audio ? { audio } : {}) }]);
+    setMessages(previous => [...previous, {
+      id, sender, text, at: Date.now(),
+      ...(audio ? { audio } : {}),
+      ...(choices && choices.length > 0 ? { choices } : {}),
+    }]);
     return id;
+  }, []);
+
+  /** Marca os botões daquela mensagem como usados (não dá para clicar de novo). */
+  const markChoicesUsed = useCallback((messageId: number) => {
+    setMessages(previous => previous.map(message => (message.id === messageId ? { ...message, choices: undefined } : message)));
   }, []);
 
   const updateMessageAudio = useCallback((id: number, patch: Partial<MessageAudio>) => {
@@ -248,9 +280,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     greetingLoaded.current = true;
     try {
       const greeting = await getApi().getGreeting();
-      setChoices(greeting.choices);
       const audio = audioStateFrom(greeting.reply_audio);
-      const id = append('assistant', greeting.reply, audio);
+      const id = append('assistant', greeting.reply, audio, greeting.choices);
+      setExample(readAgentExample((greeting as { example?: unknown }).example));
       if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
     } catch {
       greetingLoaded.current = false;
@@ -456,7 +488,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setBusy(true); setError('');
     try { await action(); }
     catch (err) { setError(describeError(err)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); choiceLock.current = false; }
   };
 
   /**
@@ -496,25 +528,31 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (!text || busy) return;
     append('user', text);
     setInput('');
-    setChoices([]);
+    setExample(undefined);
     void run(async () => {
       const result = await getApi().sendChat(text) as MemorialResponse;
       const view = applyResponse(result);
       if (view.reply) {
         const audio = audioStateFrom(readReplyAudio(result.reply_audio));
-        const id = append('assistant', view.reply, audio);
+        // Botões (pergunta fechada) e exemplo discreto vêm junto da resposta.
+        const replyChoices = readChatChoices((result as { choices?: unknown }).choices);
+        const id = append('assistant', view.reply, audio, replyChoices);
         if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
+        setExample(readAgentExample((result as { example?: unknown }).example));
       }
     });
   };
 
-  const send = () => sendText(input);
-
-  /** Escolha da abertura (chip do WhatsApp): manda a mensagem daquele caminho. */
-  const choose = (choice: ChatChoice) => {
-    if (busy) return;
-    sendText(choice.message);
+  /** Clique num botão: vale como se a pessoa tivesse digitado aquela mensagem. */
+  const chooseOnMessage = (messageId: number, choice: ChatChoice) => {
+    if (busy || choiceLock.current) return;
+    choiceLock.current = true;
+    markChoicesUsed(messageId);
+    // C3 (decisão da Sage): o clique envia o RÓTULO — o que o visitante leu.
+    sendText(choice.label);
   };
+
+  const send = () => sendText(input);
 
   /**
    * E2 do parecer do PR #9: a ação "Eu quero a imagem" volta ao chat. Com os
@@ -879,8 +917,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
         {messages.map(message => {
           const isUser = message.sender === 'user';
+          const tocando = playingMessageId === message.id;
           return (
-            <div key={message.id} className={`flex ${isUser ? 'justify-end' : 'justify-start'} px-1`}>
+            <motion.div
+              key={message.id}
+              initial={reduzirMovimento ? false : { opacity: 0, y: 10, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} px-1`}
+              data-message-id={message.id}
+            >
               <div className={`relative max-w-[85%] sm:max-w-[75%] px-3 py-2 ${isUser ? BUBBLE_USER : BUBBLE_ASSISTANT}`}>
                 <div className="text-[15px] leading-[1.38] whitespace-pre-wrap break-words">
                   {parseBold(message.text).map((segment, part) => (
@@ -898,23 +944,34 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                         <button
                           type="button"
                           onClick={() => { void toggleMessageAudio(message); }}
-                          aria-label={playingMessageId === message.id ? 'Pausar a fala do atendimento' : 'Ouvir a fala do atendimento'}
-                          aria-pressed={playingMessageId === message.id}
+                          aria-label={tocando ? 'Pausar a fala do atendimento' : 'Ouvir a fala do atendimento'}
+                          aria-pressed={tocando}
                           className="w-9 h-9 flex items-center justify-center rounded-full bg-[#00a884] text-white shrink-0 disabled:opacity-60"
                           disabled={Boolean(message.audio.busy)}
                         >
-                          {playingMessageId === message.id ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                          {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
                         </button>
-                        <span className="flex items-end gap-0.5 h-4" aria-hidden="true">
-                          {[6, 12, 9, 14, 7, 11, 5].map((height, bar) => (
-                            <span
+                        {/* bola de áudio: waveform anima enquanto toca (respeita reduzir movimento) */}
+                        <span
+                          className="flex items-center gap-[3px] h-6 px-1"
+                          aria-hidden="true"
+                          data-audio-waveform={tocando ? 'playing' : 'idle'}
+                        >
+                          {WAVEFORM_BARS.map((altura, bar) => (
+                            <motion.span
                               key={bar}
-                              className={`w-[2px] rounded-full bg-[#00a884]/70 ${playingMessageId === message.id ? 'animate-pulse' : ''}`}
-                              style={{ height: `${height}px` }}
+                              className="w-[3px] rounded-full bg-[#00a884]/70"
+                              initial={{ height: altura }}
+                              animate={tocando && !reduzirMovimento
+                                ? { height: [altura, Math.max(4, altura * 0.35), Math.min(22, altura * 1.35), altura] }
+                                : { height: altura }}
+                              transition={tocando && !reduzirMovimento
+                                ? { duration: 0.9, repeat: Infinity, delay: bar * 0.06, ease: 'easeInOut' }
+                                : { duration: 0.15 }}
                             />
                           ))}
                         </span>
-                        <span className={`${BUBBLE_META}`}>
+                        <span className={`${BUBBLE_META} tabular-nums`} data-audio-duration>
                           {message.audio.durationS ? formatAudioSeconds(message.audio.durationS) : 'Ouvir'}
                         </span>
                       </>
@@ -929,27 +986,35 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                 )}
 
                 <span className={`${BUBBLE_META} block text-right mt-0.5 tabular-nums`}>{formatChatTime(message.at)}</span>
-
               </div>
-            </div>
+
+              {/* Botões de resposta da mensagem (pergunta fechada): clicar envia a
+                  mensagem da opção, como se a pessoa tivesse digitado. */}
+              {!isUser && message.choices && message.choices.length > 0 && (
+                <div
+                  className="flex flex-wrap gap-2 pt-1.5 max-w-[92%] sm:max-w-[75%]"
+                  role="group"
+                  aria-label="Escolhas do atendimento"
+                  data-choices-for={message.id}
+                >
+                  {message.choices.map(choice => (
+                    <motion.button
+                      key={choice.id}
+                      type="button"
+                      disabled={busy}
+                      whileTap={reduzirMovimento ? undefined : { scale: 0.97 }}
+                      onClick={() => chooseOnMessage(message.id, choice)}
+                      className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-[15px] font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-[#7ee8c8] dark:focus-visible:ring-offset-[#202c33]"
+                      data-choice={choice.id}
+                    >
+                      {choice.label}
+                    </motion.button>
+                  ))}
+                </div>
+              )}
+            </motion.div>
           );
         })}
-
-        {choices.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-1 pt-1" role="group" aria-label="Escolhas do atendimento">
-            {choices.map(choice => (
-              <button
-                key={choice.id}
-                type="button"
-                disabled={busy}
-                onClick={() => choose(choice)}
-                className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-sm font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30 disabled:opacity-50"
-              >
-                {choice.label}
-              </button>
-            ))}
-          </div>
-        )}
 
         {/*
           E2 do parecer do PR #9 + N1 do parecer r2: a ação da imagem vive FORA
@@ -1205,9 +1270,33 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         </div>
       )}
 
-      <form onSubmit={event => { event.preventDefault(); send(); }} className="w-full px-4 sm:px-8 py-3.5 bg-surface/85 border-t border-hairline backdrop-blur-xl">
+      <form
+        onSubmit={event => { event.preventDefault(); send(); }}
+        className="w-full px-4 sm:px-8 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] bg-surface/85 border-t border-hairline backdrop-blur-xl"
+      >
+        {/* Exemplo discreto da pergunta atual: só uma dica, nunca é enviado. */}
+        {example && !card && (
+          <p
+            className="max-w-4xl mx-auto mb-2 text-[13px] leading-snug text-secondary flex items-start gap-1.5"
+            data-example-hint
+          >
+            <Lightbulb className="w-4 h-4 mt-[1px] shrink-0 text-accent-wine/70" aria-hidden="true" />
+            <span>
+              <span className="text-muted">ex.:</span>{' '}
+              <span className="italic">{example}</span>
+            </span>
+          </p>
+        )}
         <div className="flex items-center gap-2 max-w-4xl mx-auto rounded-full bg-surface-elevated border border-hairline px-3 py-1.5 shadow-sm">
-          <input value={input} onChange={event => setInput(event.target.value)} placeholder="Escreva sua mensagem..." aria-label="Mensagem" className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-primary placeholder:text-muted text-base py-2" />
+          <input
+            value={input}
+            onChange={event => setInput(event.target.value)}
+            placeholder="Escreva sua mensagem..."
+            aria-label="Mensagem"
+            enterKeyHint="send"
+            autoComplete="off"
+            className="flex-1 min-w-0 bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] dark:focus-visible:ring-[#7ee8c8] focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-full text-primary placeholder:text-muted text-[16px] py-2"
+          />
           <button
             type="button"
             onClick={toggleDictation}

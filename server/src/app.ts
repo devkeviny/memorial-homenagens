@@ -505,7 +505,9 @@ async function handle(
     return send(200, {
       reply: opening.reply,
       reply_audio: runtime.chatVoice.enqueue(auth.session_id, opening.reply),
-      choices: CHAT_CHOICES,
+      // Botões da abertura: os do agente quando válidos; senão os atalhos fixos.
+      choices: opening.choices ?? CHAT_CHOICES,
+      ...(opening.example ? { example: opening.example } : {}),
       opened_by: opening.opened_by,
     });
   }

@@ -9,6 +9,7 @@ import {
   parseBold,
   plainChatText,
   isTerminalAudioStatus,
+  readAgentExample,
   readChatChoices,
   readReplyAudio,
 } from './whatsappChat.ts';
@@ -91,13 +92,31 @@ test('R1 (parecer r3): 429/404/403 encerram a espera da fala; o resto é rede in
   }
 });
 
-test('escolhas da abertura: só id/label/message válidos', () => {
+test('exemplo da pergunta: texto curto e puro; HTML e exagero são descartados', () => {
+  assert.equal(readAgentExample('  Maria Aparecida de Souza  '), 'Maria Aparecida de Souza');
+  assert.equal(readAgentExample('teve 85 anos, nasceu em…, foi professora, amava a igreja'), 'teve 85 anos, nasceu em…, foi professora, amava a igreja');
+  assert.equal(readAgentExample('<b>Maria</b>'), undefined, 'HTML não vira exemplo');
+  assert.equal(readAgentExample('x'.repeat(200)), undefined, 'exemplo é dica, não textão');
+  assert.equal(readAgentExample('   '), undefined);
+  assert.equal(readAgentExample(42), undefined);
+  assert.equal(readAgentExample(undefined), undefined);
+});
+
+test('escolhas do agente: só label; id ausente é numerado no cliente (C6); message é ignorado (C3)', () => {
   const choices = readChatChoices([
     { id: 'comecar', label: 'Começar a homenagem', message: 'Quero começar a homenagem.' },
     { id: 'x' },
     null,
-    { id: 'a', label: 'b', message: 'c' },
+    { label: 'Sem id' },
+    { id: 'a', label: 'b' },
   ]);
-  assert.deepEqual(choices.map(c => c.id), ['comecar', 'a']);
+  // C3: o cliente guarda só id + label — o clique envia o rótulo, não um message
+  assert.deepEqual(choices, [
+    { id: 'comecar', label: 'Começar a homenagem' },
+    { id: 'c2', label: 'Sem id' },
+    { id: 'a', label: 'b' },
+  ]);
+  assert.equal('message' in (choices[0] ?? {}), false, 'message não chega ao cliente');
   assert.deepEqual(readChatChoices('nada'), []);
+  assert.deepEqual(readChatChoices([{ label: '   ' }]), [], 'rótulo vazio não vira botão');
 });

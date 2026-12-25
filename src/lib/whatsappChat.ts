@@ -77,10 +77,20 @@ export interface ReplyAudioView {
   reason?: string;
 }
 
+/**
+ * Exemplo discreto que acompanha a pergunta (25/dez/2026): só uma dica, nunca
+ * é enviado. Texto puro, curto, sem HTML.
+ */
+export function readAgentExample(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const limpo = value.replace(/\s+/g, ' ').trim();
+  if (!limpo || limpo.length > 160 || /[<>]/.test(limpo)) return undefined;
+  return limpo;
+}
+
 export interface ChatChoice {
   id: string;
   label: string;
-  message: string;
 }
 
 /** Valida a resposta do servidor sem confiar no formato. */
@@ -121,8 +131,10 @@ export function readChatChoices(value: unknown): ChatChoice[] {
   for (const item of value) {
     if (!item || typeof item !== 'object') continue;
     const record = item as Record<string, unknown>;
-    if (typeof record.id !== 'string' || typeof record.label !== 'string' || typeof record.message !== 'string') continue;
-    choices.push({ id: record.id, label: record.label, message: record.message });
+    if (typeof record.label !== 'string' || !record.label.trim()) continue;
+    // C6 do parecer: `id` ausente não derruba o botão — o cliente numera.
+    const id = typeof record.id === 'string' && record.id.trim() ? record.id : `c${choices.length + 1}`;
+    choices.push({ id, label: record.label });
   }
   return choices;
 }
