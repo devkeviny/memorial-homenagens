@@ -1,146 +1,222 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   ABERTURA, CONFORTO, CONVITE, NARRATION_VERSION, buildNarrationText, dataPorExtenso,
-  idadeNaData, numeroPorExtenso, textoFalado,
+  horaPorExtenso, idadeNaData, numeroPorExtenso, parseWhen, textoFalado,
 } from '../src/narration.js';
 import { canonicalJson, computeDataHash, type CardData } from '../src/types.js';
+import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 
 /**
- * Texto da vinheta no padrão "Nota de falecimento" (skill
- * `skill-vinhetas-nota-falecimento` v2.0.0, Kevinny 25/dez/2026).
- * Evidência em `docs/skill-vinhetas-nota-falecimento.md`.
+ * Texto da vinheta no modelo editorial da skill
+ * `skill-vinhetas-nota-falecimento` v2.0.0 (§6) — ordem do Kevinny, 25/dez/2026:
+ * "não é pra adequar a skill, é pra deixar seguindo quase exatamente ela".
+ * Cópia rastreável: `docs/skill-vinhetas-nota-falecimento.md`.
  */
 
-const FULL: CardData = {
-  nome: 'Antônio Carlos Ferreira',
-  nascimento: '12/03/1947',
-  falecimento: '25/12/2026',
-  cidade: 'São Paulo/SP',
-  velorio: 'Capela da Paz • 09h00',
-  sepultamento: 'Cemitério Municipal • 16h',
-  mensagem: '"Sua lembrança continuará brilhando."',
-  voz: 'voz-solene-masculina',
+const BASE: CardData = {
+  nome: 'Maria Aparecida de Souza',
+  nascimento: '15/05/1950',
+  falecimento: '20/12/2026',
+  cidade: 'Belo Horizonte',
+  velorio: 'Capela do Planalto dia 21/12 das 8h às 18h',
+  sepultamento: '22/12/2026 às 9h no Cemitério Parque da Paz',
+  mensagem: 'sua doçura fica para sempre em nossos corações',
+  voz: 'voz-solene-feminina',
 };
 
-test('padrão completo: abertura, pesar, nome+idade, cerimônia, convite, conforto e fecho', () => {
-  const texto = buildNarrationText(FULL);
-  assert.ok(texto.startsWith(`${ABERTURA} É com profundo pesar que comunicamos o falecimento de Antônio Carlos Ferreira, ocorrido em`), texto.slice(0, 160));
-  assert.ok(texto.includes('ocorrido em vinte e cinco de dezembro de dois mil e vinte e seis, em São Paulo/SP.'));
-  assert.ok(texto.includes('Antônio Carlos Ferreira, aos setenta e nove anos de idade.'), 'nome repetido com a idade');
-  assert.ok(texto.includes('O velório será realizado em Capela da Paz, às nove horas da manhã.'), texto.slice(texto.indexOf('O velório'), texto.indexOf('O velório') + 80));
-  assert.ok(texto.includes('O sepultamento será em Cemitério Municipal, às dezesseis horas.'));
-  assert.ok(texto.includes(FULL.mensagem), 'mensagem da família verbatim');
-  assert.ok(texto.includes(CONVITE));
-  assert.ok(texto.includes(CONFORTO));
-  assert.ok(texto.endsWith('Acabamos de comunicar o falecimento de Antônio Carlos Ferreira.'), 'fecho');
-  // ordem dos blocos
-  const ordem = [ABERTURA, 'profundo pesar', 'setenta e nove anos', 'O velório', 'O sepultamento', FULL.mensagem, CONVITE, CONFORTO, 'Acabamos de comunicar'];
+test('os 9 blocos, na ordem da skill, com as fórmulas dela', () => {
+  const texto = buildNarrationText(BASE);
+  assert.equal(
+    texto,
+    'Nota de falecimento.'
+    + ' É com profundo pesar que comunicamos o falecimento de Maria Aparecida de Souza, ocorrido em vinte de dezembro de dois mil e vinte e seis, em Belo Horizonte.'
+    + ' Maria Aparecida de Souza parte aos setenta e seis anos de idade, deixando saudades entre familiares e amigos.'
+    + ' O velório de Maria Aparecida de Souza será realizado na Capela do Planalto, no dia vinte e um de dezembro, das oito horas da manhã às dezoito horas da noite.'
+    + ' O sepultamento será realizado no dia vinte e dois de dezembro de dois mil e vinte e seis, às nove horas da manhã, no Cemitério Parque da Paz.'
+    + ` ${CONVITE}`
+    + ' sua doçura fica para sempre em nossos corações.'
+    + ` ${CONFORTO}`
+    + ' Acabamos de comunicar o falecimento de Maria Aparecida de Souza.',
+  );
+  const ordem = [ABERTURA, 'profundo pesar', 'parte aos setenta e seis', 'O velório', 'O sepultamento', CONVITE, 'sua doçura', CONFORTO, 'Acabamos de comunicar'];
   const posicoes = ordem.map(trecho => texto.indexOf(trecho));
+  assert.ok(posicoes.every((p) => p >= 0), `bloco ausente: ${JSON.stringify(posicoes)}`);
   assert.deepEqual([...posicoes].sort((a, b) => a - b), posicoes, `blocos fora de ordem: ${JSON.stringify(posicoes)}`);
-  assert.equal(texto.includes('Sua história começou'), false, 'não narra mais a data de nascimento');
-  assert.equal(texto.includes('12/03/1947'), false, 'data de nascimento nunca é narrada');
-  assert.equal(/\d{2}\/\d{2}\/\d{4}/.test(texto), false, 'nenhuma data numérica no texto falado');
-  assert.equal(/\d+\s*h/i.test(texto), false, 'nenhum horário numérico no texto falado');
+  // data de nascimento nunca é narrada e não sobra número cru
+  assert.equal(texto.includes('15/05/1950'), false);
+  assert.equal(texto.includes('quinze de maio'), false, 'nascimento não é narrado');
+  assert.equal(/\d/.test(texto), false, 'nenhum dígito no texto falado');
 });
 
-test('dado faltante é omitido e nada é inventado', () => {
-  const texto = buildNarrationText({ nome: 'Maria Aparecida Souza', nascimento: '03/04/1950', falecimento: '01/11/2026' });
-  assert.ok(texto.startsWith(`${ABERTURA} É com profundo pesar que comunicamos o falecimento de Maria Aparecida Souza, ocorrido em primeiro de novembro de dois mil e vinte e seis.`), texto);
-  assert.ok(texto.includes('Maria Aparecida Souza, aos setenta e seis anos de idade.'));
-  assert.equal(texto.includes('em ,'), false);
-  assert.equal(texto.includes('O velório'), false, 'sem velório o bloco some');
-  assert.equal(texto.includes('O sepultamento'), false, 'sem sepultamento o bloco some');
-  // sem mensagem da família: nenhum bloco vazio/quebra de frase
-  assert.ok(texto.includes(`${CONVITE} ${CONFORTO} Acabamos de comunicar o falecimento de Maria Aparecida Souza.`), texto);
+test('apelido entra nos blocos 2, 3 e 9 quando existe', () => {
+  const texto = buildNarrationText({ ...BASE, apelido: 'Dona Cida' });
+  assert.ok(texto.includes('falecimento de Maria Aparecida de Souza, conhecido carinhosamente como Dona Cida, ocorrido em vinte de dezembro de dois mil e vinte e seis, em Belo Horizonte.'), texto.slice(0, 220));
+  assert.ok(texto.includes('Maria Aparecida de Souza, Dona Cida parte aos setenta e seis anos de idade, deixando saudades entre familiares e amigos.'));
+  assert.ok(texto.endsWith('Acabamos de comunicar o falecimento de Maria Aparecida de Souza, Dona Cida.'));
+
+  const sem = buildNarrationText(BASE);
+  assert.equal(sem.includes('conhecido carinhosamente'), false, 'sem apelido o bloco não aparece');
+  assert.equal(buildNarrationText({ ...BASE, apelido: '   ' }).includes('carinhosamente'), false);
+});
+
+test('bloco sem dado é omitido e nada é inventado', () => {
+  const texto = buildNarrationText({ nome: 'João da Silva', nascimento: '10/05/1946', falecimento: '11/05/2026' });
+  assert.ok(texto.includes('comunicamos o falecimento de João da Silva, ocorrido em onze de maio de dois mil e vinte e seis.'), texto);
+  assert.ok(texto.includes('João da Silva parte aos oitenta anos de idade, deixando saudades entre familiares e amigos.'));
+  assert.equal(texto.includes('O velório'), false);
+  assert.equal(texto.includes('O sepultamento'), false);
+  // sem cidade, o bloco 2 fecha logo depois da data
+  assert.ok(texto.includes('comunicamos o falecimento de João da Silva, ocorrido em onze de maio de dois mil e vinte e seis. João da Silva parte'), texto);
+  assert.equal(texto.includes('Belo Horizonte'), false);
+  assert.equal(texto.includes('conhecido carinhosamente'), false);
+  assert.ok(texto.includes(`${CONVITE} ${CONFORTO} Acabamos de comunicar o falecimento de João da Silva.`), texto);
   assert.equal(/\.\s*\./.test(texto), false, 'ponto duplo por bloco vazio');
+
+  const semNada = buildNarrationText({});
+  assert.ok(semNada.startsWith(ABERTURA));
+  assert.equal(semNada.includes('falecimento de'), false, 'sem nome não inventa homenageado');
 });
 
-test('sem nascimento ou sem falecimento: sem idade inventada e sem "ocorrido em" pela metade', () => {
-  const semNascimento = buildNarrationText({ nome: 'João da Silva', falecimento: '20/11/2026', cidade: 'Curitiba/PR' });
-  assert.equal(semNascimento.includes('anos de idade'), false, 'sem nascimento não há idade');
-  assert.equal(semNascimento.includes(', em Curitiba/PR'), true, 'cidade segue no bloco de comunicação');
+test('sem nascimento ou sem ano no falecimento: idade não é inventada', () => {
+  const semNascimento = buildNarrationText({ nome: 'Ana', falecimento: '20/12/2026' });
+  assert.equal(semNascimento.includes('anos de idade'), false);
 
-  const semFalecimento = buildNarrationText({ nome: 'João da Silva', nascimento: '10/05/1946' });
-  assert.equal(semFalecimento.includes('ocorrido'), false, 'sem data não diz "ocorrido"');
-  assert.equal(semFalecimento.includes('anos de idade'), false);
-  assert.ok(semFalecimento.includes('comunicamos o falecimento de João da Silva.'));
-  assert.ok(semFalecimento.endsWith('Acabamos de comunicar o falecimento de João da Silva.'));
-
-  const vazio = buildNarrationText({});
-  assert.equal(vazio.startsWith(ABERTURA), true);
-  assert.equal(vazio.includes('falecimento de'), false, 'sem nome não inventa homenageado');
+  const semAnoFalecimento = buildNarrationText({ nome: 'Ana', nascimento: '15/05/1950', falecimento: '20/12' });
+  assert.equal(semAnoFalecimento.includes('anos de idade'), false, 'sem ano não calcula idade sem chutar');
+  assert.ok(semAnoFalecimento.includes('ocorrido em vinte de dezembro.'), semAnoFalecimento);
 });
 
 test('idade: correta antes e depois do aniversário (ano a ano)', () => {
-  assert.equal(idadeNaData('10/05/1946', '09/05/2026'), 79, 'véspera do aniversário');
-  assert.equal(idadeNaData('10/05/1946', '10/05/2026'), 80, 'no dia do aniversário já conta');
-  assert.equal(idadeNaData('10/05/1946', '11/05/2026'), 80, 'depois do aniversário');
+  assert.equal(idadeNaData('15/05/1950', '20/12/2026'), 76, 'aniversário já passou');
+  assert.equal(idadeNaData('15/05/1950', '14/05/2026'), 75, 'véspera do aniversário');
+  assert.equal(idadeNaData('15/05/1950', '15/05/2026'), 76, 'no dia do aniversário já conta');
+  assert.equal(idadeNaData('15/05/1950', '16/05/2026'), 76);
   assert.equal(idadeNaData('31/12/1947', '01/01/2026'), 78, 'aniversário no fim do ano');
   assert.equal(idadeNaData('01/01/1947', '31/12/2026'), 79);
-  assert.equal(idadeNaData('03/04/1950', '03/04/2026'), 76);
-  assert.equal(idadeNaData('03/04/1950', '02/04/2026'), 75);
-  // casos inválidos: nunca chuta
-  assert.equal(idadeNaData('', '20/11/2026'), null);
-  assert.equal(idadeNaData('10/05/1946', ''), null);
-  assert.equal(idadeNaData('10/05/1950', '09/05/1946'), null, 'óbito antes do nascimento');
-  assert.equal(idadeNaData('32/13/1950', '09/05/2026'), null, 'data inválida');
+  assert.equal(idadeNaData('', '20/12/2026'), null);
+  assert.equal(idadeNaData('15/05/1950', ''), null);
+  assert.equal(idadeNaData('15/05/1960', '01/01/1950'), null, 'óbito antes do nascimento');
+  assert.equal(idadeNaData('31/02/1950', '20/12/2026'), null, 'data inexistente');
 });
 
-test('idade aos 100 anos usa a fórmula do padrão; 101 não vira "século de vida"', () => {
-  const cem = buildNarrationText({ nome: 'Rosa Maria', nascimento: '01/02/1926', falecimento: '15/11/2026' });
-  assert.ok(cem.includes('Rosa Maria, aos cem anos de idade, alcançando um século de vida.'), cem);
-  const centoUm = buildNarrationText({ nome: 'Rosa Maria', nascimento: '01/02/1925', falecimento: '15/11/2026' });
-  assert.ok(centoUm.includes('Rosa Maria, aos cento e um anos de idade.'));
-  assert.equal(centoUm.includes('século de vida'), false);
+test('tempo verbal do velório segue o estado real do evento', () => {
+  const mesmoDia = buildNarrationText({ ...BASE, velorio: 'Capela do Planalto, 20/12/2026 às 15h' });
+  assert.ok(mesmoDia.includes('O velório de Maria Aparecida de Souza está sendo realizado na Capela do Planalto, no dia vinte de dezembro de dois mil e vinte e seis, às quinze horas da tarde.'), mesmoDia);
+
+  const diaSeguinte = buildNarrationText({ ...BASE, velorio: 'Capela do Planalto, 21/12/2026 às 8h' });
+  assert.ok(diaSeguinte.includes('O velório de Maria Aparecida de Souza será realizado'));
+
+  const hoje = buildNarrationText({ ...BASE, velorio: 'Capela do Planalto hoje às 8h' });
+  assert.ok(hoje.includes('O velório de Maria Aparecida de Souza está sendo realizado na Capela do Planalto, hoje, às oito horas da manhã.'), hoje);
 });
 
-test('número e data por extenso em PT-BR', () => {
+test('sepultamento: data absoluta sem transmissão, relativa quando veio do dado', () => {
+  assert.ok(buildNarrationText(BASE).includes('O sepultamento será realizado no dia vinte e dois de dezembro de dois mil e vinte e seis, às nove horas da manhã, no Cemitério Parque da Paz.'));
+  const amanha = buildNarrationText({ ...BASE, sepultamento: 'amanhã às 9h no Cemitério Parque da Paz' });
+  assert.ok(amanha.includes('O sepultamento será realizado amanhã, às nove horas da manhã, no Cemitério Parque da Paz.'), amanha);
+  const mesmoDia = buildNarrationText({ ...BASE, sepultamento: '20/12/2026 às 16h no Cemitério Parque da Paz' });
+  assert.ok(mesmoDia.includes('O sepultamento será realizado hoje, às dezesseis horas da tarde, no Cemitério Parque da Paz.'), mesmoDia);
+});
+
+test('campo livre sem data/hora reconhecível: usa como veio, sem inventar', () => {
+  const texto = buildNarrationText({ ...BASE, velorio: 'na capela da família, a confirmar', sepultamento: 'Cemitério Municipal • 16h' });
+  assert.ok(texto.includes('O velório de Maria Aparecida de Souza será realizado na capela da família, a confirmar.'), texto.slice(texto.indexOf('O velório'), texto.indexOf('O velório') + 170));
+  assert.ok(texto.includes('O sepultamento será realizado às dezesseis horas da tarde, no Cemitério Municipal.'), texto.slice(texto.indexOf('O sepultamento'), texto.indexOf('O sepultamento') + 140));
+  assert.equal(texto.includes('undefined'), false);
+  assert.equal(texto.includes('NaN'), false);
+  assert.equal(texto.includes('16h'), false, 'horário não fica cru no texto');
+});
+
+test('conversores: número, data e hora por extenso', () => {
   assert.equal(numeroPorExtenso(0), 'zero');
-  assert.equal(numeroPorExtenso(1), 'um');
-  assert.equal(numeroPorExtenso(7), 'sete');
   assert.equal(numeroPorExtenso(16), 'dezesseis');
-  assert.equal(numeroPorExtenso(21), 'vinte e um');
-  assert.equal(numeroPorExtenso(79), 'setenta e nove');
+  assert.equal(numeroPorExtenso(76), 'setenta e seis');
   assert.equal(numeroPorExtenso(100), 'cem');
   assert.equal(numeroPorExtenso(101), 'cento e um');
   assert.equal(numeroPorExtenso(1947), 'mil novecentos e quarenta e sete');
   assert.equal(numeroPorExtenso(2026), 'dois mil e vinte e seis');
-  assert.equal(numeroPorExtenso(2005), 'dois mil e cinco');
   assert.equal(numeroPorExtenso(-1), '');
 
-  assert.equal(dataPorExtenso('25/12/2026'), 'vinte e cinco de dezembro de dois mil e vinte e seis');
+  assert.equal(dataPorExtenso('20/12/2026'), 'vinte de dezembro de dois mil e vinte e seis');
+  assert.equal(dataPorExtenso('21/12'), 'vinte e um de dezembro');
   assert.equal(dataPorExtenso('01/01/2026'), 'primeiro de janeiro de dois mil e vinte e seis');
   assert.equal(dataPorExtenso('31/02/2026'), '');
   assert.equal(dataPorExtenso(''), '');
-});
 
-test('horários e datas dentro do campo de cerimônia são falados por extenso', () => {
+  assert.equal(horaPorExtenso(9), 'nove horas da manhã');
+  assert.equal(horaPorExtenso(8, 30), 'oito horas e trinta minutos da manhã');
+  assert.equal(horaPorExtenso(15), 'quinze horas da tarde');
+  assert.equal(horaPorExtenso(16, 30), 'dezesseis horas e trinta minutos da tarde');
+  assert.equal(horaPorExtenso(18), 'dezoito horas da noite');
+  assert.equal(horaPorExtenso(1), 'uma hora da manhã');
+  assert.equal(horaPorExtenso(24), '');
+
   assert.equal(textoFalado('Capela da Paz • 09h00'), 'Capela da Paz, às nove horas da manhã');
-  assert.equal(textoFalado('Cemitério Municipal • 16h'), 'Cemitério Municipal, às dezesseis horas');
-  assert.equal(textoFalado('Capela da Paz'), 'Capela da Paz', 'sem bullet/horário fica igual');
-  assert.match(textoFalado('Salão, 08h30'), /oito horas e trinta minutos da manhã/);
-  assert.match(textoFalado('Igreja 17h30'), /dezessete horas e trinta minutos/);
-  assert.match(textoFalado('Missa às 07:00'), /sete horas da manhã/);
-  assert.match(textoFalado('Avenida Brasil, 25/11'), /vinte e cinco de novembro/);
-  assert.equal(textoFalado('Velório na Capela'), 'Velório na Capela', 'texto sem número fica igual');
+  assert.equal(textoFalado('25/11'), 'vinte e cinco de novembro');
   assert.equal(textoFalado(undefined), '');
 });
 
-test('o roteiro está na versão 2 e o hash do card carrega essa versão', () => {
-  assert.equal(NARRATION_VERSION, 2, 'mudou o texto? então NARRATION_VERSION sobe junto');
-  const hash = computeDataHash(FULL);
-  const hashComVersao = createHash('sha256').update(canonicalJson({ ...FULL, narration_version: 2 })).digest('hex');
-  const hashSemVersao = createHash('sha256').update(canonicalJson(FULL)).digest('hex');
-  assert.equal(hash, hashComVersao, 'o hash do card inclui narration_version');
-  assert.notEqual(hash, hashSemVersao, 'card emitido com o texto antigo não pode ser aceito');
+test('parseWhen separa data, faixa de horário e local sem comer o nome do lugar', () => {
+  assert.deepEqual(parseWhen('Capela do Planalto dia 21/12 das 8h às 18h'), {
+    local: 'Capela do Planalto', date: { day: 21, month: 12 }, from: { hours: 8, minutes: 0 }, to: { hours: 18, minutes: 0 },
+  });
+  assert.deepEqual(parseWhen('22/12/2026 às 9h no Cemitério Parque da Paz'), {
+    local: 'Cemitério Parque da Paz', date: { day: 22, month: 12, year: 2026 }, from: { hours: 9, minutes: 0 },
+  });
+  assert.equal(parseWhen('Capela da Paz • 09h00').local, 'Capela da Paz');
+  assert.equal(parseWhen('Capela da Paz • 09h00').from?.hours, 9);
+  assert.equal(parseWhen('').local, '');
 });
 
-test('mudar um dado muda o hash (o pedido assinado acompanha o texto)', () => {
-  const base = computeDataHash(FULL);
-  assert.notEqual(base, computeDataHash({ ...FULL, nome: 'Outro Nome' }));
-  assert.notEqual(base, computeDataHash({ ...FULL, velorio: 'Outra capela • 10h' }));
-  // e o texto realmente muda quando o dado muda
-  assert.notEqual(buildNarrationText(FULL), buildNarrationText({ ...FULL, nome: 'Outro Nome' }));
+test('o roteiro está na versão 3 e o hash do card carrega essa versão', () => {
+  assert.equal(NARRATION_VERSION, 3, 'mudou o texto? então NARRATION_VERSION sobe junto');
+  const hash = computeDataHash(BASE);
+  assert.equal(hash, createHash('sha256').update(canonicalJson({ ...BASE, narration_version: 3 })).digest('hex'));
+  assert.notEqual(hash, createHash('sha256').update(canonicalJson(BASE)).digest('hex'), 'card com o texto antigo não pode valer');
+  assert.notEqual(hash, computeDataHash({ ...BASE, apelido: 'Dona Cida' }), 'apelido entra no hash');
+  assert.notEqual(hash, computeDataHash({ ...BASE, nome: 'Outro Nome' }));
+});
+
+test('migração: sessão com card sobe de data_version e perde a confirmação antiga, uma vez só', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'memorial-narr-'));
+  const dbPath = join(dir, 'memorial.db');
+
+  const store = new SqliteSessionStore(dbPath);
+  const created = store.createSession();
+  const token = created.session_token;
+  const saved = store.saveChatTurn(created.session.session_id, token, 0, 'oi', 'ok', { ...BASE }, { ...BASE });
+  const sessionId = saved.session_id;
+  assert.equal(saved.data_version, 1);
+  store.close();
+
+  // Simula o banco gravado pela versão anterior do roteiro: sem o marco de
+  // versão e com confirmação ativa da família (o card antigo valia).
+  const raw = new DatabaseSync(dbPath);
+  raw.exec("DELETE FROM memorial_meta WHERE key = 'narration_version'");
+  raw.exec(`UPDATE memorial_sessions SET status='awaiting_confirmation',
+    confirmation_token_hash='tok_antigo', confirmation_data_hash='hash_antigo',
+    confirmation_data_version=1, confirmation_expires_at='2030-01-01T00:00:00.000Z',
+    confirmed_at='2026-12-25T00:00:00.000Z', confirmation_receipt_id='rec_antigo'`);
+  raw.close();
+
+  // Reabrir com o roteiro novo = rodar a migração uma vez.
+  const reopen = new SqliteSessionStore(dbPath);
+  const after = reopen.getSession(sessionId)!;
+  assert.equal(after.data_version, 2, 'data_version sobe junto com o roteiro novo');
+  assert.equal(after.confirmation_token_hash ?? null, null);
+  assert.equal(after.confirmation_data_hash ?? null, null);
+  assert.equal(after.confirmation_receipt_id ?? null, null);
+  assert.equal(after.status, 'collecting', 'a confirmação antiga não vale mais: volta a coletar');
+  reopen.close();
+
+  // Reabrir de novo não sobe outra vez (idempotente).
+  const again = new SqliteSessionStore(dbPath);
+  assert.equal(again.getSession(sessionId)!.data_version, 2);
+  again.close();
 });

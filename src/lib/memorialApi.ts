@@ -23,6 +23,8 @@ export interface MusicSelection {
 }
 export interface MemorialCard {
   nome: string;
+  /** Apelido carinhoso (opcional) — usado na vinheta quando informado. */
+  apelido?: string;
   nascimento: string;
   falecimento: string;
   cidade: string;

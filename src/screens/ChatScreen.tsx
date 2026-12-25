@@ -27,7 +27,7 @@ type Message = { id: number; sender: 'user' | 'assistant'; text: string };
 
 /** Campos de texto do card. Datas e voz têm controle próprio (máscara e seleção). */
 const fields: { key: keyof MemorialCard; label: string }[] = [
-  { key: 'nome', label: 'Nome' }, { key: 'nascimento', label: 'Nascimento' },
+  { key: 'nome', label: 'Nome' }, { key: 'apelido', label: 'Apelido (opcional)' }, { key: 'nascimento', label: 'Nascimento' },
   { key: 'falecimento', label: 'Falecimento' }, { key: 'cidade', label: 'Cidade' },
   { key: 'velorio', label: 'Velório' }, { key: 'sepultamento', label: 'Sepultamento' },
   { key: 'mensagem', label: 'Mensagem' },

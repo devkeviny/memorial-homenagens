@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
-import {
-  ApiError,
+import { NARRATION_VERSION } from '../narration.js';
+import { ApiError,
   CONFIRMATION_TTL_MS,
   canonicalJson,
   computeDataHash,
@@ -96,6 +96,10 @@ CREATE INDEX IF NOT EXISTS idx_chat_session ON memorial_chat(session_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON memorial_jobs(session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_idem ON memorial_jobs(session_id, idempotency_key);
+CREATE TABLE IF NOT EXISTS memorial_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memorial_artifacts (
   artifact_id TEXT PRIMARY KEY,
   content_type TEXT NOT NULL,
@@ -252,6 +256,46 @@ export class SqliteSessionStore implements SessionStore {
       if (!cols.some((c) => c.name === column)) {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`);
       }
+    }
+    this.migrateNarrationVersion();
+  }
+
+  /**
+   * 25/dez/2026: o texto da vinheta passou a seguir o modelo editorial da skill
+   * "Nota de falecimento". Sessões que já têm card sobem de `data_version` e
+   * perdem a confirmação antiga: um card emitido com o texto anterior não pode
+   * gerar um áudio diferente do que o visitante leu. Roda uma vez por banco
+   * (`memorial_meta`), idempotente.
+   */
+  private migrateNarrationVersion(): void {
+    const row = this.db
+      .prepare('SELECT value FROM memorial_meta WHERE key = ?')
+      .get('narration_version') as { value: string } | undefined;
+    if (row && Number(row.value) >= NARRATION_VERSION) return;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE memorial_sessions
+             SET data_version = data_version + 1,
+                 status = CASE WHEN status = 'awaiting_confirmation' THEN 'collecting' ELSE status END,
+                 confirmation_token_hash = NULL, confirmation_data_hash = NULL,
+                 confirmation_data_version = NULL, confirmation_expires_at = NULL,
+                 confirmed_at = NULL, confirmation_receipt_id = NULL,
+                 updated_at = ?
+           WHERE data_json IS NOT NULL`,
+        )
+        .run(now);
+      this.db
+        .prepare(`INSERT INTO memorial_meta (key, value) VALUES (?, ?)
+                  ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+        .run('narration_version', String(NARRATION_VERSION));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
     }
   }
 

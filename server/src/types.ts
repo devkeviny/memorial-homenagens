@@ -26,6 +26,11 @@ export interface MusicSelection {
 
 export interface CardData {
   nome: string;
+  /**
+   * Apelido carinhoso (opcional — a skill usa "quando houver": blocos 2, 3 e 9
+   * do roteiro). Não é exigido na coleta; vazio/ausente = não informado.
+   */
+  apelido?: string;
   nascimento: string;
   falecimento: string;
   cidade: string;
@@ -302,6 +307,11 @@ export function validateCardData(data: unknown): asserts data is CardData {
     const value = record[field];
     if (typeof value !== 'string' || value.trim().length === 0) {
       throw new ApiError('invalid_data', `Campo obrigatório ausente ou vazio: ${field}`, 422);
+    }
+  }
+  if (record.apelido !== undefined) {
+    if (typeof record.apelido !== 'string' || record.apelido.length > 80) {
+      throw new ApiError('invalid_data', 'apelido deve ser texto (até 80 caracteres)', 422);
     }
   }
   if (!isValidCalendarDate(record.nascimento as string)) {
