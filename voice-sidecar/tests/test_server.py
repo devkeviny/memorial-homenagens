@@ -121,12 +121,51 @@ def test_3_sem_chave_nao_sobe(monkeypatch):
         sidecar.main()
 
 
-def test_3_comparacao_em_tempo_constante():
-    """A comparação da chave usa hmac.compare_digest (não `==`)."""
+def test_r1_header_nao_ascii_da_401_e_o_sidecar_continua_de_pe(cliente):
+    """R1 do parecer do PR #11: `compare_digest` com str só aceita ASCII e
+    lançava TypeError fora do try — a thread morria e o cliente ficava sem
+    resposta. Agora qualquer header inválido dá 401 e o serviço segue."""
+    url, _ = cliente
+    for chave in ("chave-com-acento-ç", "café" * 12, "\x00\x01"):
+        with pytest.raises(urllib.error.HTTPError) as erro:
+            _post(url, {"text": "oi"}, chave=chave)
+        assert erro.value.code == 401, chave
+    # e o sidecar continua respondendo: a thread não caiu
+    with urllib.request.urlopen(f"{url}/health", timeout=5) as resp:
+        assert resp.status == 200
+    with _post(url, {"text": "oi"}) as resp:
+        assert resp.status == 200, "com a chave certa continua sintetizando"
+
+    # header com UTF-8 cru (o urllib não manda, um socket manda): 401 também
+    host, porta = url.replace("http://", "").split(":")
+    corpo = json.dumps({"text": "oi"}).encode()
+    pedido = (b"POST /synthesize HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+              b"x-internal-key: \xe6\xbc\xa2\xe5\xad\x97\r\n"
+              b"content-type: application/json\r\n"
+              b"content-length: " + str(len(corpo)).encode() + b"\r\n\r\n" + corpo)
+    import socket
+
+    with socket.create_connection((host, int(porta)), timeout=5) as fio:
+        fio.sendall(pedido)
+        resposta = fio.recv(4096)
+    assert b"401" in resposta.split(b"\r\n", 1)[0], resposta[:80]
+    with urllib.request.urlopen(f"{url}/health", timeout=5) as resp:
+        assert resp.status == 200, "o sidecar segue de pé depois do header esquisito"
+
+
+def test_3_comparacao_da_chave_e_em_tempo_constante_por_bytes(cliente):
+    """3 do parecer: a comparação é hmac.compare_digest sobre bytes — e a
+    diferença de comprimento não levanta exceção (vira 401)."""
+    url, _ = cliente
+    with pytest.raises(urllib.error.HTTPError) as erro:
+        _post(url, {"text": "oi"}, chave="k" * 33)
+    assert erro.value.code == 401
+    with pytest.raises(urllib.error.HTTPError) as erro:
+        _post(url, {"text": "oi"}, chave="k" * 31)
+    assert erro.value.code == 401
     import inspect
 
-    fonte = inspect.getsource(sidecar.Handler._autorizado)
-    assert "hmac.compare_digest" in fonte
+    assert "hmac.compare_digest" in inspect.getsource(sidecar.Handler._autorizado)
 
 
 def test_corpo_grande_demais_e_400(cliente):

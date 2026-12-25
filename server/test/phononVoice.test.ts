@@ -64,6 +64,19 @@ test('M1 (parecer PR #11): ênfase colada em palavra dos dois lados separa em ve
   assert.equal(plainSpeechText('O arquivo é audio_key_123'), 'O arquivo é audio_key_123');
 });
 
+test('R2 (parecer PR #11): ênfase e código colados de UM lado só também separam', () => {
+  assert.equal(plainSpeechText('cemitério__nome__ José'), 'cemitério nome José');
+  assert.equal(plainSpeechText('Fulano__apelido__'), 'Fulano apelido');
+  assert.equal(plainSpeechText('use`AB12`agora'), 'use AB12 agora');
+  assert.equal(plainSpeechText('o código `x=1` no meio'), 'o código x=1 no meio');
+  assert.equal(plainSpeechText('veja**isto**aqui'), 'veja isto aqui');
+  // sem vizinho de palavra o texto não ganha espaço sobrando
+  assert.equal(plainSpeechText('__Negrito__ no começo'), 'Negrito no começo');
+  assert.equal(plainSpeechText('Isto é __forte__.'), 'Isto é forte.');
+  // R3 (trade-off registrado): identificador com `__` no meio é separado
+  assert.equal(plainSpeechText('meu_campo__duplo__aqui'), 'meu_campo duplo aqui');
+});
+
 test('texto falado não destrói o que não é formatação', () => {
   assert.equal(plainSpeechText('Capela do Planalto, dia 21/12, às 8h.'), 'Capela do Planalto, dia 21/12, às 8h.');
   assert.equal(plainSpeechText('O arquivo é audio_key_123'), 'O arquivo é audio_key_123', 'underscore dentro de palavra fica');

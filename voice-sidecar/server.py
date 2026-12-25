@@ -114,9 +114,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _autorizado(self) -> bool:
         # 3 do parecer: comparação em tempo constante (hmac.compare_digest).
+        # R1 do parecer do PR #11: `compare_digest` com str só aceita ASCII e
+        # lança TypeError com acento — o que derrubava a thread e fechava a
+        # conexão sem resposta. Compara-se por BYTES: qualquer header inválido
+        # vira simplesmente 401.
         if not CHAVE:
             return False
-        return hmac.compare_digest(self.headers.get("x-internal-key", "").strip(), CHAVE)
+        try:
+            recebida = self.headers.get("x-internal-key", "").strip().encode("utf-8", "replace")
+            return hmac.compare_digest(recebida, CHAVE.encode("utf-8"))
+        except Exception:  # noqa: BLE001 — header esquisito nunca derruba o sidecar
+            return False
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path != "/health":
