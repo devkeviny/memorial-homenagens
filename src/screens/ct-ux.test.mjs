@@ -102,7 +102,7 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   assert.ok(chat.includes("append('assistant', greeting.reply, audio, greeting.choices)"), 'os botões da abertura vão presos à mensagem');
   assert.ok(chat.includes('data-choices-for='), 'botões por mensagem (pergunta fechada)');
   assert.ok(chat.includes('aria-label="Escolhas do atendimento"'));
-  assert.match(chat, /const chooseOnMessage = \(messageId: number, choice: ChatChoice\) => \{[\s\S]{0,160}sendText\(choice\.message\)/);
+  assert.match(chat, /const chooseOnMessage = \(messageId: number, choice: ChatChoice\) => \{[\s\S]{0,220}sendText\(choice\.label\)/, 'C3: clique envia o rótulo');
 });
 
 test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {
@@ -148,6 +148,18 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   const hint = chat.slice(chat.indexOf('data-example-hint'), chat.indexOf('data-example-hint') + 500);
   assert.equal(hint.includes('onClick'), false, 'o exemplo nunca é enviado ao clicar');
   assert.ok(chat.includes('const [example, setExample] = useState<string | undefined>(undefined);'));
+  // C1: trava síncrona do clique (ref) — o busy só vira true no re-render
+  assert.ok(chat.includes('const choiceLock = useRef(false);'), 'trava síncrona do clique');
+  assert.match(chat, /if \(busy \|\| choiceLock\.current\) return;\s*\n\s*choiceLock\.current = true;/, 'primeiro toque fecha a porta');
+  assert.match(chat, /finally \{ setBusy\(false\); choiceLock\.current = false; \}/, 'trava reabre ao fim do turno');
+  // C2: anel de foco visível (só teclado) nos botões de escolha e na entrada
+  assert.ok(chat.includes('focus-visible:ring-2 focus-visible:ring-[#075e54]'), 'anel de foco nos botões');
+  const posBotao = chat.indexOf('data-choice={choice.id}');
+  const botao = chat.slice(posBotao - 1200, posBotao);
+  assert.ok(botao.includes('focus-visible:outline-none') && botao.includes('focus-visible:ring-offset-2'), 'botão de escolha tem anel + offset');
+  assert.ok(chat.includes('dark:focus-visible:ring-[#7ee8c8]'), 'anel no escuro com contraste');
+  assert.match(chat, /aria-label="Mensagem"[\s\S]{0,400}focus-visible:ring-2 focus-visible:ring-\[#075e54\]/, 'campo de entrada tem anel de foco');
+
   // bola de áudio: waveform com framer-motion e respeito a prefers-reduced-motion
   assert.ok(chat.includes('data-audio-waveform='), 'waveform no balão da fala');
   assert.ok(chat.includes('WAVEFORM_BARS.map('), 'barras da waveform');

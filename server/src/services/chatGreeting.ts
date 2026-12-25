@@ -13,8 +13,10 @@ export const CHAT_GREETING =
   'As artes em imagem ficam na área de Postagens.';
 
 /** Atalhos de escolha oferecidos na abertura (rótulo → mensagem enviada). */
-export const CHAT_CHOICES: ReadonlyArray<{ id: string; label: string; message: string }> = [
-  { id: 'comecar', label: 'Começar a homenagem', message: 'Quero começar a homenagem.' },
-  { id: 'acervo', label: 'Escolher uma música do acervo', message: 'Quero escolher uma música do acervo.' },
-  { id: 'musica', label: 'Tenho o nome de uma música', message: 'Quero uma música específica.' },
+// Só `label` (C3 do parecer do PR #14): clicar num botão envia o rótulo, que é
+// o que o visitante leu. Não existe mais `message` no contrato.
+export const CHAT_CHOICES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'comecar', label: 'Começar a homenagem' },
+  { id: 'acervo', label: 'Escolher uma música do acervo' },
+  { id: 'musica', label: 'Tenho o nome de uma música' },
 ];

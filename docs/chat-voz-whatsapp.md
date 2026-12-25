@@ -61,24 +61,30 @@ O contrato do agente ganhou dois campos **opcionais**:
 
 ```json
 { "reply": "Você confere: **Maria Aparecida de Souza**, falecida em 20/12/2026?",
-  "state": { "nome": "Maria Aparecida de Souza", "falecimento": "20/12/2026" },
+  "state": { "nome": "Maria Aparecida de Souza" },
   "choices": [
-    { "label": "Sim, está certo", "message": "Sim, está certo." },
-    { "label": "Quero ajustar", "message": "Quero ajustar os dados." }
+    { "label": "Sim, está certo" },
+    { "label": "Quero ajustar" }
   ],
   "example": "Maria Aparecida de Souza" }
 ```
 
-- **`choices`** — pergunta fechada (2 a 4 opções): `label` é o que aparece no
-  botão (até 40 caracteres) e `message` é o que é enviado quando a pessoa clica
-  (até 200), como se tivesse digitado. `id` é opcional (o servidor numera
-  `c1..c4`). Sem HTML (`<` `>`), rótulos distintos. **Se vier inválido, é
-  descartado e a resposta do agente segue só com o texto** — botão mal formado
-  nunca derruba o turno. Pergunta aberta (nome, trajetória) vai sem `choices`.
-- **`example`** — dica discreta que acompanha a pergunta (até 160 caracteres, sem
-  HTML). Se o agente não mandar, o servidor manda o exemplo do próximo campo
-  que falta coletar (`server/src/services/chatExamples.ts`). **O exemplo nunca é
-  enviado como resposta.**
+- **`choices`** — pergunta fechada (2 a 4 opções), **só com `label`** (até 60
+  caracteres), que é o texto do botão. **O clique envia o `label`** — o
+  visitante envia exatamente o que leu; não existe `message` no contrato (se o
+  agente ainda mandar, o servidor **ignora**). `id` é opcional (o servidor
+  numera `c1..c4`). Rótulos repetidos descartam o conjunto; tag HTML e
+  caractere invisível (bidi/zero-width) são limpos; `<` e `>` soltos permanecem
+  (`Idade > 80` é botão). **Se vier inválido, é descartado e a resposta do
+  agente segue só com o texto** — botão mal formado nunca derruba o turno.
+  Pergunta aberta (nome, trajetória) vai sem `choices`. Um clique só: o
+  primeiro toque desabilita os botões daquela mensagem.
+- **`example`** — dica discreta que acompanha a pergunta (até 160 caracteres). Se
+  o agente não mandar, o servidor manda o exemplo do próximo campo que falta
+  coletar — **só quando o `state` é um prefixo puro da ordem de coleta**
+  (`nome → nascimento → falecimento → cidade → velório → sepultamento →
+  mensagem`); fora de ordem (ex.: cidade antes do nascimento), **não manda
+  exemplo**. **O exemplo nunca é enviado como resposta.**
 - Na abertura (`/chat/greeting`) valem os `choices` do agente quando válidos; sem
   eles, entram os atalhos fixos `CHAT_CHOICES`.
 

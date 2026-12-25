@@ -45,19 +45,26 @@ const ORDEM_BASE: ReadonlyArray<keyof CardData> = [
 ];
 
 /**
- * Exemplo do próximo campo a coletar. `undefined` quando o card já está
- * completo (nesse turno não há pergunta de coleta).
+ * Exemplo do próximo campo a coletar.
+ *
+ * C4 do parecer do PR #14: a reserva do servidor só vale quando o `state` é um
+ * **prefixo puro** da ordem de coleta (nome → nascimento → … → mensagem). Se o
+ * agente pulou ou perguntou fora de ordem (ex.: cidade antes de nascimento), o
+ * servidor não tem como saber o que ele acabou de perguntar — e mostrar
+ * "15/05/1950" sob uma pergunta de cidade seria pior do que não mostrar nada.
+ * Nesse caso: `undefined` (sem exemplo; se o agente quiser, manda o `example`
+ * dele). Também `undefined` quando o card já está completo.
  */
 export function exampleForNextField(progress: Partial<CardData> | undefined): string | undefined {
-  if (!progress) return FIELD_EXAMPLES.nome;
-  for (const campo of ORDEM_BASE) {
-    const valor = progress[campo];
-    if (typeof valor !== 'string' || valor.trim() === '') {
-      if (campo === 'mensagem') return MENSAGEM_EXAMPLE;
-      return FIELD_EXAMPLES[String(campo)];
-    }
-  }
-  return undefined;
+  const preenchido = ORDEM_BASE.map((campo) => {
+    const valor = progress?.[campo];
+    return typeof valor === 'string' && valor.trim() !== '';
+  });
+  const primeiroFaltando = preenchido.indexOf(false);
+  if (primeiroFaltando === -1) return undefined;                 // card completo
+  if (preenchido.slice(primeiroFaltando + 1).some(Boolean)) return undefined; // fora de ordem: não arrisca
+  const campo = ORDEM_BASE[primeiroFaltando]!;
+  return campo === 'mensagem' ? MENSAGEM_EXAMPLE : FIELD_EXAMPLES[String(campo)];
 }
 
 /** Campos que ainda faltam (para o teste/prova de que o exemplo acompanha a pergunta). */

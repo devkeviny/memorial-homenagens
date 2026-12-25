@@ -179,8 +179,10 @@ function validChatChoices(value: unknown): ChatChoice[] {
   const choices: ChatChoice[] = [];
   for (const item of value) {
     if (!isRecord(item)) continue;
-    if (typeof item.id !== 'string' || typeof item.label !== 'string' || typeof item.message !== 'string') continue;
-    choices.push({ id: item.id, label: item.label, message: item.message });
+    if (typeof item.label !== 'string' || !item.label.trim()) continue;
+    // C6: `id` é opcional no cliente (o servidor numera; se faltar, numera aqui).
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id : `c${choices.length + 1}`;
+    choices.push({ id, label: item.label });
   }
   return choices;
 }

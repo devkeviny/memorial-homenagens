@@ -206,7 +206,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
   const replyUrlRef = useRef<string | null>(null);
 
-  const nextId = useRef(0);
+  const nextId = useRef(1);
+  /**
+   * C1 do parecer do PR #14: trava SÍNCRONA do clique em botão de escolha. O
+   * `busy` só vira true depois do re-render — dois toques com 120 ms mandavam a
+   * resposta duas vezes. O ref fecha a porta no primeiro toque e só reabre no
+   * `finally` do turno.
+   */
+  const choiceLock = useRef(false);
   const append = useCallback((sender: Message['sender'], text: string, audio?: MessageAudio, choices?: ChatChoice[]): number => {
     const id = ++nextId.current;
     setMessages(previous => [...previous, {
@@ -481,7 +488,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setBusy(true); setError('');
     try { await action(); }
     catch (err) { setError(describeError(err)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); choiceLock.current = false; }
   };
 
   /**
@@ -538,9 +545,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   /** Clique num botão: vale como se a pessoa tivesse digitado aquela mensagem. */
   const chooseOnMessage = (messageId: number, choice: ChatChoice) => {
-    if (busy) return;
+    if (busy || choiceLock.current) return;
+    choiceLock.current = true;
     markChoicesUsed(messageId);
-    sendText(choice.message);
+    // C3 (decisão da Sage): o clique envia o RÓTULO — o que o visitante leu.
+    sendText(choice.label);
   };
 
   const send = () => sendText(input);
@@ -995,7 +1004,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                       disabled={busy}
                       whileTap={reduzirMovimento ? undefined : { scale: 0.97 }}
                       onClick={() => chooseOnMessage(message.id, choice)}
-                      className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-[15px] font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30 disabled:opacity-50"
+                      className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-[15px] font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-[#7ee8c8] dark:focus-visible:ring-offset-[#202c33]"
                       data-choice={choice.id}
                     >
                       {choice.label}
@@ -1286,7 +1295,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             aria-label="Mensagem"
             enterKeyHint="send"
             autoComplete="off"
-            className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-primary placeholder:text-muted text-[16px] py-2"
+            className="flex-1 min-w-0 bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] dark:focus-visible:ring-[#7ee8c8] focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-full text-primary placeholder:text-muted text-[16px] py-2"
           />
           <button
             type="button"

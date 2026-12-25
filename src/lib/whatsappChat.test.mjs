@@ -102,13 +102,21 @@ test('exemplo da pergunta: texto curto e puro; HTML e exagero são descartados',
   assert.equal(readAgentExample(undefined), undefined);
 });
 
-test('escolhas da abertura: só id/label/message válidos', () => {
+test('escolhas do agente: só label; id ausente é numerado no cliente (C6); message é ignorado (C3)', () => {
   const choices = readChatChoices([
     { id: 'comecar', label: 'Começar a homenagem', message: 'Quero começar a homenagem.' },
     { id: 'x' },
     null,
-    { id: 'a', label: 'b', message: 'c' },
+    { label: 'Sem id' },
+    { id: 'a', label: 'b' },
   ]);
-  assert.deepEqual(choices.map(c => c.id), ['comecar', 'a']);
+  // C3: o cliente guarda só id + label — o clique envia o rótulo, não um message
+  assert.deepEqual(choices, [
+    { id: 'comecar', label: 'Começar a homenagem' },
+    { id: 'c2', label: 'Sem id' },
+    { id: 'a', label: 'b' },
+  ]);
+  assert.equal('message' in (choices[0] ?? {}), false, 'message não chega ao cliente');
   assert.deepEqual(readChatChoices('nada'), []);
+  assert.deepEqual(readChatChoices([{ label: '   ' }]), [], 'rótulo vazio não vira botão');
 });
