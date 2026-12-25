@@ -16,6 +16,8 @@ export interface AppConfig {
   /** Fala do agente no chat (25/dez/2026): voz PT-BR pelo audio-service. */
   readonly chatVoice: {
     readonly enabled: boolean;
+    /** Onde a fala é sintetizada: sidecar Phonon do Memorial ou audio-service. */
+    readonly engine: 'phonon' | 'audio-service';
     readonly serviceUrl?: string;
     readonly apiKey?: string;
     readonly model?: string;
@@ -137,20 +139,44 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
   // sem exigir a chave HMAC da vinheta. `MEMORIAL_CHAT_VOICE=off` desliga.
   const chatVoiceOff = ['off', 'false', '0'].includes((env.MEMORIAL_CHAT_VOICE_ENABLED ?? '').trim().toLowerCase());
   const chatVoiceForcedOn = ['on', 'true', '1'].includes((env.MEMORIAL_CHAT_VOICE_ENABLED ?? '').trim().toLowerCase());
-  const chatVoiceUrl = env.MEMORIAL_CHAT_VOICE_URL?.trim() || serviceUrl || env.AUDIO_SERVICE_URL?.trim() || undefined;
-  const chatVoiceKey = env.MEMORIAL_CHAT_VOICE_API_KEY?.trim() || apiKey || env.AUDIO_SERVICE_API_KEY?.trim() || undefined;
-  // E1: modelo e voz SÃO configuração (nada de constante no código).
-  const chatVoiceModel = env.MEMORIAL_CHAT_VOICE_MODEL?.trim() || undefined;
+  // Motor do chat (25/dez/2026): `phonon` = sidecar `memorial-voice` do Memorial
+  // (ptts + gradium/phonon-40m-pt, voz Davi); `audio-service` = o adaptador de
+  // sempre. Ausente ⇒ audio-service quando houver URL/chave de serviço, senão
+  // phonon quando houver MEMORIAL_VOICE_URL.
+  const chatVoiceEngineRaw = (env.MEMORIAL_CHAT_VOICE_ENGINE ?? '').trim().toLowerCase();
+  if (chatVoiceEngineRaw && chatVoiceEngineRaw !== 'phonon' && chatVoiceEngineRaw !== 'audio-service') {
+    throw new ConfigError('MEMORIAL_CHAT_VOICE_ENGINE deve ser "phonon" ou "audio-service"');
+  }
+  const chatVoiceEngine: 'phonon' | 'audio-service' = chatVoiceEngineRaw === 'phonon' || chatVoiceEngineRaw === 'audio-service'
+    ? chatVoiceEngineRaw
+    : (env.MEMORIAL_VOICE_URL?.trim() && !env.AUDIO_SERVICE_URL?.trim() ? 'phonon' : 'audio-service');
+  const chatVoiceUrl = chatVoiceEngine === 'phonon'
+    ? env.MEMORIAL_VOICE_URL?.trim() || undefined
+    : env.MEMORIAL_CHAT_VOICE_URL?.trim() || serviceUrl || env.AUDIO_SERVICE_URL?.trim() || undefined;
+  const chatVoiceKey = chatVoiceEngine === 'phonon'
+    ? env.MEMORIAL_VOICE_API_KEY?.trim() || undefined
+    : env.MEMORIAL_CHAT_VOICE_API_KEY?.trim() || apiKey || env.AUDIO_SERVICE_API_KEY?.trim() || undefined;
+  // E1: modelo e voz SÃO configuração (nada de constante no código). No Phonon o
+  // modelo é o do sidecar (hf://gradium/phonon-40m-pt); o servidor só manda a voz.
+  // No Phonon o modelo é o do sidecar (hf://gradium/phonon-40m-pt): o servidor
+  // não escolhe modelo — só a voz. Nenhum nome de modelo fixo no código.
+  const chatVoiceModel = chatVoiceEngine === 'phonon' ? undefined : env.MEMORIAL_CHAT_VOICE_MODEL?.trim() || undefined;
   const chatVoiceName = env.MEMORIAL_CHAT_VOICE?.trim() || undefined;
   const chatVoiceFormat = env.MEMORIAL_CHAT_VOICE_FORMAT === 'wav' ? 'wav' : 'mp3';
   const chatVoiceTimeoutMs = Number(env.MEMORIAL_CHAT_VOICE_TIMEOUT_MS ?? 20000);
-  if (chatVoiceForcedOn && (!chatVoiceUrl || !chatVoiceKey || !chatVoiceModel || !chatVoiceName)) {
-    throw new ConfigError(
-      'MEMORIAL_CHAT_VOICE_ENABLED=true exige MEMORIAL_CHAT_VOICE_URL (ou AUDIO_SERVICE_URL), a chave de API, ' +
-      'MEMORIAL_CHAT_VOICE_MODEL (ex.: phonon-v1) e MEMORIAL_CHAT_VOICE (voz, ex.: Davi)',
-    );
+  // 3 do parecer do PR #11: a chave interna do sidecar é segredo de verdade —
+  // mínimo de 32 caracteres (o sidecar também recusa subir abaixo disso).
+  if (chatVoiceEngine === 'phonon' && chatVoiceKey && chatVoiceKey.length < 32) {
+    throw new ConfigError('MEMORIAL_VOICE_API_KEY precisa de pelo menos 32 caracteres (chave interna do sidecar)');
   }
-  const chatVoiceEnabled = !chatVoiceOff && Boolean(chatVoiceUrl && chatVoiceKey && chatVoiceModel && chatVoiceName);
+  const chatVoiceReady = Boolean(chatVoiceUrl && chatVoiceKey && chatVoiceName && (chatVoiceEngine === 'phonon' || chatVoiceModel));
+  if (chatVoiceForcedOn && !chatVoiceReady) {
+    const missing = chatVoiceEngine === 'phonon'
+      ? 'MEMORIAL_VOICE_URL, MEMORIAL_VOICE_API_KEY e MEMORIAL_CHAT_VOICE (voz, ex.: Davi)'
+      : 'MEMORIAL_CHAT_VOICE_URL (ou AUDIO_SERVICE_URL), a chave de API, MEMORIAL_CHAT_VOICE_MODEL (ex.: piper-v1) e MEMORIAL_CHAT_VOICE (voz)';
+    throw new ConfigError(`MEMORIAL_CHAT_VOICE_ENABLED=true com engine "${chatVoiceEngine}" exige ${missing}`);
+  }
+  const chatVoiceEnabled = !chatVoiceOff && chatVoiceReady;
   if (chatVoiceEnabled) {
     let parsedVoice: URL;
     try {
@@ -169,6 +195,7 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
     audio: { enabled: audioEnabled, serviceUrl, apiKey, confirmationKey, toolsKey, presetId },
     chatVoice: {
       enabled: chatVoiceEnabled,
+      engine: chatVoiceEngine,
       serviceUrl: chatVoiceEnabled ? (chatVoiceUrl as string).replace(/\/+$/, '') : undefined,
       apiKey: chatVoiceEnabled ? chatVoiceKey : undefined,
       model: chatVoiceModel,

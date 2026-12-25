@@ -53,6 +53,46 @@ export const CHAT_VOICE_LIMITS: ChatVoiceLimits = {
 };
 
 /**
+ * Texto que vai para a boca do TTS (25/dez/2026, escopo do Kevinny): a fala
+ * tem as MESMAS palavras que o balão na tela, sem formatação. O chat renderiza
+ * `**negrito**` (parseBold do cliente); o áudio não pode ler asterisco, marcador
+ * de lista, hashtag de título nem emoji. Fica na fronteira do ChatVoiceService
+ * para valer em qualquer motor (Phonon ou audio-service).
+ */
+export function plainSpeechText(input: string): string {
+  return input
+    // código em bloco e inline: o texto fica, só as cercas saem (a etiqueta de
+    // linguagem só sai quando vem antes de uma quebra de linha)
+    .replace(/```[a-zA-Z0-9]*[ \t]*\n/g, '')
+    .replace(/```/g, '')
+    .replace(/`([^`]*)`/g, '$1')
+    // M1 do parecer do PR #11: marcador de ênfase COLADO em palavra dos dois
+    // lados (`foo__bar__baz`, `foo**bar**baz`) separa as palavras em vez de
+    // grudá-las — "foo bar baz", não "foobarbaz". Vem antes da regra geral.
+    .replace(/([\p{L}\p{N}])\*\*([^*\n]+)\*\*([\p{L}\p{N}])/gu, '$1 $2 $3')
+    .replace(/([\p{L}\p{N}])__([^_\n]+)__([\p{L}\p{N}])/gu, '$1 $2 $3')
+    // negrito/itálico com ** e * e __ e _ (o chat usa **); `_itálico_` no meio da
+    // frase e `audio_key_123` (identificador) continuam como estão
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1$2')
+    .replace(/(^|[^\w_])_([^_\n]+)_(?![\w_])/g, '$1$2')
+    // título markdown no começo da linha (#, ##, ###)
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    // marcador de lista (-, *, •, ‣, ·) e numerada (1. / 1))
+    .replace(/^\s{0,3}(?:[-*+•‣·–—]|\d{1,2}[.)])\s+/gm, '')
+    .replace(/\u2022/g, ' ')
+    // emoji / pictogramas e seletores de variação
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ')
+    // links [texto](url) → texto
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    // sobras: colapsa espaços, tira espaço antes de pontuação
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .trim();
+}
+
+/**
  * Corta o texto no teto da fala, sem cortar palavra no meio: prefere o fim de
  * uma frase, depois um espaço. Nunca manda 88 mil caracteres para o TTS.
  */
@@ -199,7 +239,9 @@ export class ChatVoiceService {
    * fala custa CPU no audio-service.
    */
   enqueue(sessionId: string, text: string): ChatAudioView {
-    const spoken = truncateForSpeech(text, this.limits.maxChars);
+    // A fala é o texto da tela sem formatação; a chave do cache é calculada
+    // sobre o texto FALADO (mesma fala → mesma chave, mesmo com negrito mudado).
+    const spoken = truncateForSpeech(plainSpeechText(text), this.limits.maxChars);
     const key = chatAudioKey(sessionId, spoken);
     const existing = this.store.getChatAudio(key);
     if (existing && existing.status === 'ready') return this.view(existing);
