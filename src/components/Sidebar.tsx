@@ -53,7 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, onNavigate }) =
             <button
               key={item.id}
               onClick={() => onNavigate(item.id)}
-              className={`flex items-center gap-4 px-4 py-3 rounded-full text-sm font-semibold transition-all duration-150 group font-sans cursor-pointer ${
+              className={`min-h-11 flex items-center gap-4 px-4 py-3 rounded-full text-sm font-semibold transition-all duration-150 group font-sans cursor-pointer ${
                 isActive
                   ? 'btn-menu-active-clean font-bold'
                   : 'text-secondary hover:text-primary hover:bg-surface-elevated'
@@ -70,7 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, onNavigate }) =
       <div className="pt-4 border-t border-hairline flex flex-col gap-3">
         {/* Theme Selector (Sistema / Escuro / Claro) */}
         <div>
-          <span className="block text-[10px] font-bold text-muted uppercase tracking-wider mb-1.5 px-1 font-sans">
+          <span className="block text-[13px] font-bold text-muted uppercase tracking-wider mb-1.5 px-1 font-sans">
             Aparência
           </span>
           <ThemeToggle />
@@ -78,10 +78,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentScreen, onNavigate }) =
 
         {/* Quiet Info Box */}
         <div className="p-3 rounded-2xl bg-surface-elevated border border-hairline text-center card-tactile">
-          <p className="text-[11px] text-muted leading-tight font-sans">
+          <p className="text-[13px] text-muted leading-tight font-sans">
             Em memória daqueles que permanecem vivos em nossos corações.
           </p>
-          <span className="inline-flex items-center gap-1 mt-1.5 text-[10px] text-muted font-bold uppercase tracking-wider font-sans">
+          <span className="inline-flex items-center gap-1 mt-1.5 text-[13px] text-muted font-bold uppercase tracking-wider font-sans">
             <Sparkles className="w-2.5 h-2.5 text-accent-wine" />
             Gratuito & Aberto
           </span>

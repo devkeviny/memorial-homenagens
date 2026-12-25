@@ -151,8 +151,9 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Persistent Floating PIX Button with Micro-Interaction (Oculto na tela do Chat para dar lugar ao botão integrado na barra) */}
-      {currentScreen !== 'chat' && (
+      {/* Pill flutuante do PIX: fica fora das telas que já têm barra fixa de ação
+          (chat, modelos de arte e foto de perfil) para nunca cobrir o botão principal (P0-2). */}
+      {currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil' && (
         <FloatingPixButton onOpen={() => setIsPixOpen(true)} />
       )}
 

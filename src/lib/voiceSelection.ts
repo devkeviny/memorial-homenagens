@@ -66,7 +66,7 @@ export function voiceSelectionState(catalog: VoicesResponse, card: MemorialCard 
     if (match) return { kind: 'selected', voice: { ...match, label: current.label || match.label } };
     return {
       kind: 'blocked',
-      reason: 'A voz gravada no card não é uma voz homologada e aprovada (Fish). Escolha uma voz aprovada antes de confirmar.',
+      reason: 'A voz que está no resumo não está mais disponível. Escolha uma voz da lista antes de confirmar.',
     };
   }
   if (catalog.voices.length === 0) {
@@ -75,7 +75,7 @@ export function voiceSelectionState(catalog: VoicesResponse, card: MemorialCard 
   if (options.length === 0) {
     return {
       kind: 'blocked',
-      reason: 'O catálogo tem voz homologada, mas nenhuma voz aprovada (Fish) está disponível. Confirmação bloqueada.',
+      reason: 'Ainda não há voz liberada para escolher. Não é possível confirmar agora — tente novamente em instantes.',
     };
   }
   return { kind: 'choose', options };

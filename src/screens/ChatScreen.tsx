@@ -13,6 +13,10 @@ import {
 import {
   composeDictationText, dictationAvailable, initialDictationState, reduceDictation, DictationState, DictationEvent,
 } from '../lib/dictation';
+import {
+  VERSION_CONFLICT_NOTICE, VOZ_FEMININA, VOZ_MASCULINA, asciiFilename, collectedFieldLabels,
+  dateFieldError, humanStatus, isVersionConflict, maskDateBR, resumeNotice, voiceGenderFromVoz, voiceGenderLabel,
+} from '../lib/ux';
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import { DynamicOrb } from '../components/DynamicOrb';
 import BlurText from '../components/BlurText/BlurText';
@@ -21,12 +25,18 @@ import { ImageTouchModal } from '../components/ImageTouchModal';
 interface ChatScreenProps { onNavigate: (screen: ScreenId) => void; onOpenPix: () => void }
 type Message = { id: number; sender: 'user' | 'assistant'; text: string };
 
+/** Campos de texto do card. Datas e voz têm controle próprio (máscara e seleção). */
 const fields: { key: keyof MemorialCard; label: string }[] = [
   { key: 'nome', label: 'Nome' }, { key: 'nascimento', label: 'Nascimento' },
   { key: 'falecimento', label: 'Falecimento' }, { key: 'cidade', label: 'Cidade' },
   { key: 'velorio', label: 'Velório' }, { key: 'sepultamento', label: 'Sepultamento' },
-  { key: 'mensagem', label: 'Mensagem' }, { key: 'voz', label: 'Voz' },
+  { key: 'mensagem', label: 'Mensagem' },
 ];
+const DATE_KEYS: ReadonlySet<string> = new Set(['nascimento', 'falecimento']);
+/** Transcrição local da conversa desta aba (retomada honesta após reload/voltar). */
+const TRANSCRIPT_KEY = 'memorial_conversation_v1';
+const POLL_READABLE_CAP = 20;
+const AUTO_POLL_HUMAN_NOTICE = 'Estamos preparando sua homenagem — leva cerca de 1 minuto. Você pode fechar esta tela que continuamos por aqui.';
 
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_ATTEMPTS = 20;
@@ -111,6 +121,36 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setMessages(previous => [...previous, { id: ++nextId.current, sender, text }]);
   }, []);
 
+  // Guarda a conversa desta aba: se a página recarregar no meio do atendimento,
+  // o visitante reencontra o que já conversou (o servidor mantém o progresso).
+  useEffect(() => {
+    if (messages.length === 0) return;
+    try {
+      const last = messages[messages.length - 1];
+      if (last) window.sessionStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(messages.slice(-40)));
+    } catch { /* aba sem storage: a conversa vive só na tela */ }
+  }, [messages]);
+
+  const restoreTranscript = useCallback(() => {
+    try {
+      const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
+      if (!raw) return 0;
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return 0;
+      const restored: Message[] = [];
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const record = item as { sender?: unknown; text?: unknown };
+        if ((record.sender !== 'user' && record.sender !== 'assistant') || typeof record.text !== 'string') continue;
+        restored.push({ id: ++nextId.current, sender: record.sender, text: record.text });
+      }
+      if (restored.length > 0) { setMessages(restored); return restored.length; }
+      return 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
   const releaseAudio = useCallback(() => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     if (objectUrlRef.current) { URL.revokeObjectURL(objectUrlRef.current); objectUrlRef.current = null; }
@@ -163,7 +203,18 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           const state = await api.getState();
           if (cancelled) return;
           const hydrated = hydrateSession(state);
-          if (hydrated.card) { setCard(hydrated.card); setNotice('Atendimento retomado: dados do card restaurados do servidor.'); }
+          // Retomada honesta: devolve a conversa desta aba e diz o que já foi informado.
+          const restored = restoreTranscript();
+          if (hydrated.card) {
+            setCard(hydrated.card);
+            setNotice(restored > 0
+              ? 'Retomamos seu atendimento: sua conversa e os dados do resumo estão de volta.'
+              : resumeNotice(collectedFieldLabels(hydrated.card)));
+          } else {
+            const labels = collectedFieldLabels((state as { data?: unknown }).data);
+            if (labels.length > 0) setNotice(resumeNotice(labels));
+            else if (restored > 0) setNotice('Retomamos sua conversa de onde você parou.');
+          }
           if (hydrated.version !== null) setVersion(hydrated.version);
           setStatus(hydrated.status);
           try {
@@ -195,6 +246,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     catch (err) { setError(describeError(err)); }
     finally { setBusy(false); }
   };
+
+  /**
+   * Reidrata o card a partir do estado atual do atendimento (o servidor já tem
+   * dados mais novos, ex.: música que o atendente acabou de confirmar).
+   */
+  const refreshFromServer = useCallback(async (): Promise<{ version: number | null; card: MemorialCard | null }> => {
+    const fresh = await getApi().getState();
+    const hydrated = hydrateSession(fresh);
+    if (hydrated.card) { setCard(hydrated.card); setEditing(false); setDraft(null); }
+    if (hydrated.version !== null) setVersion(hydrated.version);
+    setStatus(hydrated.status);
+    return { version: hydrated.version, card: hydrated.card };
+  }, []);
 
   const applyResponse = (result: MemorialResponse) => {
     const view = readChatResponse(result);
@@ -245,6 +309,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
    * nada de simular geração de arte aqui.
    */
   const requestImage = () => {
+    if (card) {
+      // Com o resumo já em mãos, a área de Postagens abre com os dados preenchidos.
+      onNavigate('artes-submenu');
+      return;
+    }
     setImageHint(true);
   };
 
@@ -260,7 +329,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     // Catálogo homologado não vazio: o servidor exige voz homologada no PATCH.
     // Sem escolha explícita (inclusive sem pré-seleção), salvar aqui só daria 422.
     if (voices && voices.voices.length > 0 && cardVoice(draft) === null) {
-      setError('Escolha a voz aprovada da homenagem antes de salvar alterações nos dados.');
+      setError('Escolha a voz da homenagem antes de salvar os dados.');
       return;
     }
     void run(async () => {
@@ -275,7 +344,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         setJob(null);
         releaseAudio();
         setArtFeed(null); setArtStory(null);
-        setNotice('Dados salvos. A versão anterior da confirmação foi invalidada; confirme novamente.');
+        setNotice('Dados salvos. Confira o resumo abaixo e confirme de novo para gerar o áudio.');
       } catch (err) {
         setError(describeError(err));
         if (err && typeof err === 'object' && (err as { code?: string }).code === 'version_conflict') {
@@ -308,7 +377,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         setStatus(saved.status);
         setJob(null);
         releaseAudio();
-        setNotice('Voz aprovada registrada no card. A confirmação anterior foi invalidada; confirme novamente.');
+        setNotice('Voz registrada. Confira o resumo abaixo e confirme de novo para gerar o áudio.');
       } catch (err) {
         setError(describeError(err));
       } finally {
@@ -327,7 +396,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         setCard(saved.data ?? updated);
         setVersion(saved.data_version);
         setStatus(saved.status);
-        setNotice('Modo PT-BR padrão registrado no card.');
+        setNotice('Voz padrão registrada. Confirme de novo para gerar o áudio.');
       } catch (err) {
         setError(describeError(err));
       } finally {
@@ -338,35 +407,70 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const applyJob = useCallback((next: JobView) => {
     setJob(next);
+    if (next.status === 'done') setStatus('done');
+    else if (next.status === 'failed') setStatus('failed');
     if (next.artifactUrl) {
       void loadAudioFromArtifact(next.artifactUrl);
     }
   }, [loadAudioFromArtifact]);
 
-  const confirmAndGenerate = () => {
-    if (version === null || !canConfirmVoice(voiceMode)) return;
+  const confirmAndGenerate = (currentVersion?: number | null) => {
+    const baseVersion = currentVersion ?? version;
+    if (baseVersion === null || !canConfirmVoice(voiceMode)) return;
     void run(async () => {
-      const confirmation = await getApi().confirm(version) as { confirmation_token?: string; data_version?: number; receipt_id?: string };
-      if (typeof confirmation.confirmation_token !== 'string' || typeof confirmation.data_version !== 'number') {
-        throw new Error('Confirmação inválida. Confira os dados e tente novamente.');
+      try {
+        const confirmation = await getApi().confirm(baseVersion) as { confirmation_token?: string; data_version?: number; receipt_id?: string };
+        if (typeof confirmation.confirmation_token !== 'string' || typeof confirmation.data_version !== 'number') {
+          throw new Error('Não conseguimos confirmar seus dados. Confira o resumo e tente novamente.');
+        }
+        const result = await getApi().generate(confirmation.confirmation_token, confirmation.data_version) as MemorialResponse;
+        if (typeof result.job_id !== 'string') throw new Error('Não conseguimos iniciar o áudio agora. Tente novamente em instantes.');
+        setJob({
+          jobId: result.job_id,
+          status: typeof result.status === 'string' ? result.status : 'queued',
+          statusLabel: 'Preparando o áudio',
+          error: null,
+          durationSeconds: null,
+          duckMeasuredDb: null,
+          lufs: null,
+          engineUsed: null,
+          artifactUrl: null,
+          adjustmentOf: null,
+        });
+        setPollAttempts(0);
+        setAutoPoll(true); // acompanha sozinho por padrão (20 consultas × 5 s)
+        setStatus('generating');
+        setNotice(AUTO_POLL_HUMAN_NOTICE);
+      } catch (err) {
+        // 409: o atendimento já confirmou algo novo (ex.: a música escolhida).
+        // Reidrata o resumo, mostra a música e tenta confirmar de novo uma vez.
+        if (isVersionConflict(err)) {
+          const fresh = await refreshFromServer();
+          setNotice(VERSION_CONFLICT_NOTICE);
+          if (fresh.version !== null && fresh.version !== baseVersion) {
+            const confirmation = await getApi().confirm(fresh.version) as { confirmation_token?: string; data_version?: number };
+            if (typeof confirmation.confirmation_token === 'string' && typeof confirmation.data_version === 'number') {
+              const result = await getApi().generate(confirmation.confirmation_token, confirmation.data_version) as MemorialResponse;
+              if (typeof result.job_id === 'string') {
+                setJob({
+                  jobId: result.job_id,
+                  status: typeof result.status === 'string' ? result.status : 'queued',
+                  statusLabel: 'Preparando o áudio',
+                  error: null, durationSeconds: null, duckMeasuredDb: null, lufs: null,
+                  engineUsed: null, artifactUrl: null, adjustmentOf: null,
+                });
+                setPollAttempts(0);
+                setAutoPoll(true);
+                setStatus('generating');
+                setNotice(`${VERSION_CONFLICT_NOTICE} Já iniciamos o áudio com os dados atualizados.`);
+                return;
+              }
+            }
+          }
+          return; // o card já está atualizado na tela; o visitante só confirma de novo
+        }
+        throw err;
       }
-      const result = await getApi().generate(confirmation.confirmation_token, confirmation.data_version) as MemorialResponse;
-      if (typeof result.job_id !== 'string') throw new Error('O serviço não retornou uma geração válida.');
-      setJob({
-        jobId: result.job_id,
-        status: typeof result.status === 'string' ? result.status : 'queued',
-        statusLabel: 'Solicitado ao serviço de áudio',
-        error: null,
-        durationSeconds: null,
-        duckMeasuredDb: null,
-        lufs: null,
-        engineUsed: null,
-        artifactUrl: null,
-        adjustmentOf: null,
-      });
-      setPollAttempts(0);
-      setStatus('generating');
-      setNotice('Geração solicitada ao serviço de áudio. Use “Consultar andamento” ou ative o acompanhamento.');
     });
   };
 
@@ -395,9 +499,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         setPollAttempts(attempts);
         if (nextPollDecision(fresh, attempts, POLL_MAX_ATTEMPTS) === 'stop') {
           setAutoPoll(false);
-          if (fresh.status === 'done') setNotice('Vinheta pronta.');
-          else if (fresh.status === 'failed') setError('A geração falhou. Veja o status e tente novamente.');
-          else setNotice('Acompanhamento pausado após o limite de consultas. Você pode consultar manualmente.');
+          if (fresh.status === 'done') { setNotice('Homenagem pronta. Você já pode ouvir e baixar o áudio.'); }
+          else if (fresh.status === 'failed') setError('Não conseguimos gerar o áudio agora. Tente novamente em instantes.');
+          else setNotice('Pausamos a espera depois de várias tentativas. Toque em “Verificar novamente” quando quiser.');
           return;
         }
         timer = setTimeout(() => { void tick(); }, POLL_INTERVAL_MS);
@@ -427,7 +531,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     const extension = audioBytes.type.includes('mpeg') ? 'mp3' : 'wav';
     const anchor = document.createElement('a');
     anchor.href = audioUrl;
-    anchor.download = `vinheta-${(card?.nome ?? 'memorial').toLowerCase().replace(/\s+/g, '-')}.${extension}`;
+    anchor.download = `homenagem-${asciiFilename(card?.nome ?? 'memorial')}.${extension}`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
@@ -538,13 +642,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     <div className="flex flex-col w-full h-[calc(100vh-4rem)] md:h-screen bg-transparent relative overflow-hidden font-sans">
       <div className="w-full flex items-center justify-between px-4 sm:px-8 py-3.5 bg-surface/85 border-b border-hairline backdrop-blur-xl z-20">
         <div className="flex items-center gap-3">
-          <button onClick={() => onNavigate('home')} className="p-2 rounded-xl btn-tactile text-secondary" aria-label="Voltar ao início"><ArrowLeft className="w-5 h-5 text-accent-wine" /></button>
+          <button onClick={() => onNavigate('home')} className="w-11 h-11 flex items-center justify-center rounded-xl btn-tactile text-secondary shrink-0" aria-label="Voltar ao início"><ArrowLeft className="w-5 h-5 text-accent-wine" /></button>
           <div>
-            <BlurText text="Assistente Solene" delay={40} animateBy="words" direction="top" className="text-base sm:text-lg font-bold text-primary" />
-            <p className="text-xs sm:text-sm text-secondary">Atendimento por mensagem{status ? ` · ${status}` : ''}</p>
+            <BlurText text="Atendimento Solene" delay={40} animateBy="words" direction="top" className="text-base sm:text-lg font-bold text-primary" />
+            <p className="text-[13px] sm:text-sm text-secondary">Por mensagem{humanStatus(status, job?.status) ? ` · ${humanStatus(status, job?.status)}` : ''}</p>
           </div>
         </div>
-        <span className="px-3 py-1.5 rounded-full bg-surface-elevated border border-hairline text-xs text-secondary">Atendimento Solene</span>
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-6 max-w-4xl w-full mx-auto">
@@ -553,7 +656,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           {hydrating && <span className="block text-xs text-secondary mt-2">Verificando se há um atendimento em andamento…</span>}
         </div>
 
-        {!card && (
+        {(
           <div className="flex flex-wrap gap-2" role="group" aria-label="Ações rápidas do atendimento">
             <button
               type="button"
@@ -584,47 +687,93 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         {card && (
           <section className="p-4 rounded-xl bg-surface-elevated border border-hairline space-y-3 text-primary card-tactile">
             <h2 className="text-xs font-semibold text-accent-wine uppercase tracking-wider">
-              {editing ? 'Editando os dados do card' : 'Confira os dados'}
+              {editing ? 'Corrigir os dados' : 'Confira os dados'}
             </h2>
-            {fields.map(({ key, label }) => (
-              <label key={String(key)} className="block text-sm text-secondary">
-                <span className="font-semibold text-primary">{label}: </span>
-                {editing && draft
-                  ? <input className="w-full p-2 rounded-lg bg-surface border border-hairline text-primary" value={String(draft[key] ?? '')} onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
-                  : (String(card[key] ?? '') || 'Não informado')}
-              </label>
-            ))}
+            {fields.map(({ key, label }) => {
+              const value = String(card[key] ?? '');
+              const isDate = DATE_KEYS.has(String(key));
+              const fieldError = editing && draft && isDate ? dateFieldError(String(draft[key] ?? '')) : null;
+              return (
+                <label key={String(key)} className="block text-sm text-secondary">
+                  <span className="font-semibold text-primary">{label}{isDate ? ' (dia/mês/ano)' : ''}: </span>
+                  {editing && draft
+                    ? (
+                      <>
+                        <input
+                          className="w-full min-h-11 p-2 rounded-lg bg-surface border border-hairline text-primary"
+                          value={String(draft[key] ?? '')}
+                          placeholder={isDate ? 'ex.: 05/05/1945' : undefined}
+                          inputMode={isDate ? 'numeric' : undefined}
+                          aria-invalid={fieldError ? true : undefined}
+                          aria-label={label}
+                          onChange={event => setDraft({ ...draft, [key]: isDate ? maskDateBR(event.target.value) : event.target.value })}
+                        />
+                        {fieldError && <span role="alert" className="block text-[13px] text-red-700 dark:text-red-400 mt-1">{fieldError}</span>}
+                      </>
+                    )
+                    : (value || 'Não informado')}
+                </label>
+              );
+            })}
+            {/* Voz em linguagem de gente: nunca o código interno (P1-3) */}
+            <div className="block text-sm text-secondary">
+              <span className="font-semibold text-primary">Voz: </span>
+              {editing && draft ? (
+                <div className="flex flex-wrap gap-2 pt-1.5" role="radiogroup" aria-label="Voz da narração">
+                  {[
+                    { value: VOZ_FEMININA, label: 'Feminina' },
+                    { value: VOZ_MASCULINA, label: 'Masculina' },
+                  ].map(option => {
+                    const active = voiceGenderFromVoz(draft.voz) === voiceGenderFromVoz(option.value);
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setDraft({ ...draft, voz: option.value })}
+                        className={`min-h-11 px-4 py-2 rounded-xl text-sm font-semibold border transition-colors ${active ? 'btn-tactile-white border-transparent' : 'btn-tactile border-hairline text-primary'}`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (voiceGenderLabel(card.voz) || 'Padrão')}
+            </div>
             {card.musica && (
-              <p className="text-sm text-secondary"><span className="font-semibold text-primary">Música: </span>{card.musica.titulo ?? card.musica.catalog_id ?? card.musica.youtube_url}{card.musica.fonte === 'youtube' ? ' (YouTube confirmado)' : ' (catálogo)'}</p>
+              <p className="text-sm text-secondary"><span className="font-semibold text-primary">Música: </span>{card.musica.titulo ?? 'Música escolhida'}{card.musica.fonte === 'youtube' ? ' · do YouTube' : ' · do nosso acervo'}</p>
             )}
-            {version === null && <p className="text-sm text-secondary">A versão dos dados não está disponível para confirmação.</p>}
+            {version === null && <p className="text-sm text-secondary">Não conseguimos preparar a confirmação agora. Recarregue a página e tente novamente.</p>}
             <div className="flex flex-wrap gap-2 pt-2">
               {editing ? (
                 <>
-                  <button type="button" disabled={busy || version === null} onClick={saveEditing} className="px-4 py-2 rounded-xl btn-tactile-white disabled:opacity-50">Salvar alterações</button>
-                  <button type="button" disabled={busy} onClick={() => { setEditing(false); setDraft(null); }} className="px-4 py-2 rounded-xl btn-tactile text-secondary">Cancelar edição</button>
+                  <button type="button" disabled={busy || version === null} onClick={saveEditing} className="min-h-11 px-4 py-2 rounded-xl btn-tactile-white disabled:opacity-50">Salvar alterações</button>
+                  <button type="button" disabled={busy} onClick={() => { setEditing(false); setDraft(null); }} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-secondary">Cancelar</button>
                 </>
               ) : (
                 <>
-                  <button type="button" disabled={confirmBlocked} onClick={confirmAndGenerate} className="flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile-white disabled:opacity-50"><CheckCircle2 className="w-4 h-4" />Confirmar e solicitar geração</button>
-                  <button type="button" disabled={busy} onClick={startEditing} className="px-4 py-2 rounded-xl btn-tactile text-secondary">Ajustar</button>
+                  <button type="button" disabled={confirmBlocked} onClick={() => confirmAndGenerate()} className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile-white disabled:opacity-50"><CheckCircle2 className="w-4 h-4" />Criar minha vinheta</button>
+                  <button type="button" disabled={busy} onClick={startEditing} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-secondary">Corrigir dados</button>
                 </>
               )}
             </div>
           </section>
         )}
 
-        {/* Voz homologada aprovada (decisão do Kevinny: só Fish) */}
+        {/* Voz da homenagem: uma única história verdadeira, em linguagem de gente (P1-6/P1-2) */}
         {card && (
           <section className="p-4 rounded-xl bg-surface border border-hairline space-y-3 text-primary">
             <h2 className="text-xs font-semibold text-accent-wine uppercase tracking-wider">Voz da homenagem</h2>
-            {voicesError && <p className="text-sm text-secondary">Catálogo de vozes indisponível agora: {voicesError}. Nenhuma voz foi escolhida por você; a confirmação fica bloqueada até o catálogo voltar.</p>}
+            {voicesError && <p className="text-sm text-secondary">Não conseguimos carregar as vozes agora. Nenhuma voz foi escolhida por você; a confirmação fica bloqueada até elas voltarem.</p>}
             {voiceMode.kind === 'default' && (
-              <p className="text-sm text-secondary">{voiceMode.label} — o catálogo não tem voz homologada; nenhum perfil de voz será usado.</p>
+              <p className="text-sm text-secondary">
+                A narração será feita com a nossa locução padrão, na voz <span className="font-semibold text-primary">{voiceGenderLabel(card.voz) === 'Padrão' ? 'que nossa equipe escolher' : voiceGenderLabel(card.voz).toLowerCase()}</span> — exatamente a que você pediu no resumo.
+              </p>
             )}
             {voiceMode.kind === 'blocked' && <p className="text-sm text-red-700 dark:text-red-400">{voiceMode.reason}</p>}
             {voiceMode.kind === 'selected' && (
-              <p className="text-sm text-secondary">Voz escolhida por você: <span className="font-semibold text-primary">{voiceMode.voice.label}</span> ({voiceMode.voice.engine}, revisão {voiceMode.voice.voice_revision}).</p>
+              <p className="text-sm text-secondary">Voz escolhida por você: <span className="font-semibold text-primary">{voiceMode.voice.label}</span>.</p>
             )}
             {(voiceMode.kind === 'choose' || voiceMode.kind === 'selected') && (
               <div className="flex flex-wrap gap-2">
@@ -638,52 +787,52 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                       type="button"
                       disabled={busy || voiceBusy || version === null || isCurrent}
                       onClick={() => chooseVoice({ ...voice })}
-                      className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-60 ${isCurrent ? 'btn-tactile-white border-transparent' : 'btn-tactile border-hairline text-primary'}`}
+                      className={`min-h-11 px-4 py-2 rounded-xl text-sm font-semibold border transition-colors disabled:opacity-60 ${isCurrent ? 'btn-tactile-white border-transparent' : 'btn-tactile border-hairline text-primary'}`}
                     >
-                      {isCurrent ? 'Selecionada: ' : 'Escolher: '}{voice.label} · {voice.engine} · rev {voice.voice_revision}
+                      {isCurrent ? 'Selecionada' : 'Escolher'} · {voice.label}
                     </button>
                   );
                 })}
               </div>
             )}
             {voices && voices.voices.length === 0 && card.voice_profile_id && (
-              <button type="button" disabled={busy || voiceBusy || version === null} onClick={useDefaultVoice} className="px-3 py-2 rounded-xl btn-tactile text-secondary text-xs font-semibold disabled:opacity-50">Usar narração padrão PT-BR (sem perfil de voz)</button>
+              <button type="button" disabled={busy || voiceBusy || version === null} onClick={useDefaultVoice} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-secondary text-sm font-semibold disabled:opacity-50">Usar a voz padrão</button>
             )}
           </section>
         )}
 
-        {/* Foto + artes (Feed 1080×1440 e Stories 1080×1920 com margem segura de 150 px) */}
+        {/* Foto + artes: rótulos humanos; medidas técnicas só em "Detalhes técnicos" */}
         {card && (
           <section className="p-4 rounded-xl bg-surface border border-hairline space-y-3 text-primary">
             <h2 className="text-xs font-semibold text-accent-wine uppercase tracking-wider">Foto e artes da homenagem</h2>
             <div className="flex flex-wrap items-center gap-3">
               <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onPhotoSelected} aria-label="Anexar foto do ente querido" />
-              <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-2 px-3 py-2 rounded-xl btn-tactile text-primary text-xs font-semibold"><ImagePlus className="w-4 h-4 text-accent-wine" />Anexar foto</button>
+              <button type="button" onClick={() => fileInputRef.current?.click()} className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-primary text-sm font-semibold"><ImagePlus className="w-4 h-4 text-accent-wine" />Anexar foto</button>
               {attachedPhoto && (
-                <span className="flex items-center gap-2 text-xs text-secondary">
-                  <img src={attachedPhoto} alt="Foto anexada" className="w-10 h-10 rounded-lg object-cover border border-hairline" />
+                <span className="flex items-center gap-2 text-[13px] text-secondary">
+                  <img src={attachedPhoto} alt="Foto anexada" className="w-11 h-11 rounded-full object-cover border border-hairline" />
                   Foto anexada
-                  <button type="button" onClick={() => setAttachedPhoto(null)} className="p-1 rounded-lg btn-tactile" aria-label="Remover foto"><X className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => setAttachedPhoto(null)} className="w-11 h-11 flex items-center justify-center rounded-xl btn-tactile" aria-label="Remover foto"><X className="w-4 h-4" /></button>
                 </span>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={artBusy} onClick={() => generateArt('3:4')} className="px-3 py-2 rounded-xl btn-tactile-white text-xs font-semibold disabled:opacity-50">Gerar arte Feed 1080×1440</button>
-              <button type="button" disabled={artBusy} onClick={() => generateArt('9:16')} className="px-3 py-2 rounded-xl btn-tactile-white text-xs font-semibold disabled:opacity-50">Gerar arte Stories 1080×1920 (margem 150 px)</button>
+              <button type="button" disabled={artBusy} onClick={() => generateArt('3:4')} className="min-h-11 px-4 py-2 rounded-xl btn-tactile-white text-sm font-semibold disabled:opacity-50">Gerar arte para o Feed</button>
+              <button type="button" disabled={artBusy} onClick={() => generateArt('9:16')} className="min-h-11 px-4 py-2 rounded-xl btn-tactile-white text-sm font-semibold disabled:opacity-50">Gerar arte para os Stories</button>
             </div>
             {artError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{artError}</p>}
             {(artFeed || artStory) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 {artFeed && (
                   <div className="space-y-2">
-                    <img src={artFeed} alt="Arte Feed 1080×1440" className="w-full rounded-lg border border-hairline" />
-                    <button type="button" onClick={() => downloadArt(artFeed, `memorial-${(card.nome || 'homenagem').toLowerCase().replace(/\s+/g, '-')}-feed-1080x1440.png`)} className="w-full flex items-center justify-center gap-2 py-2 rounded-xl btn-tactile text-xs font-bold"><Download className="w-3.5 h-3.5 text-accent-wine" />Baixar Feed (1080×1440 PNG)</button>
+                    <img src={artFeed} alt="Arte para o Feed" className="w-full rounded-lg border border-hairline" />
+                    <button type="button" onClick={() => downloadArt(artFeed, `memorial-${asciiFilename(card.nome, 'homenagem')}-feed.png`)} className="w-full min-h-11 flex items-center justify-center gap-2 py-2 rounded-xl btn-tactile text-sm font-bold"><Download className="w-4 h-4 text-accent-wine" />Baixar arte do Feed</button>
                   </div>
                 )}
                 {artStory && (
                   <div className="space-y-2">
-                    <img src={artStory} alt="Arte Stories 1080×1920" className="w-full rounded-lg border border-hairline" />
-                    <button type="button" onClick={() => downloadArt(artStory, `memorial-${(card.nome || 'homenagem').toLowerCase().replace(/\s+/g, '-')}-stories-1080x1920.png`)} className="w-full flex items-center justify-center gap-2 py-2 rounded-xl btn-tactile text-xs font-bold"><Download className="w-3.5 h-3.5 text-accent-wine" />Baixar Stories (1080×1920 PNG)</button>
+                    <img src={artStory} alt="Arte para os Stories" className="w-full rounded-lg border border-hairline" />
+                    <button type="button" onClick={() => downloadArt(artStory, `memorial-${asciiFilename(card.nome, 'homenagem')}-stories.png`)} className="w-full min-h-11 flex items-center justify-center gap-2 py-2 rounded-xl btn-tactile text-sm font-bold"><Download className="w-4 h-4 text-accent-wine" />Baixar arte dos Stories</button>
                   </div>
                 )}
               </div>
@@ -691,35 +840,46 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </section>
         )}
 
-        {/* Geração / job real */}
+        {/* Áudio: frase humana; métricas de engenharia escondidas em "Detalhes técnicos" (P1-2) */}
         {job && (
           <div className="p-4 rounded-xl bg-surface border border-hairline text-primary space-y-2">
-            <p className="text-sm font-semibold">{job.statusLabel}</p>
-            <p className="text-xs text-secondary">
-              Job {job.jobId.slice(0, 18)}… · {formatDuration(job.durationSeconds)}
-              {job.engineUsed ? ` · motor ${job.engineUsed}` : ''}
-              {job.duckMeasuredDb !== null ? ` · duck ${job.duckMeasuredDb} dB` : ''}
-              {job.lufs !== null ? ` · LUFS ${job.lufs}` : ''}
+            <p className="text-sm font-semibold">
+              {job.status === 'done' ? 'Sua homenagem está pronta' : job.status === 'failed' ? 'Não conseguimos gerar o áudio' : 'Preparando sua homenagem…'}
             </p>
-            {job.error && <p className="text-sm text-red-700 dark:text-red-400">Erro do serviço: {job.error}</p>}
+            <p className="text-[13px] text-secondary">
+              {job.status === 'done' && job.durationSeconds ? `Duração: ${formatDuration(job.durationSeconds)}` : 'Leva cerca de 1 minuto. Pode continuar por aqui.'}
+            </p>
+            {job.error && <p className="text-sm text-red-700 dark:text-red-400">Não foi possível gerar agora. Tente novamente em instantes.</p>}
             <div className="flex flex-wrap gap-2 pt-1">
-              <button type="button" disabled={busy} onClick={checkJob} className="flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-xs font-semibold disabled:opacity-50"><RefreshCw className="w-3.5 h-3.5" />Consultar andamento</button>
-              {autoPoll ? (
-                <button type="button" onClick={() => setAutoPoll(false)} className="px-4 py-2 rounded-xl btn-tactile text-xs font-semibold">Parar acompanhamento ({pollAttempts}/{POLL_MAX_ATTEMPTS})</button>
-              ) : (
-                <button type="button" disabled={job.status === 'done' || job.status === 'failed'} onClick={() => { setPollAttempts(0); setAutoPoll(true); }} className="px-4 py-2 rounded-xl btn-tactile text-xs font-semibold disabled:opacity-50">Acompanhar automaticamente (5 s)</button>
+              {audioUrl && (
+                <button type="button" onClick={togglePlay} className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile-white text-sm font-bold">
+                  {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}{playing ? 'Pausar' : 'Ouvir'}
+                </button>
+              )}
+              {audioUrl && (
+                <button type="button" onClick={downloadAudio} className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-sm font-semibold"><Download className="w-4 h-4 text-accent-wine" />Baixar</button>
+              )}
+              {!autoPoll && job.status !== 'done' && job.status !== 'failed' && (
+                <button type="button" disabled={busy} onClick={() => { setPollAttempts(0); setAutoPoll(true); }} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-sm font-semibold disabled:opacity-50">Verificar novamente</button>
+              )}
+              {autoPoll && (
+                <button type="button" onClick={() => setAutoPoll(false)} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-sm font-semibold">Parar de acompanhar</button>
               )}
             </div>
-            {audioBusy && <p className="text-xs text-secondary flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Baixando o áudio autenticado…</p>}
+            {audioBusy && <p className="text-[13px] text-secondary flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Carregando o áudio…</p>}
             {audioError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{audioError}</p>}
-            {audioUrl && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button type="button" onClick={togglePlay} className="flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile-white text-xs font-bold">
-                  {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}{playing ? 'Pausar' : 'Ouvir vinheta'}
-                </button>
-                <button type="button" onClick={downloadAudio} className="flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-xs font-semibold"><Download className="w-3.5 h-3.5 text-accent-wine" />Baixar áudio</button>
+            <details className="pt-1">
+              <summary className="min-h-11 flex items-center cursor-pointer text-[13px] text-secondary">Detalhes técnicos</summary>
+              <div className="pt-2 space-y-1 text-[13px] text-secondary break-all">
+                <p>Identificador: {job.jobId}</p>
+                <p>Duração informada: {formatDuration(job.durationSeconds)}</p>
+                {job.engineUsed && <p>Motor de voz: {job.engineUsed}</p>}
+                {job.duckMeasuredDb !== null && <p>Abaixamento da trilha (duck): {job.duckMeasuredDb} dB</p>}
+                {job.lufs !== null && <p>Volume médio (LUFS): {job.lufs}</p>}
+                <p>Consultas de acompanhamento: {pollAttempts} de {POLL_MAX_ATTEMPTS} (a cada {POLL_INTERVAL_MS / 1000} s)</p>
+                <button type="button" disabled={busy} onClick={checkJob} className="min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-sm font-semibold disabled:opacity-50"><RefreshCw className="w-4 h-4" />Consultar agora</button>
               </div>
-            )}
+            </details>
           </div>
         )}
 
@@ -748,18 +908,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       )}
 
       <form onSubmit={event => { event.preventDefault(); send(); }} className="w-full px-4 sm:px-8 py-3.5 bg-surface/85 border-t border-hairline backdrop-blur-xl">
-        <div className="flex items-center gap-3 max-w-4xl mx-auto rounded-full bg-surface-elevated border border-hairline px-3 py-1.5 shadow-sm">
-          <input value={input} onChange={event => setInput(event.target.value)} placeholder="Escreva sua mensagem..." aria-label="Mensagem" className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-primary placeholder:text-muted text-base" />
+        <div className="flex items-center gap-2 max-w-4xl mx-auto rounded-full bg-surface-elevated border border-hairline px-3 py-1.5 shadow-sm">
+          <input value={input} onChange={event => setInput(event.target.value)} placeholder="Escreva sua mensagem..." aria-label="Mensagem" className="flex-1 min-w-0 bg-transparent border-none focus:outline-none text-primary placeholder:text-muted text-base py-2" />
           <button
             type="button"
             onClick={toggleDictation}
             aria-label={dictating ? 'Parar ditado por voz' : 'Ativar ditado por voz'}
             title="Ditado por voz (transcreve em texto; não grava nem envia áudio)"
-            className={`w-10 h-10 flex items-center justify-center rounded-full btn-tactile shrink-0 ${dictating ? 'btn-tactile-white' : 'text-secondary'}`}
+            className={`w-11 h-11 flex items-center justify-center rounded-full btn-tactile shrink-0 ${dictating ? 'btn-tactile-white' : 'text-secondary'}`}
           >
-            {dictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            {dictating ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
           </button>
-          <button type="button" onClick={onOpenPix} className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-surface border border-hairline text-accent-wine text-xs font-bold"><Heart className="w-3.5 h-3.5" />Doe Pix</button>
           <button type="submit" disabled={busy || !input.trim()} aria-label="Enviar mensagem" className="w-11 h-11 flex items-center justify-center rounded-full btn-tactile-white shrink-0 disabled:opacity-50"><Send className="w-5 h-5" /></button>
         </div>
         {dictation.phase !== 'idle' && dictation.phase !== 'listening' && dictation.phase !== 'requesting' && (
@@ -772,7 +931,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         imageSrc={rawPhoto ?? ''}
         onClose={() => setRawPhoto(null)}
         onConfirm={(cropped: string) => { setAttachedPhoto(cropped); setRawPhoto(null); }}
-        aspectRatio={3 / 4}
+        aspectRatio={1}
         title="Ajustar foto do memorial"
       />
     </div>

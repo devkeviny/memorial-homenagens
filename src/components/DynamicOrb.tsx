@@ -22,7 +22,7 @@ export const DynamicOrb: React.FC<DynamicOrbProps> = ({ stage }) => {
         <span className="text-xs sm:text-sm font-semibold text-primary tracking-tight">
           {stage}
         </span>
-        <span className="text-[10px] text-muted">
+        <span className="text-[13px] text-muted">
           Processamento da Homenagem Solene
         </span>
       </div>

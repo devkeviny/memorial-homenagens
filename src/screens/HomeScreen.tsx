@@ -10,7 +10,7 @@ interface HomeScreenProps {
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, onOpenPix }) => {
   return (
-    <div className="flex-1 flex flex-col justify-between w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 py-4 sm:py-6 lg:py-8 font-sans md:h-screen md:max-h-screen md:overflow-hidden overflow-y-auto scrollbar-none">
+    <div className="flex-1 flex flex-col justify-between w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 pt-4 sm:pt-6 lg:pt-8 pb-[88px] sm:pb-[96px] lg:pb-8 font-sans md:h-screen md:max-h-screen md:overflow-hidden overflow-y-auto scrollbar-none">
       {/* 50/50 Large Bento Cards Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 lg:gap-8 flex-1 items-stretch my-auto">
         {/* Bento Card 1: Criar Vinheta em Áudio */}
@@ -57,7 +57,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, onOpenPix })
                 e.stopPropagation();
                 onNavigate('chat');
               }}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans cursor-pointer"
+              className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-xl text-[13px] sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans cursor-pointer"
             >
               <span>Criar Vinheta</span>
               <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
@@ -109,7 +109,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, onOpenPix })
                 e.stopPropagation();
                 onNavigate('artes-submenu');
               }}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans cursor-pointer"
+              className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-xl text-[13px] sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans cursor-pointer"
             >
               <span>Criar Postagens</span>
               <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
@@ -122,12 +122,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onNavigate, onOpenPix })
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-surface border border-hairline text-xs text-secondary mt-3 sm:mt-4 card-tactile font-sans">
         <div className="flex items-center gap-2 font-medium">
           <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>Privacidade total: seus dados e homenagens ficam salvos no seu próprio navegador.</span>
+          <span>Seus dados e o áudio ficam guardados por 7 dias e depois são apagados. Nada é vendido a terceiros.</span>
         </div>
 
         <button
           onClick={onOpenPix}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors font-sans"
+          className="min-h-11 flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] font-semibold text-secondary hover:text-primary btn-tactile transition-colors font-sans"
         >
           <Heart className="w-3.5 h-3.5 text-accent-wine" />
           <span>Apoiar Projeto</span>

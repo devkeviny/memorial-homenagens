@@ -153,45 +153,48 @@ export function errorCode(error: unknown): string | null {
   return typeof code === 'string' && code ? code : null;
 }
 
-/** Mensagens honestas por código de erro do memorial-api. */
+/**
+ * Mensagens honestas por código de erro — em linguagem de gente: nada de
+ * "servidor", "catálogo", "card" ou nome de rota na cara do visitante.
+ */
 export function describeError(error: unknown): string {
   const code = errorCode(error);
   const raw = error instanceof Error ? error.message : '';
   if (code) {
     switch (code) {
       case 'version_conflict':
-        return 'Os dados mudaram no servidor desde que você abriu o card. Recarregue os dados antes de salvar de novo.';
+        return 'Atualizamos seus dados com o que acabou de ser confirmado. Confira o resumo e confirme de novo.';
       case 'invalid_session':
-        return 'Sua sessão expirou. Recarregue a página para começar outra conversa.';
+        return 'Seu atendimento expirou. Recarregue a página para começar outro.';
       case 'confirmation_required':
       case 'receipt_invalid':
         return 'A confirmação não está mais válida. Revise os dados e confirme novamente.';
       case 'incomplete_data':
-        return 'O servidor ainda não considera os dados completos. Revise o card e escolha a voz aprovada antes de confirmar.';
+        return 'Ainda falta alguma informação para gerar o áudio. Revise os dados e escolha a voz antes de confirmar.';
       case 'stale_version':
-        return 'Os dados mudaram no servidor. Recarregue os dados antes de continuar.';
+        return 'Atualizamos seus dados. Confira o resumo e confirme de novo.';
       case 'stale_confirmation':
-        return 'A voz selecionada mudou no catálogo depois da confirmação. Gere um novo card e confirme novamente.';
+        return 'A voz escolhida mudou desde a confirmação. Vamos mostrar seus dados de novo — confira e confirme outra vez.';
       case 'invalid_data':
-        return raw || 'Dados inválidos. Revise o card antes de continuar.';
+        return raw || 'Algum dado não foi aceito. Revise o resumo antes de continuar.';
       case 'atendimento_unavailable':
         return 'O atendimento está indisponível agora. Tente novamente em instantes.';
       case 'audio_unavailable':
       case 'music_unavailable':
-        return 'O serviço de áudio está indisponível agora. Tente novamente em instantes.';
+        return 'Não conseguimos preparar o áudio agora. Tente novamente em instantes.';
       case 'artifact_not_found':
       case 'invalid_artifact_url':
-        return 'O áudio não está mais disponível neste servidor.';
+        return 'Este áudio não está mais disponível.';
       case 'forbidden':
-        return 'Este conteúdo não pertence à sua sessão.';
+        return 'Este conteúdo não pertence ao seu atendimento.';
       case 'job_not_found':
-        return 'Não encontramos essa geração.';
+        return 'Não encontramos esse áudio.';
       default:
-        return raw || 'Serviço indisponível. Tente novamente.';
+        return raw || 'Algo deu errado. Tente novamente.';
     }
   }
   if (raw) return raw;
-  return 'Serviço indisponível. Tente novamente.';
+  return 'Algo deu errado. Tente novamente.';
 }
 
 /** Formata duração real (segundos) para exibição; null quando desconhecida. */

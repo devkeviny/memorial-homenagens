@@ -51,7 +51,9 @@ test('catálogo vazio => modo PT-BR padrão declarado pelo servidor', () => {
 test('catálogo só com voz não aprovada => bloqueado (fail-closed)', () => {
   const mode = voiceSelectionState(catalog([omni]), card());
   assert.equal(mode.kind, 'blocked');
-  assert.match(mode.reason, /aprovada \(Fish\)/);
+  assert.match(mode.reason, /não é possível confirmar/i);
+  // O motivo nunca expõe jargão ("homologada", "Fish", "catálogo") ao visitante.
+  assert.equal(/homologad|Fish|catálogo/i.test(mode.reason), false);
   assert.equal(canConfirmVoice(mode), false);
 });
 

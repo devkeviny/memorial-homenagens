@@ -15,12 +15,14 @@ import {
 import { ScreenId, HistoryItem } from '../types';
 import BlurText from '../components/BlurText/BlurText';
 import { ImageTouchModal } from '../components/ImageTouchModal';
+import { MemorialApi } from '../lib/memorialApi';
+import { hydrateSession } from '../lib/chatState';
+import { artesPrefill, asciiFilename } from '../lib/ux';
 import {
   SOLEMN_TEMPLATES,
   TemplateItem,
   renderSolemnArtAsync
 } from '../utils/canvasHelper';
-import { saveHomenagem } from '../lib/supabase';
 
 interface TemplatesArtesScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -38,19 +40,40 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<TemplateItem>(SOLEMN_TEMPLATES[0]);
   const [formatFilter, setFormatFilter] = useState<'todos' | '3:4' | '9:16'>('todos');
 
-  // Form Fields
-  const [nome, setNome] = useState('João da Silva');
-  const [datas, setDatas] = useState('* 15/04/1954  † 20/11/2026');
-  const [mensagem, setMensagem] = useState(
-    'Combati o bom combate, acabei a carreira, guardei a fé. Sua memória viverá eternamente em nossos corações com infinito amor e saudade.'
-  );
-  const [cerimonia, setCerimonia] = useState('Velório Municipal • Sala 02 — Sepultamento às 16h');
+  // Form Fields — começam vazios (nada de nome/data inventados na arte)
+  const [nome, setNome] = useState('');
+  const [datas, setDatas] = useState('');
+  const [mensagem, setMensagem] = useState('');
+  const [cerimonia, setCerimonia] = useState('');
+  const [prefilled, setPrefilled] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [rawPhotoToCrop, setRawPhotoToCrop] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Preenche os campos com os dados que o visitante já contou no atendimento (P1-7).
+  useEffect(() => {
+    let cancelled = false;
+    const api = new MemorialApi();
+    if (!api.hasSession()) return;
+    void (async () => {
+      try {
+        const state = await api.getState();
+        if (cancelled) return;
+        const card = hydrateSession(state).card;
+        if (!card) return;
+        const prefill = artesPrefill(card);
+        setNome(previous => previous || prefill.nome);
+        setDatas(previous => previous || prefill.datas);
+        setMensagem(previous => previous || prefill.mensagem);
+        setCerimonia(previous => previous || prefill.cerimonia);
+        setPrefilled(true);
+      } catch { /* sem atendimento aberto: o visitante digita os dados */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // Sync hash changes with viewMode for robust browser back/forward navigation
   useEffect(() => {
@@ -119,34 +142,9 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
       });
 
       const link = document.createElement('a');
-      link.download = `homenagem-${selectedTemplate.id}-${Date.now()}.png`;
+      link.download = `homenagem-${asciiFilename(nome, 'arte')}-${selectedTemplate.ratio === '9:16' ? 'stories' : 'feed'}.png`;
       link.href = dataUrl;
       link.click();
-
-      // Save to Supabase and memorial_historico
-      try {
-        const histItem: HistoryItem = {
-          id: 'arte-' + Date.now(),
-          type: 'post-duplo',
-          name: nome || 'Homenagem Póstuma',
-          dateStr: new Date().toLocaleDateString('pt-BR'),
-          timestamp: Date.now(),
-          previewUrl: dataUrl,
-          artRatio34Url: selectedTemplate.ratio === '3:4' ? dataUrl : undefined,
-          artRatio916Url: selectedTemplate.ratio === '9:16' ? dataUrl : undefined,
-          details: {
-            nascimento: datas,
-            mensagem: mensagem,
-            velorio: cerimonia,
-            sepultamento: cerimonia
-          }
-        };
-        saveHomenagem(histItem).catch((e) => {
-          console.warn('Erro ao salvar no Supabase/localStorage:', e);
-        });
-      } catch (e) {
-        console.warn('Erro ao salvar no histórico:', e);
-      }
 
       setIsGenerating(false);
       setDownloadSuccess(true);
@@ -163,12 +161,12 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   });
 
   return (
-    <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-6 sm:pb-10 animate-fadeIn font-sans">
+    <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn font-sans">
       {/* Touch Modal for Image Cropping */}
       <ImageTouchModal
         isOpen={Boolean(rawPhotoToCrop)}
         imageSrc={rawPhotoToCrop || ''}
-        aspectRatio={selectedTemplate.ratio === '9:16' ? 9 / 16 : 3 / 4}
+        aspectRatio={1}
         onConfirm={(cropped) => {
           setPhotoUrl(cropped);
           setRawPhotoToCrop(null);
@@ -222,7 +220,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
 
           {/* Header (Clean, Big title with BlurText + subtle subtitle) */}
           <div className="text-center mb-4 sm:mb-8">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-elevated border border-hairline text-secondary text-[11px] sm:text-xs font-semibold mb-2 shadow-sm font-sans">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-elevated border border-hairline text-secondary text-[13px] sm:text-xs font-semibold mb-2 shadow-sm font-sans">
               <Layers className="w-3 h-3 text-accent-wine" />
               <span>Modelos Solenes Oficiais</span>
             </div>
@@ -403,7 +401,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => handleGoToCustomize()}
-                  className="btn-tactile-white font-bold px-6 sm:px-8 py-3 rounded-full shadow-md flex items-center gap-2 text-sm sm:base cursor-pointer font-sans"
+                  className="min-h-11 btn-tactile-white font-bold px-6 sm:px-8 py-3 rounded-full shadow-md flex items-center gap-2 text-sm sm:text-base cursor-pointer font-sans"
                 >
                   <span>Avançar para Personalizar</span>
                   <ArrowRight className="w-4 h-4 stroke-[2.5]" />
@@ -500,7 +498,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                         </button>
                       )}
                     </div>
-                    <span className="text-[11px] text-muted font-sans">
+                    <span className="text-[13px] text-muted font-sans">
                       Formatos aceitos: JPG, PNG, WebP
                     </span>
                   </div>
@@ -513,6 +511,12 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                   2. Dados da Homenagem
                 </label>
 
+                {prefilled && (
+                  <p role="status" className="p-3 rounded-xl bg-surface-elevated border border-hairline text-[13px] text-secondary font-sans">
+                    Preenchemos com os dados que você já contou no atendimento. Pode editar à vontade aqui.
+                  </p>
+                )}
+
                 <div>
                   <label className="block text-xs font-semibold text-secondary mb-1 font-sans">
                     Nome Completo
@@ -521,7 +525,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                     type="text"
                     value={nome}
                     onChange={(e) => setNome(e.target.value)}
-                    placeholder="Ex: João da Silva"
+                    placeholder="Nome de quem será homenageado"
                     className="w-full px-4 py-2.5 rounded-xl bg-surface-elevated border border-hairline text-primary placeholder:text-muted text-base focus:border-accent-wine focus:outline-none transition-colors font-sans"
                   />
                 </div>
@@ -544,7 +548,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                     <label className="block text-xs font-semibold text-secondary font-sans">
                       Mensagem de Conforto
                     </label>
-                    <span className="text-[10px] text-muted font-sans">Sugestões rápidas abaixo</span>
+                    <span className="text-[13px] text-muted font-sans">Sugestões rápidas abaixo</span>
                   </div>
                   <textarea
                     rows={3}
@@ -562,7 +566,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           'Combati o bom combate, acabei a carreira, guardei a fé. Sua memória viverá eternamente em nossos corações.'
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[11px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[13px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
                     >
                       "Combati o bom combate..."
                     </button>
@@ -573,7 +577,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           'Aqueles que amamos nunca morrem, apenas partem antes de nós. O amor é infinito.'
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[11px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[13px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
                     >
                       "Aqueles que amamos..."
                     </button>
@@ -584,7 +588,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           'Sua presença continuará guiando nossos passos. Descanse na paz eterna do Senhor.'
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[11px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-surface-elevated border border-hairline text-[13px] text-secondary hover:text-primary transition-colors font-sans cursor-pointer"
                     >
                       "Descanse na paz eterna..."
                     </button>
@@ -639,7 +643,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                 <div className="p-4 rounded-xl bg-surface-elevated border border-hairline text-emerald-600 dark:text-emerald-400 text-xs sm:text-sm flex items-center gap-2.5 animate-fadeIn font-sans">
                   <CheckCircle2 className="w-5 h-5 flex-shrink-0" />
                   <span>
-                    Arte baixada com sucesso e arquivada em <b>Meu Histórico</b>.
+                    Arte baixada com sucesso.
                   </span>
                 </div>
               )}
@@ -653,7 +657,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                     <Eye className="w-3.5 h-3.5 text-accent-wine" />
                     <span>Prévia em Tempo Real</span>
                   </span>
-                  <span className="text-[11px] font-mono text-muted">
+                  <span className="text-[13px] font-mono text-muted">
                     {selectedTemplate.tag} ({selectedTemplate.ratio === '9:16' ? '1080x1920' : '1080x1440'})
                   </span>
                 </div>

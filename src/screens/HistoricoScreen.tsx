@@ -4,6 +4,7 @@ import { Radio, Trash2, Download, Play, Pause, ArrowLeft, RefreshCw, Loader2, Al
 import { ScreenId } from '../types';
 import { MemorialApi } from '../lib/memorialApi';
 import { formatDuration, jobView, describeError, JobView } from '../lib/chatState';
+import { asciiFilename } from '../lib/ux';
 
 interface HistoricoScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -119,12 +120,12 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         setRows(cached.rows);
         setSource('cache');
         setCachedAt(cached.cachedAt);
-        setError(`Não foi possível falar com o servidor (${describeError(err)}). Mostrando o cache local deste navegador.`);
+        setError(`Não conseguimos buscar suas homenagens agora. Mostrando a cópia guardada neste aparelho.`);
       } else {
         setRows([]);
         setSource(null);
         setCachedAt(null);
-        setError(`${describeError(err)} Não há cache local para mostrar.`);
+        setError(`${describeError(err)} Não há cópia guardada neste aparelho para mostrar.`);
       }
     } finally {
       setIsLoading(false);
@@ -184,21 +185,21 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
     const extension = cached.bytes.type.includes('mpeg') ? 'mp3' : 'wav';
     const anchor = document.createElement('a');
     anchor.href = cached.url;
-    anchor.download = `vinheta-${(row.name || 'memorial').toLowerCase().replace(/\s+/g, '-')}-${row.jobId.slice(0, 8)}.${extension}`;
+    anchor.download = `homenagem-${asciiFilename(row.name || 'memorial')}-${row.jobId.slice(0, 8)}.${extension}`;
     document.body.appendChild(anchor);
     anchor.click();
     document.body.removeChild(anchor);
   };
 
   const handleClearCache = () => {
-    if (!window.confirm('Limpar o cache local deste navegador? O histórico do servidor não é apagado.')) return;
+    if (!window.confirm('Limpar a cópia guardada neste aparelho? Suas homenagens continuam guardadas por 7 dias.')) return;
     clearCache();
     if (source === 'cache') { setRows([]); setSource(null); setCachedAt(null); }
   };
 
   const badge = useMemo(() => {
-    if (source === 'server') return { label: 'Histórico do servidor', tone: 'text-secondary' };
-    if (source === 'cache') return { label: 'Cache local (não é o servidor)', tone: 'text-red-700 dark:text-red-400' };
+    if (source === 'server') return { label: 'Minhas homenagens', tone: 'text-secondary' };
+    if (source === 'cache') return { label: 'Cópia guardada neste aparelho', tone: 'text-red-700 dark:text-red-400' };
     return { label: 'Sem dados', tone: 'text-secondary' };
   }, [source]);
 
@@ -220,13 +221,13 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-elevated border border-hairline text-secondary font-sans">
               {rows.length} {rows.length === 1 ? 'geração' : 'gerações'}
             </span>
-            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
+            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
               <DbIcon className="w-3 h-3" />
               <span>{badge.label}</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
-            Gerações reais da sua sessão no memorial-api. Nada é simulado; se o servidor não responder, o cache local aparece rotulado.
+            Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente. Se não conseguirmos buscá-las agora, mostramos a cópia guardada neste aparelho.
           </p>
         </div>
 
@@ -235,7 +236,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             onClick={() => void loadFromServer(true)}
             disabled={isRefreshing}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
-            title="Consultar o histórico no servidor"
+            title="Buscar minhas homenagens"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? 'Consultando...' : 'Atualizar'}</span>
@@ -245,7 +246,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-red-600 dark:hover:text-red-400 btn-tactile transition-colors cursor-pointer font-sans"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Limpar cache local</span>
+            <span>Limpar cópia local</span>
           </button>
         </div>
       </div>
@@ -254,7 +255,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         <div role="alert" className="mb-4 p-3.5 rounded-xl border border-amber-300 bg-surface text-xs text-secondary flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
           <span>
-            Cache local salvo em <strong className="text-primary">{formatCachedAt(cachedAt)}</strong> — pode estar desatualizado e não substitui o histórico do servidor.
+            Cópia guardada neste aparelho em <strong className="text-primary">{formatCachedAt(cachedAt)}</strong> — pode estar desatualizada.
           </span>
         </div>
       )}
@@ -274,7 +275,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
           </div>
           <h2 className="text-xl font-bold text-primary mb-2 font-sans">Nenhuma homenagem gerada ainda</h2>
           <p className="text-xs sm:text-sm text-secondary max-w-md mb-6 leading-relaxed font-sans">
-            Quando a vinheta for gerada no atendimento, ela aparece aqui com o status real e o áudio guardado no servidor.
+            Quando a homenagem for gerada no atendimento, ela aparece aqui com o áudio para ouvir e baixar.
           </p>
           <button
             onClick={() => onNavigate('chat')}
@@ -303,51 +304,57 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                     </div>
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[11px] font-bold tracking-wide uppercase text-accent-wine font-sans">Vinheta</span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-surface-elevated border border-hairline text-secondary">
+                        <span className="text-[13px] font-bold tracking-wide uppercase text-accent-wine font-sans">Homenagem em áudio</span>
+                        <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-secondary">
                           {row.adjustmentOf ? 'Ajuste de outra geração' : 'Geração original'}
                         </span>
                         {source === 'cache' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cache local</span>
+                          <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cópia local</span>
                         )}
                       </div>
                       <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.name}</h3>
-                      <p className="text-[11px] text-muted font-mono">job {row.jobId}</p>
+                      <p className="text-[13px] text-muted break-all">Homenagem em áudio</p>
                     </div>
                   </div>
                   <div className="text-xs text-secondary font-sans text-right">
                     <p className={`font-semibold ${STATUS_TONE[row.status] ?? 'text-primary'}`}>{row.statusLabel}</p>
                     <p>{formatDuration(row.durationSeconds)}</p>
-                    {row.engineUsed && <p>motor: {row.engineUsed}</p>}
+                    {row.durationSeconds !== null && <p>{formatDuration(row.durationSeconds)}</p>}
                   </div>
                 </div>
 
                 {row.error && <p className="text-xs text-red-700 dark:text-red-400">Erro do serviço: {row.error}</p>}
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
-                  {row.duckMeasuredDb !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">duck {row.duckMeasuredDb} dB</span>}
-                  {row.lufs !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">LUFS {row.lufs}</span>}
-                  {row.durationSeconds !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">{formatDuration(row.durationSeconds)}</span>}
+                  <details className="w-full">
+                    <summary className="min-h-11 flex items-center cursor-pointer text-[13px] text-secondary">Detalhes técnicos</summary>
+                    <div className="flex flex-wrap items-center gap-2 pt-2 text-[13px] text-secondary">
+                      <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline break-all">Identificador: {row.jobId}</span>
+                      {row.engineUsed && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">Motor de voz: {row.engineUsed}</span>}
+                      {row.duckMeasuredDb !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">Abaixamento da trilha: {row.duckMeasuredDb} dB</span>}
+                      {row.lufs !== null && <span className="px-2.5 py-1 rounded-full bg-surface-elevated border border-hairline">Volume médio (LUFS): {row.lufs}</span>}
+                    </div>
+                  </details>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     onClick={() => void togglePlay(row)}
                     disabled={!hasAudio || audioBusyId === row.jobId}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl btn-tactile-white text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer font-sans disabled:opacity-50"
+                    className="min-h-11 flex items-center gap-2 px-5 py-2.5 rounded-xl btn-tactile-white text-sm font-bold transition-all shadow-sm active:scale-95 cursor-pointer font-sans disabled:opacity-50"
                   >
                     {audioBusyId === row.jobId ? <Loader2 className="w-4 h-4 animate-spin" /> : isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                    <span>{isPlaying ? 'Pausar' : 'Ouvir vinheta'}</span>
+                    <span>{isPlaying ? 'Pausar' : 'Ouvir'}</span>
                   </button>
                   <button
                     onClick={() => void download(row)}
                     disabled={!hasAudio}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-tactile text-primary text-xs font-semibold transition-all cursor-pointer font-sans disabled:opacity-50"
+                    className="min-h-11 flex items-center gap-2 px-4 py-2.5 rounded-xl btn-tactile text-primary text-sm font-semibold transition-all cursor-pointer font-sans disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5 text-accent-wine" />
-                    <span>Baixar áudio</span>
+                    <span>Baixar</span>
                   </button>
-                  {!hasAudio && <span className="text-xs text-secondary font-sans">Áudio não disponível neste job (status {row.status}).</span>}
+                  {!hasAudio && <span className="text-[13px] text-secondary font-sans">O áudio ainda não está disponível para esta homenagem.</span>}
                 </div>
               </motion.div>
             );

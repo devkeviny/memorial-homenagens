@@ -27,7 +27,6 @@ export type HomenagemInsert = Omit<HomenagemRow, 'id' | 'created_at'> & {
 
 export interface HistoryItem {
   id: string;
-  supabaseId?: string;
   type: 'vinheta' | 'post-duplo' | 'foto-perfil';
   name: string;
   dateStr: string; // ISO or formatted
@@ -48,7 +47,7 @@ export interface HistoryItem {
     local?: string;
     horario?: string;
   };
-  source?: 'supabase' | 'local' | 'localStorage' | 'merged';
+  source?: 'local' | 'localStorage';
 }
 
 export type ScreenId = 'home' | 'artes-submenu' | 'templates-artes' | 'chat' | 'editor-perfil' | 'historico' | 'sobre' | 'privacidade';

@@ -3,10 +3,48 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash, createHmac } from 'node:crypto';
 
-import { AudioServiceJobAdapter, requestDigest } from '../src/adapters/audioServiceJob.js';
+import { AudioServiceJobAdapter, isTestFixtureTrack, requestDigest } from '../src/adapters/audioServiceJob.js';
 import { ApiError, canonicalJson, type CardData, type MemorialJob } from '../src/types.js';
 
 const CONFIRMATION_KEY = 'chave-de-recibos-com-mais-de-32-caracteres';
+
+/** P0-4: faixa de teste do acervo nunca pode chegar ao visitante. */
+test('P0-4 catálogo: fixture de teste fica de fora do listCatalog', async (t) => {
+  const gateway = await mockGateway((path) => {
+    if (path === '/v1/vinheta/catalog') {
+      return {
+        status: 200,
+        json: {
+          tracks: [
+            { id: 'piano-prova-frente-c-e208ef45', title: 'Piano Prova Frente C', artist: 'Acervo Teste', duration_s: 44 },
+            { id: 'piano_suave_solene', title: 'Piano Suave Solene', artist: 'Acervo Memorial', duration_s: 24, chorus: { start_s: 12, end_s: 20, confidence: 0.8 } },
+            { id: 'cordas_serenas', title: 'Cordas Serenas', artist: 'Acervo Memorial', duration_s: 24 },
+          ],
+        },
+      };
+    }
+    return { status: 502, json: {} };
+  });
+  t.after(() => gateway.close());
+
+  const adapter = new AudioServiceJobAdapter({
+    baseUrl: gateway.url,
+    apiKey: 'chave-de-api-de-teste-com-32-caracteres',
+    confirmationKey: CONFIRMATION_KEY,
+  });
+  const catalog = await adapter.listCatalog();
+  assert.deepEqual(catalog.map((track) => track.id), ['piano_suave_solene', 'cordas_serenas']);
+  assert.equal(catalog.some((track) => /teste|prova/i.test(`${track.title} ${track.artist ?? ''}`)), false);
+
+  // O detector cobre as variações do que apareceu na auditoria.
+  assert.equal(isTestFixtureTrack({ id: 'piano-prova-frente-c-e208ef45', title: 'Piano Prova Frente C', artist: 'Acervo Teste' }), true);
+  assert.equal(isTestFixtureTrack({ id: 'x', title: 'Faixa de teste' }), true);
+  assert.equal(isTestFixtureTrack({ id: 'y', title: 'Fixture demo' }), true);
+  assert.equal(isTestFixtureTrack({ id: 'piano_suave_solene', title: 'Piano Suave Solene', artist: 'Acervo Memorial' }), false);
+  assert.equal(isTestFixtureTrack({ id: 'violao_memorial', title: 'Violão Memorial', artist: 'Acervo Memorial' }), false);
+  // "protestar"/"testemunho" são palavras reais em português: não podem ser confundidas.
+  assert.equal(isTestFixtureTrack({ id: 'hino', title: 'Hino e testemunho de fé' }), false);
+});
 
 const baseData: CardData = {
   nome: 'João da Silva',

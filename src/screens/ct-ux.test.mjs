@@ -1,0 +1,233 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+/**
+ * Correções da auditoria adversária de UX (T2.6 — parecer do Reviewer).
+ * Um teste por item P0/P1: os textos que o visitante lê e as travas de
+ * acessibilidade que não podem regredir.
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const srcRoot = path.resolve(here, '..');
+const read = (rel) => readFile(path.resolve(srcRoot, rel), 'utf8');
+
+async function walk(dir) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...await walk(full));
+    else if (/\.(ts|tsx)$/.test(entry.name)) files.push(full);
+  }
+  return files;
+}
+
+test('P0-1 privacidade: Home e tela Privacidade dizem a verdade (servidor, 7 dias, áudio privado)', async () => {
+  const home = await read('screens/HomeScreen.tsx');
+  assert.equal(home.includes('Privacidade total'), false, 'Home ainda promete "Privacidade total"');
+  assert.equal(home.includes('no seu próprio navegador'), false, 'Home ainda diz que os dados ficam no navegador');
+  assert.match(home, /7 dias/);
+  assert.match(home, /Nada é vendido a terceiros/);
+
+  const priv = await read('screens/PrivacidadeScreen.tsx');
+  assert.equal(priv.includes('LocalStorage'), false, 'Privacidade ainda cita LocalStorage');
+  assert.equal(priv.includes('Armazenamento Local no Dispositivo'), false, 'título antigo de armazenamento local');
+  assert.match(priv, /ficam guardados no nosso servidor/);
+  assert.match(priv, /por 7 dias/);
+  assert.match(priv, /áudio é privado/i);
+  assert.match(priv, /não vende, não aluga e não repassa/);
+  assert.match(priv, /LGPD/);
+});
+
+test('P0-2 PIX não cobre CTA: pill acima do rodapé, fora das telas com barra fixa, conteúdo com folga', async () => {
+  const app = await read('App.tsx');
+  for (const screen of ['templates-artes', 'editor-perfil', 'chat']) {
+    assert.ok(app.includes(`currentScreen !== '${screen}'`), `pill do PIX deveria ficar fora de ${screen}`);
+  }
+  const pix = await read('components/PixModal.tsx');
+  assert.match(pix, /bottom-24/);
+  assert.match(pix, /min-h-11/);
+  for (const [file, needle] of [
+    ['screens/TemplatesArtesScreen.tsx', 'pb-[96px]'],
+    ['screens/EditorPerfilScreen.tsx', 'pb-[96px]'],
+    ['screens/HomeScreen.tsx', 'pb-[88px]'],
+  ]) {
+    assert.ok((await read(file)).includes(needle), `${file} deveria reservar ${needle} para o rodapé/pill`);
+  }
+});
+
+test('P0-3 confirmar música (409) tem saída: reidrata o resumo e mostra "Música:"', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('isVersionConflict('), 'deveria detectar 409 de versão');
+  assert.ok(chat.includes('refreshFromServer'), 'deveria reidratar do estado atual');
+  assert.ok(chat.includes('VERSION_CONFLICT_NOTICE'), 'deveria avisar em linguagem de gente');
+  assert.ok(chat.includes('const refreshFromServer = useCallback'), 'helper de reidratação');
+  // A música aparece no resumo assim que o servidor devolve o card atualizado.
+  assert.match(chat, /Música: <\/span>\{card\.musica\.titulo/);
+  // Nada de "Recarregue os dados antes de salvar de novo" na cara do visitante.
+  const chatState = await read('lib/chatState.ts');
+  assert.equal(chatState.includes('Recarregue os dados antes de salvar de novo'), false);
+});
+
+test('P0-5 as duas ações rápidas continuam no chat (com card: imagem leva às Postagens)', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes("MUSIC_ACTION_LABEL = 'Eu quero a música'"));
+  assert.ok(chat.includes("IMAGE_ACTION_LABEL = 'Eu quero a imagem'"));
+  assert.match(chat, /const requestImage = \(\) => \{[\s\S]{0,240}onNavigate\('artes-submenu'\)/);
+  // O grupo de ações não depende mais de "não ter card".
+  assert.equal(chat.includes('{!card && (\n          <div className="flex flex-wrap gap-2" role="group"'), false);
+});
+
+test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('TRANSCRIPT_KEY'));
+  assert.ok(chat.includes('restoreTranscript'));
+  assert.ok(chat.includes('resumeNotice(collectedFieldLabels'));
+  assert.ok(chat.includes('Retomamos seu atendimento'));
+});
+
+test('P1-1 cabeçalho usa status humano e não fica preso em "generating"', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('humanStatus(status, job?.status)'));
+  assert.equal(chat.includes('{status ? ` · ${status}` : \'\'}'), false, 'status cru no cabeçalho');
+  assert.match(chat, /if \(next\.status === 'done'\) setStatus\('done'\)/);
+});
+
+test('P1-2 jargão técnico escondido em "Detalhes técnicos"; rótulos humanos', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('Detalhes técnicos'));
+  assert.ok(chat.includes('<details'));
+  // Identificador do job, motor, duck e LUFS só dentro de <details>.
+  const detailsBlock = chat.slice(chat.indexOf('<details'), chat.indexOf('</details>'));
+  for (const tech of ['job.jobId', 'engineUsed', 'duckMeasuredDb', 'lufs']) {
+    assert.ok(detailsBlock.includes(tech), `${tech} deveria ficar dentro de Detalhes técnicos`);
+  }
+  // Rótulos que ficam na cara do visitante.
+  for (const human of ['Criar minha vinheta', 'Corrigir dados', 'Gerar arte para o Feed', 'Gerar arte para os Stories', 'Ouvir', 'Baixar']) {
+    assert.ok(chat.includes(human), `rótulo humano ausente: ${human}`);
+  }
+  for (const jargon of ['Job mem_', 'Job {job.jobId', 'margem 150 px', '1080×1440', '1080×1920', 'Confirmar e solicitar geração']) {
+    assert.equal(chat.includes(jargon), false, `jargão ainda visível: ${jargon}`);
+  }
+  const hist = await read('screens/HistoricoScreen.tsx');
+  for (const jargon of ['memorial-api', 'Histórico do servidor', 'job {row.jobId}', 'LUFS {row.lufs}', 'duck {row.duckMeasuredDb}']) {
+    assert.equal(hist.includes(jargon), false, `jargão ainda visível no histórico: ${jargon}`);
+  }
+  assert.ok(hist.includes('Detalhes técnicos'));
+});
+
+test('P1-3 voz é seleção com rótulo humano — nunca input de texto com slug', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.equal(chat.includes("{ key: 'voz'"), false, '"voz" não pode ser campo de texto livre');
+  assert.ok(chat.includes('role="radiogroup"'));
+  assert.ok(chat.includes("label: 'Feminina'") && chat.includes("label: 'Masculina'"));
+  assert.ok(chat.includes('voiceGenderLabel(card.voz)'));
+  assert.equal(chat.includes('voz-solene-'), false, 'slug de voz não pode aparecer no ChatScreen');
+});
+
+test('P1-4 datas com máscara, exemplo e erro junto ao campo', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('maskDateBR(event.target.value)'));
+  assert.ok(chat.includes("placeholder={isDate ? 'ex.: 05/05/1945' : undefined}"));
+  assert.ok(chat.includes('dateFieldError('));
+  assert.ok(chat.includes('aria-invalid'));
+  assert.ok(chat.includes('inputMode={isDate ? \'numeric\' : undefined}'));
+});
+
+test('P1-5 acompanhamento automático por padrão (20 × 5 s), botões técnicos no detalhe', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('const POLL_INTERVAL_MS = 5000;'));
+  assert.ok(chat.includes('const POLL_MAX_ATTEMPTS = 20;'));
+  assert.ok(chat.includes('setAutoPoll(true); // acompanha sozinho por padrão (20 consultas × 5 s)'));
+  assert.ok(chat.includes('Estamos preparando sua homenagem'));
+  assert.equal(chat.includes('Use “Consultar andamento” ou ative o acompanhamento'), false);
+});
+
+test('P1-6 painel de voz não contradiz o resumo', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.equal(chat.includes('o catálogo não tem voz homologada'), false);
+  assert.equal(chat.includes('nenhum perfil de voz será usado'), false);
+  assert.match(chat, /A narração será feita com a nossa locução padrão, na voz/);
+  const voiceSel = await read('lib/voiceSelection.ts');
+  assert.equal(/homologad|Fish/.test(voiceSel.split('reason:')[1] ?? ''), false, 'motivo de bloqueio não pode citar jargão');
+});
+
+test('P1-7 Postagens herdam os dados do atendimento (editáveis, sem redigitar)', async () => {
+  const templates = await read('screens/TemplatesArtesScreen.tsx');
+  assert.ok(templates.includes("import { MemorialApi } from '../lib/memorialApi'"));
+  assert.ok(templates.includes('api.hasSession()'));
+  assert.ok(templates.includes('artesPrefill(card)'));
+  assert.ok(templates.includes('setPrefilled(true)'));
+  assert.ok(templates.includes('Preenchemos com os dados que você já contou no atendimento'));
+  // Nada de nome/data falsos pré-preenchidos na arte.
+  for (const fake of ["useState('João da Silva')", "useState('* 15/04/1954  † 20/11/2026')", "useState(\n    'Combati o bom combate"]) {
+    assert.equal(templates.includes(fake), false, `conteúdo fantasma ainda nos campos: ${fake}`);
+  }
+  // Os campos começam vazios (o exemplo só aparece como placeholder).
+  for (const empty of ["useState('')", 'const [nome, setNome] = useState(\'\')']) {
+    assert.ok(templates.includes(empty), `campo deveria começar vazio: ${empty}`);
+  }
+});
+
+test('P1-8 barra de digitação do chat não tem PIX', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  const formBlock = chat.slice(chat.indexOf('<form onSubmit'), chat.indexOf('</form>'));
+  assert.equal(formBlock.includes('Doe Pix'), false, 'PIX não pode ficar na barra de digitação');
+  assert.equal(formBlock.includes('onOpenPix'), false, 'PIX não pode ficar na barra de digitação');
+  assert.ok(formBlock.includes('aria-label="Mensagem"'));
+});
+
+test('P1-9 recorte da foto é 1:1 (a arte desenha em círculo)', async () => {
+  assert.ok((await read('screens/ChatScreen.tsx')).includes('aspectRatio={1}'));
+  assert.ok((await read('screens/TemplatesArtesScreen.tsx')).includes('aspectRatio={1}'));
+  assert.equal((await read('screens/TemplatesArtesScreen.tsx')).includes('aspectRatio={selectedTemplate.ratio'), false);
+});
+
+test('P1-10 alvos de toque com pelo menos 44 px nas ações principais', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.ok(chat.includes('w-11 h-11 flex items-center justify-center rounded-xl btn-tactile text-secondary shrink-0'), 'voltar do chat');
+  assert.ok(chat.includes('w-11 h-11 flex items-center justify-center rounded-full btn-tactile shrink-0'), 'microfone/enviar');
+  assert.ok(chat.includes('min-h-11 flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-primary text-sm font-semibold'), 'anexar foto');
+  assert.ok(chat.includes('min-h-11 px-4 py-2 rounded-xl btn-tactile-white text-sm font-semibold'), 'gerar artes');
+  const theme = await read('components/ThemeToggle.tsx');
+  assert.ok(theme.includes('min-w-11 min-h-11'));
+  assert.ok(theme.includes('min-h-11 flex items-center justify-center gap-1.5'));
+  const sidebar = await read('components/Sidebar.tsx');
+  assert.ok(sidebar.includes('min-h-11 flex items-center gap-4 px-4 py-3 rounded-full'));
+});
+
+test('P2 nome de arquivo baixado é ASCII e o modal de recorte é um diálogo acessível', async () => {
+  for (const file of ['screens/ChatScreen.tsx', 'screens/HistoricoScreen.tsx', 'screens/EditorPerfilScreen.tsx', 'screens/TemplatesArtesScreen.tsx']) {
+    const source = await read(file);
+    assert.ok(source.includes('asciiFilename('), `${file} deveria usar asciiFilename`);
+    assert.equal(/\.download = `[^`]*toLowerCase\(\)\.replace/.test(source), false, `${file} ainda monta nome com acento/regex`);
+  }
+  const modal = await read('components/ImageTouchModal.tsx');
+  assert.ok(modal.includes('role="dialog"'));
+  assert.ok(modal.includes('aria-modal="true"'));
+  assert.ok(modal.includes("event.key === 'Escape'"));
+  assert.ok(modal.includes("event.key !== 'Tab'"), 'trap de foco');
+});
+
+test('P2 textos de 10–12 px fora do conteúdo portante (chrome da UI em 13 px)', async () => {
+  const files = await walk(srcRoot);
+  const offenders = [];
+  for (const file of files) {
+    if (file.includes('canvasHelper')) continue; // arte desenhada no canvas não conta
+    const source = await readFile(file, 'utf8');
+    const matches = source.match(/text-\[(?:9|10|11)px\]/g);
+    if (matches) offenders.push(`${path.relative(srcRoot, file)}: ${matches.length}`);
+  }
+  // Só o preview das artes (que imita o PNG) pode manter texto miúdo.
+  const remaining = offenders.map((entry) => entry.split(':')[0]).sort();
+  for (const file of remaining) {
+    assert.ok(
+      file === 'screens/TemplatesArtesScreen.tsx' || file === 'screens/EditorPerfilScreen.tsx',
+      `${file} ainda usa texto de 9–11 px fora do preview da arte`,
+    );
+  }
+  assert.ok(remaining.length <= 2, `texto miúdo demais fora do preview: ${JSON.stringify(offenders)}`);
+});
