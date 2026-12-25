@@ -213,8 +213,11 @@ do Memorial de Homenagens…") a separação é menor, mas na mesma direção: *
 
 Em todas elas o `dist_cos` do espectro médio fica em **7e-07 a 5e-05** — no
 espectro médio os três áudios são quase indistinguíveis; a diferença só aparece
-frame a frame, e se concentra na palavra (na abertura nº 1, os quadros de maior
-divergência H×O caem em **2,62–3,02 s**, onde está "Homenagens"). Na frase curta
+frame a frame: começa na palavra (~0,7–1,9 s, fim da primeira frase falada — na
+primeira frase isolada, os maiores picos de H×O caem em **0,78–1,20 s**) e se
+propaga pela fala seguinte (2,68–10,5 s, 78% da divergência total, contra 16% na
+primeira frase) por desalinhamento de ritmo entre as duas sínteses; some depois
+disso (0% após 10,5 s). Na frase curta
 o `dist_cos` de H×O (5e-06) fica até abaixo do de H×R (1e-05): sozinho, esse
 número não separa nada — é a contraprova, não a régua.
 
@@ -230,7 +233,8 @@ Artefatos (síntese nova, voz Davi, `ptts` 0.10.2, `phonon-40m-pt`, offline;
 medidos em 24 bandas / 0,02 s): `/opt/data/cache/scratch/phonon-prova/pr15-abertura/`
 — `ab_h.wav`/`ab_o.wav`/`ab_r.wav` (abertura nº 1), `cu_h.wav`/`cu_o.wav`/`cu_r.wav`
 (frase curta), `w_h.wav`/`w_o.wav`/`w_r.wav` (palavra isolada), `sintese.json`
-(textos e durações), `medida.json` (todas as distâncias), `sintese.py`/`medida.py`/
+(textos e durações), `medida.json` (todas as distâncias), `r3a_localizacao.json`
++ `pf_h/o/r.wav` (localização da palavra na 1ª frase), `sintese.py`/`medida.py`/
 `medir.py` (pipeline). Piso de determinismo: a mesma frase 2× → `dist_frame`
 0,00001 / `dist_cos` 6e-08. Na resolução da sonda do revisor (40 bandas / 0,01 s)
 os mesmos WAVs da frase curta dão 0,243 / 0,195 / 0,309 — os números do parecer
