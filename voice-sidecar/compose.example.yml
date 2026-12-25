@@ -1,5 +1,5 @@
 # Sidecar `memorial-voice` — trecho de compose (Coolify / docker compose).
-
+#
 # Serviço do Memorial que dá voz às mensagens do agente (Phonon 40m-pt, voz Davi).
 # Só rede interna; o modelo vive no volume `memorial-voice-models`.
 #
@@ -8,6 +8,8 @@
 #
 # O healthcheck só passa quando o modelo está EM MEMÓRIA: o sidecar carrega o
 # modelo na subida e responde 503 em /health enquanto isso (25/dez/2026).
+# O `memorial-api` espera esse healthcheck ficar `healthy` antes de subir, porque
+# a primeira fala (abertura do chat) já pede voz ao sidecar.
 
 services:
   memorial-voice:
@@ -30,13 +32,19 @@ services:
     mem_limit: 1200m                          # pico medido: 635 MB com 2 sínteses
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3).status == 200 else 1)"]
-      interval: 5s
+      interval: 15s
       timeout: 5s
-      retries: 24                             # até ~2 min de carregamento
-      start_period: 60s
+      retries: 4
+      start_period: 120s                      # carregamento do modelo (medido: ~0,5–7 s)
 
-# O memorial-api aponta para este serviço:
-#   MEMORIAL_CHAT_VOICE_ENGINE=phonon
-#   MEMORIAL_VOICE_URL=http://memorial-voice:8077
-#   MEMORIAL_VOICE_API_KEY=<mesma chave>
-#   MEMORIAL_CHAT_VOICE=Davi
+  memorial-api:
+    # ... (serviço já existente) ...
+    environment:
+      MEMORIAL_CHAT_VOICE_ENGINE: phonon
+      MEMORIAL_VOICE_URL: http://memorial-voice:8077
+      MEMORIAL_VOICE_API_KEY: ${MEMORIAL_VOICE_API_KEY}    # mesma chave do sidecar
+      MEMORIAL_CHAT_VOICE: Davi
+    # O chat abre pedindo fala ao sidecar: sobe só com a voz pronta.
+    depends_on:
+      memorial-voice:
+        condition: service_healthy

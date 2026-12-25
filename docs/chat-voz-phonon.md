@@ -101,10 +101,12 @@ healthcheck do compose:
 ```yaml
 healthcheck:
   test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3).status == 200 else 1)"]
-  interval: 5s
+  interval: 15s
   timeout: 5s
-  retries: 24          # até ~2 min de carregamento (load medido: 0,95 s com cache)
-  start_period: 60s
+  retries: 4
+  start_period: 120s   # carregamento do modelo (medido: ~0,5–7 s)
+# e no memorial-api: depends_on: memorial-voice: { condition: service_healthy }
+# (a abertura do chat já pede voz ao sidecar)
 ```
 
 
@@ -144,10 +146,98 @@ relato. Isolada a palavra, o modelo já lia o H como mudo (H ≈ O); o erro apar
 no contexto "Memorial de Homenagens".
 
 **Correção, na fronteira do ChatVoiceService (`plainSpeechText`, vale para
-qualquer motor):** a lista `PRONUNCIAS` troca `\bHomenagens\b` → `Omenagens`
-**só no texto falado**; a tela continua escrita "Homenagens". WAVs da medição:
-`/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav` (+
-`h_controle_r.wav`, `w_*.wav` isoladas, e `h_medicao.json`).
+qualquer motor):** a lista `PRONUNCIAS` troca `homenagens` (qualquer caixa —
+`Homenagens`, `homenagens`, `HOMENAGENS`, preservando a caixa) → `omenagens`
+**só no texto falado**; a tela continua escrita "Homenagens". `homenagem`,
+`homenagear` e `homenageado` **não** são trocados (teste cobre). WAVs da
+medição: `/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav`.
+
+### O modelo lê todo "h" mudo como "r"? (A4 do revisor — medido)
+
+O modelo é determinístico (a mesma frase sintetizada duas vezes dá o mesmo
+áudio, distância 0), então qualquer diferença medida é do texto. Para cada
+palavra, a mesma frase de luto foi sintetizada **com o H**, **sem o H** (o que a
+pronúncia correta soaria) e **com R** (substituindo o H — `Romenagens`, não
+`HRmenagens`).
+
+**Métricas (declaradas).** Dois números por par, os dois no JSON:
+
+- **`dist_frame`** — média do `|Δ log-espectro|` em 24 bandas, comparando
+  **frame a frame** (quadros de 0,02 s). É sensível a alinhamento: exagera todas
+  as distâncias, mas não inverte a ordem. É a escala das tabelas abaixo
+  (0,2–1,1).
+- **`dist_cos`** — `1 − cosseno` do **espectro médio** da frase. É ~0 quando é o
+  mesmo som (0,00001–0,00013 sem H; 0,00025–0,0038 com R nos casos claros). É
+  grosseira (média no tempo), então serve de contraprova, não de régua.
+
+| palavra | `dist_frame` H × semH | H × R | H vira R? |
+|---|---|---|---|
+| hoje | 0,470 | 0,615 | não |
+| hora | 0,648 | 0,637 | **H como consoante leve nessa palavra** (1/10; com H = 2,88 s, sem H = 3,04 s = com R) |
+| homenagem | 0,280 | 0,922 | não |
+| homenageado | 0,399 | 0,525 | não |
+| história | 0,364 | 0,808 | não |
+| humilde | 0,417 | 0,562 | não |
+| honra | 0,300 | 1,143 | não |
+| Homenagens | 0,314 | **0,408** | não |
+| homenagens | 0,385 | **0,435** | não |
+| HOMENAGENS | 0,273 | 0,887 | não |
+
+(`Homenagens`/`homenagens` refeitos: a coluna "com R" antes era
+`HRmenagens`/`hRmenagens` — o R era inserido depois do H.)
+
+**As quatro palavras que faltavam** (H3), nas duas formas — em frase do
+atendimento e isolada entre pausas:
+
+| palavra | forma | `dist_frame` H × semH | H × R | `dist_cos` H × semH / H × R | leitura |
+|---|---|---|---|---|---|
+| horário | frase | 0,371 | 1,115 | 0,00006 / 0,00386 | H mudo |
+| horário | isolada | 0,627 | 0,654 | 0,00060 / 0,00044 | como `hora`: H leve entre pausas |
+| havia | frase | 0,226 | 1,091 | 0,00004 / 0,00111 | H mudo |
+| havia | isolada | 0,316 | 0,387 | 0,00002 / 0,00002 | H mudo |
+| homem | frase | 0,470 | 0,673 | 0,00003 / 0,00025 | H mudo |
+| homem | isolada | 0,294 | 0,441 | 0,00002 / 0,00002 | H mudo |
+| haver | frase | 0,555 | 1,134 | 0,00013 / 0,00300 | H mudo |
+| haver | isolada | 0,463 | 0,745 | 0,00001 / 0,00055 | H mudo |
+
+Conclusão: **não é todo "h" mudo** — no contexto de frase, H ≈ sem H e longe de
+R em todas; entre pausas o H vira consoante leve em `hora`/`horário` (as de
+"h + o") e nas outras não. **A pronúncia depende do contexto.** Na frase real da
+abertura de produção (a nº 1 do #13, "Bem-vindo ao Memorial de Homenagens. Estou
+aqui para caminhar com você…", texto falado pelo sidecar), `Homenagens` sai
+**quase idêntico a `Romenagens`** e longe de `Omenagens`: `dist_frame` **H×O =
+0,359 / H×R = 0,036 / O×R = 0,356**. Isolada, a palavra já sai igual a
+`Omenagens` (**0,197 / 0,406**). Na frase curta de teste ("Olá! Eu sou o assistente
+do Memorial de Homenagens…") a separação é menor, mas na mesma direção: **0,194 /
+0,178 / 0,267**.
+
+Em todas elas o `dist_cos` do espectro médio fica em **7e-07 a 5e-05** — no
+espectro médio os três áudios são quase indistinguíveis; a diferença só aparece
+frame a frame, e se concentra na palavra (na abertura nº 1, os quadros de maior
+divergência H×O caem em **2,62–3,02 s**, onde está "Homenagens"). Na frase curta
+o `dist_cos` de H×O (5e-06) fica até abaixo do de H×R (1e-05): sozinho, esse
+número não separa nada — é a contraprova, não a régua.
+
+Por isso **não** se normaliza o H mudo em geral (seria trocar o som de palavras
+que já saem certas) e a troca pontual de `homenagens → omenagens` na fala
+**continua valendo** como rede de segurança barata: só o texto falado muda, a
+tela segue "Homenagens", e mesmo num contexto em que o modelo tenderia ao R, o
+que ele recebe é "omenagens". Os WAVs de produção do #13 (`pr13-h-homenagens.wav`)
+já foram sintetizados **com** essa troca (o #13 já a tinha para `Homenagens`
+capitalizado), e por isso batem com a forma sem H.
+
+Artefatos (síntese nova, voz Davi, `ptts` 0.10.2, `phonon-40m-pt`, offline;
+medidos em 24 bandas / 0,02 s): `/opt/data/cache/scratch/phonon-prova/pr15-abertura/`
+— `ab_h.wav`/`ab_o.wav`/`ab_r.wav` (abertura nº 1), `cu_h.wav`/`cu_o.wav`/`cu_r.wav`
+(frase curta), `w_h.wav`/`w_o.wav`/`w_r.wav` (palavra isolada), `sintese.json`
+(textos e durações), `medida.json` (todas as distâncias), `sintese.py`/`medida.py`/
+`medir.py` (pipeline). Piso de determinismo: a mesma frase 2× → `dist_frame`
+0,00001 / `dist_cos` 6e-08. Na resolução da sonda do revisor (40 bandas / 0,01 s)
+os mesmos WAVs da frase curta dão 0,243 / 0,195 / 0,309 — os números do parecer
+r2, na mesma direção. Os WAVs e JSON das outras palavras continuam em
+`/opt/data/cache/scratch/phonon-prova/h-mudo/` (`h_mudo.json`, `h_vs_r.json`,
+`final/h_final.json`, `final/*.wav`) — vale o Kevinny ouvir `hoje` e `hora` para
+confirmar.
 
 ## Modelo carregado na subida (medido)
 
