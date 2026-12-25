@@ -1,3 +1,5 @@
+import type { ChatChoice, ReplyAudioView } from './whatsappChat';
+
 export class MemorialApiError extends Error {
   readonly code: string;
   readonly status: number;
@@ -98,7 +100,15 @@ export interface MemorialResponse {
   receipt_id?: string;
   job_id?: string;
   error?: string | null;
+  /** Fala do agente no chat (25/dez/2026): pending → ready pelo polling. */
+  reply_audio?: ReplyAudioView | null;
   [key: string]: unknown;
+}
+
+export interface GreetingResponse {
+  reply: string;
+  choices: ChatChoice[];
+  reply_audio: ReplyAudioView | null;
 }
 const STORAGE_KEY = 'memorial_api_session';
 const ARTIFACT_PREFIX = '/api/memorial/artifacts/';
@@ -138,6 +148,40 @@ function validVoice(value: unknown): value is PublicVoice {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * `reply_audio` do servidor (fala do agente no chat). Validação local: os
+ * testes correm `.ts` direto no Node (sem bundler), então este módulo não
+ * importa valores de outro .ts — só tipos (apagados na execução).
+ */
+function validReplyAudio(value: unknown): ReplyAudioView | null {
+  if (!isRecord(value)) return null;
+  const status = value.status;
+  if (status !== 'pending' && status !== 'ready' && status !== 'unavailable') return null;
+  const url = typeof value.url === 'string' && /^\/api\/memorial\/artifacts\/artifact_[0-9a-f]{32}$/.test(value.url)
+    ? value.url
+    : undefined;
+  return {
+    status,
+    audio_key: typeof value.audio_key === 'string' ? value.audio_key : undefined,
+    artifact_id: typeof value.artifact_id === 'string' ? value.artifact_id : undefined,
+    url,
+    engine: typeof value.engine === 'string' ? value.engine : null,
+    voice: typeof value.voice === 'string' ? value.voice : null,
+    reason: typeof value.reason === 'string' ? value.reason : undefined,
+  };
+}
+
+function validChatChoices(value: unknown): ChatChoice[] {
+  if (!Array.isArray(value)) return [];
+  const choices: ChatChoice[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (typeof item.id !== 'string' || typeof item.label !== 'string' || typeof item.message !== 'string') continue;
+    choices.push({ id: item.id, label: item.label, message: item.message });
+  }
+  return choices;
 }
 
 function invalidResponse(status = 0): MemorialApiError {
@@ -258,6 +302,33 @@ export class MemorialApi {
     const s = await this.createSession();
     const payload = await this.request('/chat', 'POST', { session_id: s.session_id, message }, s);
     return payload as MemorialResponse;
+  }
+
+  /**
+   * Abertura do atendimento (texto fixo do servidor, com negrito e escolhas) e
+   * a fala do mesmo texto. Nunca manda texto nosso para síntese.
+   */
+  async getGreeting(): Promise<GreetingResponse> {
+    const s = await this.createSession();
+    const payload = await this.request('/chat/greeting', 'POST', {}, s);
+    if (!isRecord(payload) || typeof payload.reply !== 'string' || payload.reply.trim() === '') throw invalidResponse();
+    return {
+      reply: payload.reply,
+      choices: validChatChoices(payload.choices),
+      reply_audio: validReplyAudio(payload.reply_audio),
+    };
+  }
+
+  /** Estado da fala de uma resposta do agente (200 pronto / 202 ainda gerando). */
+  async getChatAudio(audioKey: string): Promise<ReplyAudioView> {
+    if (typeof audioKey !== 'string' || !/^chataudio_[a-f0-9]{32}$/.test(audioKey)) {
+      throw new MemorialApiError('invalid_audio_key', 0, 'Chave de áudio inválida');
+    }
+    const s = await this.createSession();
+    const payload = await this.request(`/chat/audio/${encodeURIComponent(audioKey)}`, 'GET', undefined, s);
+    const view = validReplyAudio(payload);
+    if (!view) throw invalidResponse();
+    return view;
   }
 
   async confirm(dataVersion: number): Promise<unknown> {

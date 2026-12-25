@@ -1,0 +1,77 @@
+# Chat: fala do agente, WhatsApp e limites (25/dez/2026)
+
+Cobre o PR #9 (`feat/chat-whatsapp-voz`) e as correções do parecer do `@reviewer`
+(B1–B4, E1, E2).
+
+## Voz do agente no chat (E1)
+
+O chat devolve `reply_audio` em toda resposta do agente: `pending` → polling em
+`GET /api/memorial/chat/audio/:key` → `ready` (`url` do artefato da sessão).
+A fala é gerada pelo `audio-service` (`POST /v1/audio/speech`) e guardada como
+artefato da própria sessão (posse: outra sessão leva 404 na chave e 403 no
+artefato).
+
+**Motor e voz SÃO configuração — não há modelo nem voz fixos no código:**
+
+| variável | o que é |
+|---|---|
+| `MEMORIAL_CHAT_VOICE_MODEL` | modelo no audio-service. **Phonon:** `phonon-v1`. Enquanto o Phonon não existe no audio-service: `piper-v1`. |
+| `MEMORIAL_CHAT_VOICE` | voz. **Phonon:** `Davi`. Enquanto Piper: `pt_BR-faber-medium`. |
+| `MEMORIAL_CHAT_VOICE_ENABLED` | `off` desliga a fala mesmo com o serviço configurado. |
+| `MEMORIAL_CHAT_VOICE_URL` / `MEMORIAL_CHAT_VOICE_API_KEY` | opcionais; caem em `AUDIO_SERVICE_URL` / `AUDIO_SERVICE_API_KEY`. |
+| `MEMORIAL_CHAT_VOICE_FORMAT` / `MEMORIAL_CHAT_VOICE_TIMEOUT_MS` | `mp3` (padrão) / `20000` (padrão). |
+
+Sem `MODEL` **ou** sem `VOICE` a fala não liga (o chat segue só com texto e
+responde `reply_audio.status = "unavailable"`, `reason = "voice_disabled"`).
+`MEMORIAL_CHAT_VOICE_ENABLED=true` com configuração incompleta falha fechado
+(`ConfigError`).
+
+**O que falta no audio-service para a voz homologada ("Davi" do Phonon,
+`gradium/phonon-40m-pt`, CPU):** um motor `phonon-v1` no `tts-worker` (carga do
+modelo, `language=pt-BR`, voz "Davi", unload após ~5 min sem uso) e o gateway
+aceitando esse nome em `main.py`. Hoje o gateway só aceita `omnivoice`,
+`piper-v1` e `fish-v1|v2|v3`. Até lá, a produção aponta as duas variáveis acima
+para o Piper.
+
+## Limites da fala (B1, B2, B3)
+
+Rota anônima não pode virar minerador de TTS. Padrões (todos por ambiente):
+
+| variável | padrão | efeito |
+|---|---|---|
+| `MEMORIAL_CHAT_VOICE_MAX_CHARS` | `700` | teto do texto enviado ao TTS; corta em fim de frase (≥50% do teto) ou em espaço, nunca no meio da palavra |
+| `MEMORIAL_CHAT_VOICE_CONCURRENCY` | `2` | sínteses simultâneas |
+| `MEMORIAL_CHAT_VOICE_QUEUE_MAX` | `8` | fila de espera além da concorrência |
+| `MEMORIAL_CHAT_VOICE_SESSION_QUOTA` | `60` | falas por sessão (a sessão vive 7 dias) |
+| `MEMORIAL_CHAT_VOICE_FAILURE_TTL_MS` | `60000` | cache de falha do motor: a mesma resposta não é re-sintetizada a cada turno |
+
+Quando estoura cota ou fila, a fala é recusada na hora com
+`reply_audio = {status: "unavailable", reason: "rate_limited"}` e o polling
+responde **429** com `Retry-After: 30`. A conversa continua **200** com o texto
+do agente — o limite é da fala, não do atendimento.
+
+## Abertura e ação da imagem (E2)
+
+A abertura (`POST /api/memorial/chat/greeting`) agora é **do agente**: o
+memorial-api manda um kickoff interno (`OPENING_KICKOFF`) e devolve a resposta
+do agente (`opened_by: "agent"`). A constante `CHAT_GREETING` ficou só como
+reserva (`opened_by: "server_fallback"`) para o caso de o agente não responder —
+a conversa nunca nasce vazia. Sessão que já tem conversa devolve a primeira
+fala gravada, sem chamar o agente de novo.
+
+As escolhas (`CHAT_CHOICES`) mandam mensagem real pelo chat; a ação
+**"Eu quero a imagem"** (`data-action="quero-imagem"`) voltou: com os dados
+coletados abre Postagens (`artes-submenu`), que herda o card pelo estado da
+sessão; sem eles, o chat avisa e oferece o botão "Abrir Postagens (imagens)"
+(`data-action="abrir-postagens"`). O antigo "Eu quero a música" continua fora —
+música agora é conversa.
+
+## Cliente (B4)
+
+- A espera da fala é de ~3 min (`REPLY_AUDIO_MAX_ATTEMPTS = 90` × 2 s), não
+  21 s; respostas definitivas encerram na hora (`isTerminalAudioStatus`: 429
+  limite, 404 chave alheia ou fala expirada, 403 artefato de outra sessão) —
+  antes um 404 repetia a cada 2 s por ~3 min com "gravando áudio…" na tela.
+- A transcrição guarda a **chave** do áudio (`restoreMessageAudio`, validada
+  contra `^chataudio_[a-f0-9]{32}$`); ao recarregar, `reconcilePendingAudio`
+  volta a consultar o servidor para as falas que ficaram `pending`.

@@ -24,6 +24,8 @@ import {
   type VoiceCatalog,
 } from './types.js';
 import { AtendimentoService, type AtendimentoPort } from './services/atendimentoService.js';
+import { CHAT_VOICE_LIMITS, ChatVoiceService, type ReplyVoicePort } from './services/chatVoiceService.js';
+import { CHAT_CHOICES, CHAT_GREETING } from './services/chatGreeting.js';
 import { VinhetaService } from './services/vinhetaService.js';
 import { RetentionPurger } from './services/retentionPurge.js';
 import { SqliteSessionStore } from './store/sqliteStore.js';
@@ -41,6 +43,11 @@ export interface MemorialRuntimeOptions {
   toolsKey?: string;
   atendimento?: AtendimentoPort;
   atendimentoService?: AtendimentoService;
+  /** Voz das respostas do agente no chat (audio-service). */
+  replyVoice?: ReplyVoicePort;
+  chatVoice?: ChatVoiceService;
+  /** Tetos da fala do chat (B1/B2/B3) — só para teste; em produção vale o ambiente. */
+  chatVoiceLimits?: Partial<import('./services/chatVoiceService.js').ChatVoiceLimits>;
   audioEnabled?: boolean;
   artifactDir?: string;
   dbPath?: string;
@@ -58,6 +65,7 @@ export interface MemorialRuntime {
   poller: JobPoller;
   artifacts: FileArtifactStore;
   atendimento: AtendimentoService;
+  chatVoice: ChatVoiceService;
   vinheta: VinhetaService;
   retention: RetentionPurger;
   audioEnabled: boolean;
@@ -196,6 +204,7 @@ function requireOwnedSession(
 }
 
 function ownedArtifact(runtime: MemorialRuntime, sessionId: string, artifactId: string): boolean {
+  if (runtime.store.sessionOwnsChatAudio(sessionId, artifactId)) return true;
   return runtime.store
     .listJobs(sessionId)
     .some((job) => job.artifacts?.some((artifact) => artifact.artifact_id === artifactId) ?? false);
@@ -206,6 +215,8 @@ function routePattern(pathname: string): string {
   if (pathname === '/api/memorial/voices') return '/api/memorial/voices';
   if (pathname === '/api/memorial/sessions') return '/api/memorial/sessions';
   if (pathname === '/api/memorial/chat') return '/api/memorial/chat';
+  if (pathname === '/api/memorial/chat/greeting') return '/api/memorial/chat/greeting';
+  if (/^\/api\/memorial\/chat\/audio\/[A-Za-z0-9_]+$/.test(pathname)) return '/api/memorial/chat/audio/:key';
   if (pathname === '/api/memorial/history') return '/api/memorial/history';
   if (pathname === '/api/memorial/vinheta/generate') return '/api/memorial/vinheta/generate';
   if (pathname === '/api/memorial/music/catalog') return '/api/memorial/music/catalog';
@@ -479,7 +490,24 @@ async function handle(
     if (typeof sessionId !== 'string' || typeof message !== 'string') throw new ApiError('invalid_data', 'session_id e message são obrigatórios', 400);
     requireOwnedSession(runtime.store, token, sessionId);
     const result = await runtime.atendimento.chat(sessionId, token!, message);
-    return send(200, result);
+    // Toda resposta do agente ganha voz: o áudio é sintetizado no audio-service
+    // e servido como artefato da sessão (o cliente faz polling em chat/audio).
+    const replyAudio = runtime.chatVoice.enqueue(sessionId, result.reply);
+    return send(200, { ...result, reply_audio: replyAudio });
+  }
+
+  if (path === '/api/memorial/chat/greeting' && method === 'POST') {
+    // Abertura do atendimento (E2 do parecer do PR #9): quem fala é o AGENTE
+    // — apresentação, o que ele pode fazer e a primeira pergunta. A constante
+    // do servidor (`CHAT_GREETING`) fica só como reserva se o agente cair.
+    const auth = requireToken(runtime.store, token);
+    const opening = await runtime.atendimento.opening(auth.session_id, token!);
+    return send(200, {
+      reply: opening.reply,
+      reply_audio: runtime.chatVoice.enqueue(auth.session_id, opening.reply),
+      choices: CHAT_CHOICES,
+      opened_by: opening.opened_by,
+    });
   }
 
   if (path === '/api/memorial/vinheta/generate' && method === 'POST') {
@@ -582,6 +610,22 @@ async function handle(
     return send(200, publicJob(job, runtime.artifacts));
   }
 
+  if (/^\/api\/memorial\/chat\/audio\/[A-Za-z0-9_]+$/.test(path) && method === 'GET') {
+    const auth = requireToken(runtime.store, token);
+    const audioKey = path.slice('/api/memorial/chat/audio/'.length);
+    const view = runtime.chatVoice.get(audioKey);
+    if (!view) throw new ApiError('audio_not_found', 'Áudio não encontrado', 404);
+    const record = runtime.store.getChatAudio(audioKey);
+    if (!record || record.session_id !== auth.session_id) throw new ApiError('audio_not_found', 'Áudio não encontrado', 404);
+    if (view.status === 'pending') return send(202, view);
+    if (view.status === 'unavailable' && view.reason === 'rate_limited') {
+      // B1 do parecer: rota anônima não pode virar minerador de TTS.
+      res.setHeader('retry-after', '30');
+      return send(429, view);
+    }
+    return send(200, view);
+  }
+
   if (path === '/api/memorial/history' && method === 'GET') {
     const auth = requireToken(runtime.store, token);
     const jobs = runtime.store.listJobs(auth.session_id).map((job) => publicJob(job, runtime.artifacts));
@@ -637,6 +681,10 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
   const artifactDir = options.artifactDir ?? (nodeEnv === 'production' ? process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts' : mkdtempSync(join(tmpdir(), 'memorial-artifacts-')));
   const artifacts = new FileArtifactStore(artifactDir, store);
   const atendimento = options.atendimentoService ?? new AtendimentoService(store, options.atendimento ?? new UnavailableAtendimentoAdapter(), catalog);
+  const chatVoice = options.chatVoice ?? new ChatVoiceService(store, artifacts, options.replyVoice, {
+    ...CHAT_VOICE_LIMITS,
+    ...(options.chatVoiceLimits ?? {}),
+  });
   const vinheta = new VinhetaService(store, jobPort, catalog);
   const logger = createSafeLogger(options.logger);
   const poller = new JobPoller(store, jobPort, artifacts, {
@@ -678,6 +726,7 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     poller,
     artifacts,
     atendimento,
+    chatVoice,
     vinheta,
     retention,
     audioEnabled,

@@ -72,13 +72,62 @@ test('P0-3 confirmar música (409) tem saída: reidrata o resumo e mostra "Músi
   assert.equal(chatState.includes('Recarregue os dados antes de salvar de novo'), false);
 });
 
-test('P0-5 as duas ações rápidas continuam no chat (com card: imagem leva às Postagens)', async () => {
+test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da imagem de volta', async () => {
   const chat = await read('screens/ChatScreen.tsx');
-  assert.ok(chat.includes("MUSIC_ACTION_LABEL = 'Eu quero a música'"));
-  assert.ok(chat.includes("IMAGE_ACTION_LABEL = 'Eu quero a imagem'"));
-  assert.match(chat, /const requestImage = \(\) => \{[\s\S]{0,240}onNavigate\('artes-submenu'\)/);
-  // O grupo de ações não depende mais de "não ter card".
-  assert.equal(chat.includes('{!card && (\n          <div className="flex flex-wrap gap-2" role="group"'), false);
+  // Ordem do Kevinny (25/dez/2026): o botão da música saiu (a escolha agora é
+  // conversa). E2 do parecer do PR #9: a ação da imagem VOLTA ao chat — com os
+  // dados prontos abre Postagens, sem eles avisa e oferece o botão de abrir.
+  assert.equal(chat.includes('Eu quero a música'), false, 'botão antigo "Eu quero a música" ainda está no chat');
+  assert.equal(chat.includes('MUSIC_ACTION_LABEL'), false);
+  assert.ok(chat.includes("data-action=\"quero-imagem\""), 'a ação da imagem precisa estar no chat');
+  // N1 do parecer r2: FORA do bloco das escolhas — o botão não pode sumir na
+  // primeira mensagem, quando passa a abrir Postagens com o card.
+  const imgBtn = chat.indexOf('data-action="quero-imagem"');
+  const choicesBlock = chat.indexOf('{choices.length > 0 && (');
+  assert.ok(imgBtn > 0 && choicesBlock > 0 && imgBtn > choicesBlock, 'o botão da imagem está fora do bloco condicional das escolhas');
+  const imgBlock = chat.slice(imgBtn - 700, imgBtn + 60);
+  assert.equal(imgBlock.includes('{choices.length > 0 && ('), false, 'o botão da imagem não depende das escolhas (que somem no envio)');
+  // renderiza SEMPRE: nada de `{card && ...}` nem `{!card && ...}` em volta
+  const before = imgBlock.slice(0, imgBlock.lastIndexOf('<button'));
+  assert.equal(/\{\s*!?\s*card\s*&&/.test(before), false, 'o botão da imagem não é condicional ao card (vale antes e depois dele)');
+  assert.ok(chat.includes('const requestImage = () => {'), 'handler da ação da imagem');
+  assert.ok(chat.includes("onNavigate('artes-submenu')"), 'a ação da imagem abre Postagens');
+  assert.ok(chat.includes('IMAGE_ACTION_NOTICE'), 'sem dados, avisa em vez de abrir vazio');
+  assert.ok(chat.includes("data-action=\"abrir-postagens\""), 'botão honesto de abrir Postagens');
+  // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
+  assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
+  assert.ok(chat.includes('setChoices(greeting.choices)'));
+  assert.ok(chat.includes('role="group" aria-label="Escolhas do atendimento"'));
+  assert.match(chat, /const choose = \(choice: ChatChoice\) => \{[\s\S]{0,120}sendText\(choice\.message\)/);
+});
+
+test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  const attempts = Number((chat.match(/const REPLY_AUDIO_MAX_ATTEMPTS = (\d+)/) ?? [])[1]);
+  const waitMs = Number((chat.match(/const REPLY_AUDIO_POLL_MS = (\d+)/) ?? [])[1]);
+  assert.ok(attempts > 0 && waitMs > 0, 'as constantes da janela de espera existem');
+  assert.ok(attempts * waitMs >= 120_000, `janela de espera da fala: ${attempts * waitMs} ms (era 21 s)`);
+  // R1 do parecer r3: resposta definitiva do servidor para a espera na hora —
+  // 429 (limite), 404 (chave alheia/fala expirada) e 403 (artefato de outra
+  // sessão). Antes só o 429 era tratado e 404/403 repetiam por ~3 min.
+  assert.ok(chat.includes('isTerminalAudioStatus(status)'), 'o cliente usa o predicado dos status definitivos (429/404/403, provado em whatsappChat.test.mjs)');
+  const pollFn = chat.slice(chat.indexOf('const pollReplyAudio'), chat.indexOf('const pollReplyAudio') + 2200);
+  assert.ok(/if \(isTerminalAudioStatus\(status\)\) \{[\s\S]{0,160}return;/.test(pollFn), 'resposta definitiva deixa o balão sem áudio e sai do laço na hora');
+  assert.ok(pollFn.includes('updateMessageAudio(messageId, { status: \'unavailable\' });'), 'resposta definitiva deixa o balão sem áudio (unavailable)');
+  // a chave do áudio volta com a transcrição e o servidor é consultado de novo
+  assert.ok(chat.includes('function restoreMessageAudio'), 'a chave do áudio é restaurada do sessionStorage');
+  assert.ok(chat.includes('reconcilePendingAudio'), 'a fala pendente é reconciliada ao recarregar');
+  assert.ok(chat.includes("message?.audio?.status === 'pending' || message?.audio?.status === 'ready'"), 'pending E ready restaurados são reconciliados com o servidor');
+  // R2 do parecer r3: a transcrição não prova posse (a url gravada é relativa,
+  // vale para chave alheia). O que prova é a reconciliação com o servidor, e o
+  // teste daqui por diante checa isso — não um nome de variável.
+  const restoreFnR2 = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 1800);
+  assert.equal(restoreFnR2.includes('provenReady'), false, 'nada de heurística de "posse provada" pela transcrição');
+  assert.ok(restoreFnR2.includes('a posse') || restoreFnR2.includes('posse é a RECONCILIAÇÃO'), 'o comentário aponta a reconciliação como prova de posse');
+  assert.ok(restoreFnR2.includes('status: status === \'ready\' && !temUrlServidor ? \'pending\' : status'), 'ready sem url só normaliza para pending (não é prova de posse)');
+  assert.ok(chat.includes('R1 do parecer r3'), 'a consulta é quem recusa chave alheia (404/403), não a transcrição');
+  const restoreFn = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 600);
+  assert.match(restoreFn, /\^chataudio_\[a-f0-9\]\{32\}\$/, 'a chave restaurada é validada antes de usar');
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {

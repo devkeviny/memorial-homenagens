@@ -1,0 +1,103 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CHAT_RECORDING_LABEL,
+  CHAT_TYPING_LABEL,
+  WHATSAPP_FONT_STACK,
+  formatAudioSeconds,
+  formatChatTime,
+  parseBold,
+  plainChatText,
+  isTerminalAudioStatus,
+  readChatChoices,
+  readReplyAudio,
+} from './whatsappChat.ts';
+
+test('negrito: **palavra** e **frase** viram segmentos em negrito', () => {
+  const segments = parseBold('Eu preparo a **vinheta narrada** com **calma** e cuidado.');
+  assert.deepEqual(segments, [
+    { text: 'Eu preparo a ', bold: false },
+    { text: 'vinheta narrada', bold: true },
+    { text: ' com ', bold: false },
+    { text: 'calma', bold: true },
+    { text: ' e cuidado.', bold: false },
+  ]);
+  assert.equal(plainChatText('Eu preparo a **vinheta narrada** com **calma** e cuidado.'), 'Eu preparo a vinheta narrada com calma e cuidado.');
+});
+
+test('negrito: texto sem marcação, com asterisco solto ou par vazio', () => {
+  assert.deepEqual(parseBold('Sem marcação nenhuma.'), [{ text: 'Sem marcação nenhuma.', bold: false }]);
+  assert.deepEqual(parseBold('2 * 3 = 6'), [{ text: '2 * 3 = 6', bold: false }]);
+  assert.deepEqual(parseBold('**aberto'), [{ text: '**aberto', bold: false }]);
+  assert.deepEqual(parseBold('****'), [{ text: '****', bold: false }]);
+  assert.deepEqual(parseBold(''), [{ text: '', bold: false }]);
+});
+
+test('negrito: vários pares e quebra de linha preservada', () => {
+  const segments = parseBold('**A** linha\n**B** fim');
+  assert.deepEqual(segments, [
+    { text: 'A', bold: true },
+    { text: ' linha\n', bold: false },
+    { text: 'B', bold: true },
+    { text: ' fim', bold: false },
+  ]);
+});
+
+test('horário do balão no formato do WhatsApp (24h)', () => {
+  const at = new Date(2026, 11, 25, 9, 7, 30).getTime();
+  assert.equal(formatChatTime(at), '09:07');
+  assert.equal(formatChatTime(new Date(2026, 11, 25, 23, 59)), '23:59');
+  assert.equal(formatChatTime(Number.NaN), '');
+});
+
+test('duração do áudio em m:ss', () => {
+  assert.equal(formatAudioSeconds(7.4), '0:07');
+  assert.equal(formatAudioSeconds(0), '0:00');
+  assert.equal(formatAudioSeconds(75), '1:15');
+  assert.equal(formatAudioSeconds(-1), '0:00');
+});
+
+test('indicadores e pilha de fontes do WhatsApp', () => {
+  assert.equal(CHAT_TYPING_LABEL, 'digitando…');
+  assert.equal(CHAT_RECORDING_LABEL, 'gravando áudio…');
+  assert.ok(WHATSAPP_FONT_STACK.includes('Segoe UI'));
+  assert.ok(WHATSAPP_FONT_STACK.includes('Helvetica'));
+  assert.ok(WHATSAPP_FONT_STACK.includes('Roboto'));
+});
+
+test('reply_audio: aceita pending/ready/unavailable e só URL canônica de artefato', () => {
+  assert.deepEqual(readReplyAudio({ status: 'pending', audio_key: 'chataudio_abc' }), {
+    status: 'pending', audio_key: 'chataudio_abc', artifact_id: undefined, url: undefined, engine: null, voice: null, reason: undefined,
+  });
+  const ready = readReplyAudio({
+    status: 'ready', audio_key: 'chataudio_abc', artifact_id: 'artifact_' + 'a'.repeat(32),
+    url: '/api/memorial/artifacts/artifact_' + 'a'.repeat(32), engine: 'piper-v1', voice: 'pt_BR-faber-medium',
+  });
+  assert.equal(ready?.status, 'ready');
+  assert.equal(ready?.url?.startsWith('/api/memorial/artifacts/artifact_'), true);
+  // URL fora do padrão é descartada (nada de tocar áudio de host arbitrário).
+  assert.equal(readReplyAudio({ status: 'ready', url: 'https://evil.example/x.mp3' })?.url, undefined);
+  assert.equal(readReplyAudio({ status: 'oops' }), null);
+  assert.equal(readReplyAudio(null), null);
+  assert.equal(readReplyAudio({ status: 'unavailable', reason: 'voice_disabled' })?.reason, 'voice_disabled');
+});
+
+test('R1 (parecer r3): 429/404/403 encerram a espera da fala; o resto é rede instável', () => {
+  assert.equal(isTerminalAudioStatus(429), true, 'limite: para de insistir');
+  assert.equal(isTerminalAudioStatus(404), true, 'chave alheia ou fala expirada: para');
+  assert.equal(isTerminalAudioStatus(403), true, 'artefato de outra sessão: para');
+  for (const status of [0, 401, 408, 500, 502, 503, undefined, NaN]) {
+    assert.equal(isTerminalAudioStatus(status), false, `status ${String(status)} segue tentando até o teto`);
+  }
+});
+
+test('escolhas da abertura: só id/label/message válidos', () => {
+  const choices = readChatChoices([
+    { id: 'comecar', label: 'Começar a homenagem', message: 'Quero começar a homenagem.' },
+    { id: 'x' },
+    null,
+    { id: 'a', label: 'b', message: 'c' },
+  ]);
+  assert.deepEqual(choices.map(c => c.id), ['comecar', 'a']);
+  assert.deepEqual(readChatChoices('nada'), []);
+});

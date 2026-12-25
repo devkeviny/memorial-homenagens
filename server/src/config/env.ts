@@ -13,6 +13,16 @@ export interface AppConfig {
     readonly toolsKey?: string;
     readonly presetId?: string;
   };
+  /** Fala do agente no chat (25/dez/2026): voz PT-BR pelo audio-service. */
+  readonly chatVoice: {
+    readonly enabled: boolean;
+    readonly serviceUrl?: string;
+    readonly apiKey?: string;
+    readonly model?: string;
+    readonly voice?: string;
+    readonly format?: 'mp3' | 'wav';
+    readonly timeoutMs?: number;
+  };
   /** Gateway Hermes do atendimento (F3/T3.3); ausente fora de produção. */
   readonly gateway?: {
     readonly baseUrl: string;
@@ -123,10 +133,49 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
     };
   }
 
+  // Fala do agente no chat: usa o mesmo audio-service da vinheta por padrão,
+  // sem exigir a chave HMAC da vinheta. `MEMORIAL_CHAT_VOICE=off` desliga.
+  const chatVoiceOff = ['off', 'false', '0'].includes((env.MEMORIAL_CHAT_VOICE_ENABLED ?? '').trim().toLowerCase());
+  const chatVoiceForcedOn = ['on', 'true', '1'].includes((env.MEMORIAL_CHAT_VOICE_ENABLED ?? '').trim().toLowerCase());
+  const chatVoiceUrl = env.MEMORIAL_CHAT_VOICE_URL?.trim() || serviceUrl || env.AUDIO_SERVICE_URL?.trim() || undefined;
+  const chatVoiceKey = env.MEMORIAL_CHAT_VOICE_API_KEY?.trim() || apiKey || env.AUDIO_SERVICE_API_KEY?.trim() || undefined;
+  // E1: modelo e voz SÃO configuração (nada de constante no código).
+  const chatVoiceModel = env.MEMORIAL_CHAT_VOICE_MODEL?.trim() || undefined;
+  const chatVoiceName = env.MEMORIAL_CHAT_VOICE?.trim() || undefined;
+  const chatVoiceFormat = env.MEMORIAL_CHAT_VOICE_FORMAT === 'wav' ? 'wav' : 'mp3';
+  const chatVoiceTimeoutMs = Number(env.MEMORIAL_CHAT_VOICE_TIMEOUT_MS ?? 20000);
+  if (chatVoiceForcedOn && (!chatVoiceUrl || !chatVoiceKey || !chatVoiceModel || !chatVoiceName)) {
+    throw new ConfigError(
+      'MEMORIAL_CHAT_VOICE_ENABLED=true exige MEMORIAL_CHAT_VOICE_URL (ou AUDIO_SERVICE_URL), a chave de API, ' +
+      'MEMORIAL_CHAT_VOICE_MODEL (ex.: phonon-v1) e MEMORIAL_CHAT_VOICE (voz, ex.: Davi)',
+    );
+  }
+  const chatVoiceEnabled = !chatVoiceOff && Boolean(chatVoiceUrl && chatVoiceKey && chatVoiceModel && chatVoiceName);
+  if (chatVoiceEnabled) {
+    let parsedVoice: URL;
+    try {
+      parsedVoice = new URL(chatVoiceUrl as string);
+    } catch {
+      throw new ConfigError('MEMORIAL_CHAT_VOICE_URL deve ser uma URL válida');
+    }
+    if (parsedVoice.protocol !== 'https:' && parsedVoice.protocol !== 'http:') {
+      throw new ConfigError('MEMORIAL_CHAT_VOICE_URL deve usar http ou https');
+    }
+  }
+
   return {
     nodeEnv,
     sessionSecret,
     audio: { enabled: audioEnabled, serviceUrl, apiKey, confirmationKey, toolsKey, presetId },
+    chatVoice: {
+      enabled: chatVoiceEnabled,
+      serviceUrl: chatVoiceEnabled ? (chatVoiceUrl as string).replace(/\/+$/, '') : undefined,
+      apiKey: chatVoiceEnabled ? chatVoiceKey : undefined,
+      model: chatVoiceModel,
+      voice: chatVoiceName,
+      format: chatVoiceFormat,
+      timeoutMs: Number.isFinite(chatVoiceTimeoutMs) && chatVoiceTimeoutMs > 0 ? chatVoiceTimeoutMs : 20000,
+    },
     gateway,
   };
 }

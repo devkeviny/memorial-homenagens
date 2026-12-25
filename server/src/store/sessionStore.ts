@@ -52,6 +52,21 @@ export interface CreateJobTxInput {
   beforeCommit?: (data: CardData) => void;
 }
 
+export type ChatAudioStatus = 'pending' | 'ready' | 'unavailable';
+
+export interface ChatAudioRecord {
+  audio_key: string;
+  session_id: string;
+  status: ChatAudioStatus;
+  artifact_id?: string | null;
+  engine?: string | null;
+  voice?: string | null;
+  reason?: string | null;
+  created_at?: string;
+  /** Última transição de estado (base do TTL do cache de falha). */
+  updated_at?: string | null;
+}
+
 export interface PurgeArtifactRef {
   artifact_id: string;
   content_type: string;
@@ -151,6 +166,32 @@ export interface SessionStore {
     },
   ): import('../types.js').MemorialJob;
   failJob(jobId: string, errorCode: string, now?: string): import('../types.js').MemorialJob;
+  /**
+   * Fala do agente no chat (25/dez/2026): estado do áudio da resposta.
+   * `audioKey` é derivado de sessão + texto da resposta (idempotente).
+   */
+  upsertChatAudio(entry: { audioKey: string; sessionId: string; status: ChatAudioStatus }): ChatAudioRecord;
+  getChatAudio(audioKey: string): ChatAudioRecord | undefined;
+  completeChatAudio(audioKey: string, input: { artifactId: string; engine: string; voice: string }): void;
+  failChatAudio(audioKey: string, reason: string): void;
+  /** Posse do artefato de fala do chat (rota de download dos artefatos). */
+  sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean;
+  /**
+   * Quantas falas da sessão estão vivas (`pending`/`ready`) — é a base da cota
+   * (B1/N2 do parecer): recusas e falhas não gastam a cota, senão uma rajada
+   * deixa a própria sessão muda e um motor fora do ar bloqueia para sempre.
+   */
+  countChatAudio(sessionId: string): number;
+  /**
+   * Abre o atendimento sem "mensagem do visitante": grava só a fala do agente
+   * (a abertura é do agente — E2 do parecer).
+   */
+  appendAssistantMessage(
+    sessionId: string,
+    token: string,
+    version: number,
+    reply: string,
+  ): import('../types.js').MemorialSession;
   /**
    * Expurgo de retenção (R3 §1): remove sessões expiradas (recência anterior ao
    * corte) com seus filhos e artefatos sem referência restante; sessões com job
