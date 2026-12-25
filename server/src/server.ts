@@ -7,6 +7,7 @@ import { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
 import { ProfileAtendimentoAdapter } from './adapters/profileAtendimento.js';
 import { HttpReplyVoice } from './services/chatVoiceService.js';
 import { PhononVoice } from './services/phononVoice.js';
+import { createSafeLogger } from './http/safeLog.js';
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -16,10 +17,14 @@ async function main(): Promise<void> {
     );
   }
   const dbPath = process.env.MEMORIAL_DB_PATH ?? './data/memorial.db';
+  // Log estruturado do servidor (JSON por linha, só metadados enumerados).
+  const logger = createSafeLogger();
   const store = new SqliteSessionStore(dbPath);
   const catalog = new SqliteVoiceCatalog(dbPath);
   const atendimento = config.gateway
     ? new ProfileAtendimentoAdapter({
+        // Formato da resposta do agente e fallbacks no mesmo canal do runtime.
+        logger,
         baseUrl: config.gateway.baseUrl,
         apiKey: config.gateway.apiKey,
         profile: config.gateway.profile,
@@ -70,6 +75,7 @@ async function main(): Promise<void> {
     audioEnabled: config.audio.enabled,
     artifactDir: process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts',
     nodeEnv: config.nodeEnv,
+    logger: (line) => console.log(line),
   });
   if (config.audio.enabled) runtime.poller.start();
   // R3 §1: expurgo de retenção de 7 dias (roda no start e a cada 24h).

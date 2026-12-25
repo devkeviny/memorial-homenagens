@@ -5,6 +5,8 @@ import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatal
 import { CHAT_GREETING } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
+import { EnvelopeFormatError, failureKind } from './agentEnvelope.js';
+import type { SafeLogEntry } from '../http/safeLog.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -62,12 +64,68 @@ export function openingKickoff(sessionId: string): string {
   return OPENING_KICKOFFS[digest[0]! % OPENING_KICKOFFS.length]!;
 }
 
+/**
+ * Acolhimento quando a resposta do agente não pôde ser lida nem com uma
+ * repetição (25/dez/2026). Um visitante de luto nunca recebe "502 mudo": a
+ * conversa segue, o progresso coletado fica intacto e ele é convidado a repetir.
+ */
+export const CHAT_RETRY_ASK =
+  'Desculpe, não consegui ouvir direito agora. Pode me escrever de novo, por favor? ' +
+  'Estou aqui com você.';
+
+export interface AtendimentoServiceOptions {
+  /** Log estruturado (nunca recebe conteúdo da conversa). */
+  logger?: (entry: SafeLogEntry) => void;
+}
+
+const ENVELOPE_KEYS = ['reply', 'state', 'choices', 'example'];
+
+/** Valida o topo do envelope (chaves e `reply`); `state` é validado à parte. */
+function readEnvelope(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new EnvelopeFormatError();
+  const obj = raw as Record<string, unknown>;
+  if (Object.keys(obj).some((key) => !ENVELOPE_KEYS.includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {
+    throw new EnvelopeFormatError();
+  }
+  return obj;
+}
+
 export class AtendimentoService {
+  private readonly logger: (entry: SafeLogEntry) => void;
+
   constructor(
     private readonly store: SqliteSessionStore,
     private readonly port: AtendimentoPort,
     private readonly catalog: VoiceCatalog = new MemoryVoiceCatalog(),
-  ) {}
+    options: AtendimentoServiceOptions = {},
+  ) {
+    this.logger = options.logger ?? (() => undefined);
+  }
+
+  /**
+   * Executa a chamada ao agente e classifica a falha. Devolve `ok: false`
+   * quando nem com a repetição veio o contrato (ou o gateway caiu). Erro que
+   * não é do agente (`ApiError` de sessão/versão, falha do store) segue para
+   * cima: acolhimento não pode esconder bug interno.
+   */
+  private async askAgent<T>(
+    phase: 'opening' | 'chat',
+    call: () => Promise<T>,
+  ): Promise<{ ok: true; value: T } | { ok: false; failure_kind: string; attempt: number }> {
+    try {
+      return { ok: true, value: await call() };
+    } catch (error) {
+      // Só falha de formato/gateway vira acolhimento. Erro do store ou bug
+      // interno (ApiError de versão, SQLite) segue para cima — não é do agente.
+      if (error instanceof ApiError) throw error;
+      const kind = failureKind(error);
+      const attempt = error instanceof Error && 'attempt' in error
+        ? Number((error as { attempt?: unknown }).attempt) || 1
+        : 1;
+      this.logger({ event: 'atendimento.fallback', phase, failure_kind: kind, attempt });
+      return { ok: false, failure_kind: kind, attempt };
+    }
+  }
   /**
    * Abertura do atendimento: quem fala é o AGENTE (E2 do parecer). A resposta
    * do agente é validada como no chat e fica gravada como primeira fala; a
@@ -90,18 +148,21 @@ export class AtendimentoService {
     let openedBy: 'agent' | 'server_fallback' = 'agent';
     let choices: AgentChoice[] | undefined;
     let example: string | undefined;
-    try {
+    const agent = await this.askAgent('opening', async () => {
       const raw = await this.port.respond(openingKickoff(sessionId), { sessionId });
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
-      const obj = raw as Record<string, unknown>;
-      if (Object.keys(obj).some((key) => !['reply', 'state', 'choices', 'example'].includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {
-        throw new Error('envelope');
-      }
-      reply = obj.reply.trim();
-      choices = parseAgentChoices(obj.choices);
-      example = parseAgentExample(obj.example);
-    } catch {
-      // Agente fora do ar: a conversa não pode nascer vazia.
+      const obj = readEnvelope(raw);
+      return {
+        reply: String(obj.reply).trim(),
+        choices: parseAgentChoices(obj.choices),
+        example: parseAgentExample(obj.example),
+      };
+    });
+    if (agent.ok) {
+      reply = agent.value.reply;
+      choices = agent.value.choices;
+      example = agent.value.example;
+    } else {
+      // Agente fora do ar ou fora do formato: a conversa não pode nascer vazia.
       reply = CHAT_GREETING;
       openedBy = 'server_fallback';
     }
@@ -132,7 +193,7 @@ export class AtendimentoService {
     let data: CardData | undefined;
     let choices: AgentChoice[] | undefined;
     let agentExample: string | undefined;
-    try {
+    const agent = await this.askAgent('chat', async () => {
       const raw = await this.port.respond(message, {
         sessionId,
         progress: previous,
@@ -141,17 +202,12 @@ export class AtendimentoService {
           ? { job_id: lastJobRow.job_id, status: lastJobRow.status, render_id: lastJobRow.render_id }
           : undefined,
       });
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
-      const obj = raw as Record<string, unknown>;
-      if (Object.keys(obj).some((k) => !['reply', 'state', 'choices', 'example'].includes(k)) || typeof obj.reply !== 'string' || !obj.reply.trim()) throw new Error('envelope');
-      reply = obj.reply;
-      // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
-      // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
-      // segue só com o texto. Botão mal formado nunca derruba o turno.
-      choices = parseAgentChoices(obj.choices);
-      agentExample = parseAgentExample(obj.example);
+      const obj = readEnvelope(raw);
+      const reply = obj.reply as string;
+      let progress: Partial<CardData> = previous;
+      let data: CardData | undefined;
       if (obj.state !== undefined) {
-        if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new Error('state');
+        if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new EnvelopeFormatError('state');
         const state = obj.state as Record<string, unknown>;
         const fields = [
           'nome',
@@ -175,7 +231,7 @@ export class AtendimentoService {
           }
           return typeof value === 'string' && value.trim() !== '';
         };
-        if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new Error('state');
+        if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new EnvelopeFormatError('state');
         // Música NUNCA entra pelo state do modelo: ela só é gravada pela
         // confirmação explícita do visitante (ferramenta confirmar_musica /
         // endpoint de música). Um `musica` vindo do modelo é ignorado —
@@ -199,7 +255,7 @@ export class AtendimentoService {
         }
         if (typeof progress.voice_revision === 'string') {
           const parsed = Number(progress.voice_revision);
-          if (!Number.isInteger(parsed) || parsed < 1) throw new Error('state');
+          if (!Number.isInteger(parsed) || parsed < 1) throw new EnvelopeFormatError('state');
           progress.voice_revision = parsed;
         }
         const baseFields = [
@@ -242,8 +298,22 @@ export class AtendimentoService {
           }
         }
       }
-    } catch {
-      throw new ApiError('atendimento_unavailable', 'Atendimento indisponível', 502);
+      // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
+      // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
+      // segue só com o texto. Botão mal formado nunca derruba o turno.
+      return { reply, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
+    });
+    if (agent.ok) {
+      reply = agent.value.reply;
+      progress = agent.value.progress;
+      data = agent.value.data;
+      choices = agent.value.choices;
+      agentExample = agent.value.example;
+    } else {
+      // Falha de formato ou gateway (após a repetição do adapter): o visitante
+      // recebe acolhimento pedindo para repetir; o progresso coletado fica
+      // intacto e nada de card é gerado a partir de uma resposta ilegível.
+      reply = CHAT_RETRY_ASK;
     }
     const session = this.store.saveChatTurn(sessionId, token, before.data_version, message, reply, data, progress, previous);
     // Exemplo discreto: o do agente (se válido) ou o do próximo campo que falta

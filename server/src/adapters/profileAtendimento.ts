@@ -13,11 +13,20 @@ import type { CardData } from '../types.js';
  *   gateway é reiniciada (`session_reset`).
  * - Timeout de leitura 120s (conexão falha rápido no fetch); sem retry em
  *   401/4xx; no máximo 1 retry em 5xx/timeout/rede.
- * - Resposta inválida (HTTP, JSON, envelope) → erro opaco; o
- *   AtendimentoService mapeia para 502 `atendimento_unavailable` e valida o
- *   envelope estritamente (campo extra = 502). Sem fallback heurístico.
+ * - Resposta inválida (HTTP, JSON, envelope) → erro opaco com o TIPO da falha
+ *   (`kind`), para log estruturado. O AtendimentoService decide o que o
+ *   visitante recebe (acolhimento) e valida o envelope estritamente (campo
+ *   extra = rejeitado). Sem fallback heurístico de conteúdo.
+ * - Resposta fora do formato (texto em volta do JSON, JSON duplicado, sem
+ *   JSON): o envelope é extraído por `extractAgentEnvelope`; se nem assim for
+ *   legível, UMA repetição da chamada antes de falhar (25/dez/2026).
  * - Nenhum segredo ou URL interna aparece em mensagens de erro/logs.
  */
+import { extractAgentEnvelope } from '../services/agentEnvelope.js';
+import type { SafeLogEntry } from '../http/safeLog.js';
+
+/** Falha de formato da resposta do agente que justifica repetir a chamada. */
+export type AtendimentoFailureKind = 'sem_json' | 'campo_invalido' | 'gateway';
 export interface ProfileAtendimentoOptions {
   /** Base do gateway Hermes, ex.: http://hermes-agent-<uuid>:8642 */
   baseUrl: string;
@@ -32,12 +41,20 @@ export interface ProfileAtendimentoOptions {
   retryDelayMs?: number;
   /** Teto do conteúdo da resposta do modelo. Padrão: 65_536 bytes. */
   maxContentBytes?: number;
+  /** Log estruturado de formato da resposta (nunca recebe o conteúdo). */
+  logger?: (entry: SafeLogEntry) => void;
 }
 
 export class AtendimentoGatewayError extends Error {
-  constructor(message = 'Atendimento indisponível') {
+  /** Tipo da falha: `gateway` (HTTP/rede) ou falha de formato da resposta. */
+  readonly kind: AtendimentoFailureKind;
+  /** Em qual tentativa a falha aconteceu (1 = primeira). */
+  readonly attempt: number;
+  constructor(kind: AtendimentoFailureKind = 'gateway', attempt = 1, message = 'Atendimento indisponível') {
     super(message);
     this.name = 'AtendimentoGatewayError';
+    this.kind = kind;
+    this.attempt = attempt;
   }
 }
 
@@ -93,6 +110,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
   private readonly readTimeoutMs: number;
   private readonly retryDelayMs: number;
   private readonly maxContentBytes: number;
+  private readonly logger: (entry: SafeLogEntry) => void;
   /** sessionId do memorial → X-Hermes-Session-Id vigente no gateway. */
   private readonly hermesSessionByMemorial = new Map<string, string>();
   /** Sessões cuja conversa no gateway foi reiniciada (sinal pendente). */
@@ -107,13 +125,13 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     try {
       parsed = new URL(options.baseUrl);
     } catch {
-      throw new AtendimentoGatewayError('Configuração de atendimento inválida');
+      throw new AtendimentoGatewayError('gateway', 1, 'Configuração de atendimento inválida');
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new AtendimentoGatewayError('Configuração de atendimento inválida');
+      throw new AtendimentoGatewayError('gateway', 1, 'Configuração de atendimento inválida');
     }
     if (!options.apiKey || options.apiKey.trim().length < 16) {
-      throw new AtendimentoGatewayError('Configuração de atendimento inválida');
+      throw new AtendimentoGatewayError('gateway', 1, 'Configuração de atendimento inválida');
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey.trim();
@@ -122,6 +140,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     this.readTimeoutMs = options.readTimeoutMs ?? 120_000;
     this.retryDelayMs = options.retryDelayMs ?? 500;
     this.maxContentBytes = options.maxContentBytes ?? 65_536;
+    this.logger = options.logger ?? (() => undefined);
   }
 
   /** Consome (uma vez) o sinal de que a sessão do gateway foi reiniciada. */
@@ -200,12 +219,17 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     }
     const body = JSON.stringify({ model: this.profile, messages, stream: false });
 
-    let lastError: unknown;
+    // Até 2 tentativas (25/dez/2026): rede/5xx/timeout, recriação de sessão
+    // após 404 e falha de FORMATO da resposta repetem uma vez antes de falhar.
+    // 401/403/4xx: falha de configuração — sem retry.
+    let lastError = new AtendimentoGatewayError('gateway', 1);
+    let retryable = true;
     let sessionRecreated = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (attempt > 0 && this.retryDelayMs > 0) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (attempt > 1 && this.retryDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
       }
+      retryable = true;
       try {
         const response = await this.fetchFn(url, {
           method: 'POST',
@@ -221,68 +245,70 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
           this.contextPending.add(sessionId);
           this.toolsContextSent.delete(sessionId);
           sessionRecreated = true;
-          throw new AtendimentoGatewayError();
+          throw new AtendimentoGatewayError('gateway', attempt);
         }
         if (response.status >= 500) {
-          lastError = new AtendimentoGatewayError();
-          continue;
+          throw new AtendimentoGatewayError('gateway', attempt);
         }
         if (!response.ok) {
           // 401/403/4xx: falha de configuração/contrato — sem retry.
-          throw new AtendimentoGatewayError();
+          retryable = false;
+          throw new AtendimentoGatewayError('gateway', attempt);
         }
         const returnedSessionId =
           response.headers.get('x-hermes-session-id')?.trim() || undefined;
-        const payload: unknown = await response.json().catch(() => {
-          throw new AtendimentoGatewayError();
-        });
-        return { envelope: this.parseEnvelope(payload), returnedSessionId, sessionRecreated };
-      } catch (error) {
-        if (error instanceof AtendimentoGatewayError) {
-          if (attempt === 0 && sessionRecreated) {
-            // Recriação de sessão após 404: uma nova tentativa; o gateway
-            // cria a sessão a partir do header determinístico.
-            lastError = error;
-            continue;
-          }
-          throw error;
+        let payload: unknown;
+        try {
+          payload = await response.json();
+        } catch {
+          throw new AtendimentoGatewayError('sem_json', attempt);
         }
-        // Rede/timeout/abort: elegível ao único retry.
-        lastError = error;
+        return { envelope: this.parseEnvelope(payload, attempt), returnedSessionId, sessionRecreated };
+      } catch (error) {
+        lastError = error instanceof AtendimentoGatewayError
+          ? error
+          : new AtendimentoGatewayError('gateway', attempt);
+        if (attempt === 2 || !retryable) throw lastError;
       }
     }
-    void lastError;
-    throw new AtendimentoGatewayError();
+    throw lastError;
   }
 
-  private parseEnvelope(payload: unknown): unknown {
+  private parseEnvelope(payload: unknown, attempt: number): unknown {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      throw new AtendimentoGatewayError();
+      throw new AtendimentoGatewayError('sem_json');
     }
     const choices = (payload as Record<string, unknown>).choices;
     if (!Array.isArray(choices) || choices.length === 0) {
-      throw new AtendimentoGatewayError();
+      throw new AtendimentoGatewayError('sem_json');
     }
     const first = choices[0] as Record<string, unknown> | undefined;
     const message = first?.message as Record<string, unknown> | undefined;
     const content = message?.content;
     if (typeof content !== 'string' || !content.trim()) {
-      throw new AtendimentoGatewayError();
+      throw new AtendimentoGatewayError('sem_json');
     }
     if (Buffer.byteLength(content, 'utf8') > this.maxContentBytes) {
-      throw new AtendimentoGatewayError();
+      throw new AtendimentoGatewayError('campo_invalido');
     }
-    let envelope: unknown;
-    try {
-      envelope = JSON.parse(content);
-    } catch {
-      throw new AtendimentoGatewayError();
+    // Leitura tolerante (25/dez/2026): texto em volta do JSON ou JSON
+    // duplicado não derrubam mais o turno — fica o último objeto do contrato.
+    const extracted = extractAgentEnvelope(content);
+    if (!extracted) {
+      this.logger({ event: 'atendimento.envelope', format: 'sem_json', attempt, recovered: false });
+      throw new AtendimentoGatewayError('sem_json', attempt);
     }
-    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
-      throw new AtendimentoGatewayError();
+    // Objeto legível mas fora do contrato (sem `reply`, campo extra) NÃO é
+    // aceito. A validação fina de `state` (tipos, card) é do AtendimentoService.
+    if (extracted.format === 'campo_invalido') {
+      this.logger({ event: 'atendimento.envelope', format: 'campo_invalido', attempt, recovered: false });
+      throw new AtendimentoGatewayError('campo_invalido', attempt);
     }
-    // A validação estrita de campos (reply/state, tipos, card) é do
-    // AtendimentoService; aqui só garantimos JSON-objeto.
-    return envelope;
+    // Resposta no formato certo é silenciosa; falha de formato RECUPERADA fica
+    // visível para medir a frequência sem esperar o turno cair no fallback.
+    if (extracted.format !== 'ok') {
+      this.logger({ event: 'atendimento.envelope', format: extracted.format, attempt, recovered: true });
+    }
+    return extracted.envelope;
   }
 }

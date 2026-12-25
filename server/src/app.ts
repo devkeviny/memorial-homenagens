@@ -682,13 +682,20 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
   const audioEnabled = options.audioEnabled ?? false;
   const artifactDir = options.artifactDir ?? (nodeEnv === 'production' ? process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts' : mkdtempSync(join(tmpdir(), 'memorial-artifacts-')));
   const artifacts = new FileArtifactStore(artifactDir, store);
-  const atendimento = options.atendimentoService ?? new AtendimentoService(store, options.atendimento ?? new UnavailableAtendimentoAdapter(), catalog);
+  const logger = createSafeLogger(options.logger);
+  const atendimento = options.atendimentoService ?? new AtendimentoService(
+    store,
+    options.atendimento ?? new UnavailableAtendimentoAdapter(),
+    catalog,
+    // Log estruturado do atendimento (formato da resposta, fallback) no mesmo
+    // canal seguro dos demais eventos do servidor.
+    { logger },
+  );
   const chatVoice = options.chatVoice ?? new ChatVoiceService(store, artifacts, options.replyVoice, {
     ...CHAT_VOICE_LIMITS,
     ...(options.chatVoiceLimits ?? {}),
   });
   const vinheta = new VinhetaService(store, jobPort, catalog);
-  const logger = createSafeLogger(options.logger);
   const poller = new JobPoller(store, jobPort, artifacts, {
     logger: (event) => logger({ event: String(event.event ?? 'job.event') }),
   });
