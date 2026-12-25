@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { NARRATION_VERSION } from './narration.js';
 
 export type SessionStatus = 'collecting' | 'awaiting_confirmation' | 'confirmed' | 'generating' | 'done';
 export type JobStatus = 'pending_dispatch' | 'queued' | 'running' | 'done' | 'failed';
@@ -363,20 +364,12 @@ export function validateMusicSelection(musica: MusicSelection | undefined): void
 }
 
 /**
- * Roteiro solene determinístico a partir dos dados confirmados — sem
- * inventar dados (spec §44). É este texto que entra no digest do recibo:
- * mudar qualquer campo muda o pedido assinado.
+ * Roteiro da vinheta: padrão "Nota de falecimento" (skill
+ * `skill-vinhetas-nota-falecimento` v2.0.0). A implementação e as regras
+ * vivem em `narration.ts` (com cópia rastreável em
+ * `docs/skill-vinhetas-nota-falecimento.md`).
  */
-export function buildNarrationText(data: CardData): string {
-  const parts = [
-    `É com profundo pesar que comunicamos o falecimento de ${data.nome}, ocorrido em ${data.falecimento}, em ${data.cidade}.`,
-    `Sua história começou em ${data.nascimento}.`,
-    `O velório será realizado em ${data.velorio}.`,
-    `O sepultamento será em ${data.sepultamento}.`,
-    data.mensagem,
-  ];
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
-}
+export { buildNarrationText } from './narration.js';
 
 /**
  * Overrides de apresentação permitidos nos ajustes pós-confirmação.
@@ -419,7 +412,11 @@ export function newReceiptId(): string {
 
 export function computeDataHash(data: CardData): string {
   validateCardData(data);
-  return sha256Hex(canonicalJson(data));
+  // A versão do roteiro entra no hash: mudar o texto da vinheta (25/dez/2026,
+  // padrão "Nota de falecimento") invalida cards e confirmações emitidos com o
+  // texto antigo — o visitante reconfere e confirma de novo, em vez de receber
+  // um áudio diferente do que leu. `data_version` sobe na próxima edição.
+  return sha256Hex(canonicalJson({ ...data, narration_version: NARRATION_VERSION }));
 }
 
 export function buildCard(data: CardData, dataVersion: number): ConfirmationCard {
