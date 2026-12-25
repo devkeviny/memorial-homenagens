@@ -435,8 +435,11 @@ export class MemorySessionStore implements SessionStore {
   }
 
   countChatAudio(sessionId: string): number {
+    // N2 do parecer r2: igual ao SQLite — só `pending`/`ready` contam.
     let total = 0;
-    for (const record of this.chatAudio.values()) if (record.session_id === sessionId) total += 1;
+    for (const record of this.chatAudio.values()) {
+      if (record.session_id === sessionId && (record.status === 'pending' || record.status === 'ready')) total += 1;
+    }
     return total;
   }
 

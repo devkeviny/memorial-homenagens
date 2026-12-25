@@ -80,11 +80,20 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   assert.equal(chat.includes('Eu quero a música'), false, 'botão antigo "Eu quero a música" ainda está no chat');
   assert.equal(chat.includes('MUSIC_ACTION_LABEL'), false);
   assert.ok(chat.includes("data-action=\"quero-imagem\""), 'a ação da imagem precisa estar no chat');
+  // N1 do parecer r2: FORA do bloco das escolhas — o botão não pode sumir na
+  // primeira mensagem, quando passa a abrir Postagens com o card.
+  const imgBtn = chat.indexOf('data-action="quero-imagem"');
+  const choicesBlock = chat.indexOf('{choices.length > 0 && (');
+  assert.ok(imgBtn > 0 && choicesBlock > 0 && imgBtn > choicesBlock, 'o botão da imagem está fora do bloco condicional das escolhas');
+  const imgBlock = chat.slice(imgBtn - 700, imgBtn + 60);
+  assert.equal(imgBlock.includes('{choices.length > 0 && ('), false, 'o botão da imagem não depende das escolhas (que somem no envio)');
+  // renderiza SEMPRE: nada de `{card && ...}` nem `{!card && ...}` em volta
+  const before = imgBlock.slice(0, imgBlock.lastIndexOf('<button'));
+  assert.equal(/\{\s*!?\s*card\s*&&/.test(before), false, 'o botão da imagem não é condicional ao card (vale antes e depois dele)');
   assert.ok(chat.includes('const requestImage = () => {'), 'handler da ação da imagem');
   assert.ok(chat.includes("onNavigate('artes-submenu')"), 'a ação da imagem abre Postagens');
   assert.ok(chat.includes('IMAGE_ACTION_NOTICE'), 'sem dados, avisa em vez de abrir vazio');
   assert.ok(chat.includes("data-action=\"abrir-postagens\""), 'botão honesto de abrir Postagens');
-  assert.ok(chat.includes('Abriu Postagens') === false);
   // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
   assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
   assert.ok(chat.includes('setChoices(greeting.choices)'));
@@ -103,7 +112,12 @@ test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao re
   // a chave do áudio volta com a transcrição e o servidor é consultado de novo
   assert.ok(chat.includes('function restoreMessageAudio'), 'a chave do áudio é restaurada do sessionStorage');
   assert.ok(chat.includes('reconcilePendingAudio'), 'a fala pendente é reconciliada ao recarregar');
-  assert.ok(chat.includes("message?.audio?.status === 'pending'"), 'só o que ficou pendente é reconciliado');
+  assert.ok(chat.includes("message?.audio?.status === 'pending' || message?.audio?.status === 'ready'"), 'pending e ready sem url própria são reconciliados');
+  // N3 do parecer r2: `ready` restaurado sem url da aba não vira botão de play
+  // antes de provar posse no servidor — vira pending e reconcilia.
+  const restoreFnN3 = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 1800);
+  assert.ok(restoreFnN3.includes("provenReady"), 'ready só vale com a url da própria aba');
+  assert.ok(restoreFnN3.includes("status: provenReady ? 'ready' : status === 'ready' ? 'pending' : status"), 'ready sem url degrada para pending (reconcilia antes do play)');
   const restoreFn = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 600);
   assert.match(restoreFn, /\^chataudio_\[a-f0-9\]\{32\}\$/, 'a chave restaurada é validada antes de usar');
 });

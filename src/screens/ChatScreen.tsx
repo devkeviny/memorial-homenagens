@@ -63,10 +63,14 @@ function restoreMessageAudio(value: unknown): MessageAudio | undefined {
   if (typeof audio.key !== 'string' || !/^chataudio_[a-f0-9]{32}$/.test(audio.key)) return undefined;
   const status: ReplyAudioStatus = audio.status === 'ready' || audio.status === 'pending' || audio.status === 'unavailable'
     ? audio.status : 'pending';
+  // N3 do parecer r2: `ready` restaurado SEM a url da própria aba (a object URL
+  // morre com ela) vira `pending` — o balão reconcilia com o servidor antes de
+  // oferecer o play, e uma chave alheia nunca vira botão "falso": a posse é
+  // provada na consulta (404/403), não na transcrição.
+  const provenReady = status === 'ready' && typeof audio.url === 'string' && audio.url !== '';
   return {
     key: audio.key,
-    status,
-    ...(typeof audio.url === 'string' && audio.url ? { url: audio.url } : {}),
+    status: provenReady ? 'ready' : status === 'ready' ? 'pending' : status,
     ...(typeof audio.reason === 'string' ? { reason: audio.reason } : {}),
   };
 }
@@ -327,7 +331,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       const parsed: unknown = raw ? JSON.parse(raw) : null;
       if (Array.isArray(parsed)) restored = parsed as Message[];
     } catch { return; }
-    const pending = restored.filter(message => message?.audio?.status === 'pending' && typeof message.audio.key === 'string');
+    const pending = restored.filter(
+      message => (message?.audio?.status === 'pending' || message?.audio?.status === 'ready')
+        && typeof message.audio.key === 'string',
+    );
     if (pending.length === 0) return;
     setMessages(previous => {
       for (const message of previous) {
@@ -932,17 +939,25 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                 {choice.label}
               </button>
             ))}
-            {/* E2 do parecer do PR #9: a ação da imagem voltou para o chat. */}
-            <button
-              type="button"
-              data-action="quero-imagem"
-              onClick={requestImage}
-              className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-sm font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30"
-            >
-              {IMAGE_ACTION_LABEL}
-            </button>
           </div>
         )}
+
+        {/*
+          E2 do parecer do PR #9 + N1 do parecer r2: a ação da imagem vive FORA
+          do bloco das escolhas (que é limpo no envio da primeira mensagem) e
+          renderiza SEMPRE — depois do card é justamente quando ela abre
+          Postagens com os dados coletados.
+        */}
+        <div className="px-1 pt-1" role="group" aria-label="Artes em imagem">
+          <button
+            type="button"
+            data-action="quero-imagem"
+            onClick={requestImage}
+            className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-sm font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30"
+          >
+            {IMAGE_ACTION_LABEL}
+          </button>
+        </div>
 
         {imageHint && (
           <div className="px-1">

@@ -220,7 +220,11 @@ export class ChatVoiceService {
       if (fresh) return this.view(existing);
     }
     if (!spoken) return refuse('empty_text');
-    // Cota por sessão (a sessão vive 7 dias; o expurgo apaga as linhas junto).
+    // Cota por sessão de falas VIVAS (N2 do parecer r2): `ready` consumido e
+    // `pending` em andamento contam; recusa e falha do motor não gastam a cota —
+    // uma rajada não pode deixar a própria sessão muda nem um audio-service
+    // fora do ar bloquear a sessão para sempre. O expurgo da sessão apaga as
+    // linhas junto, então a cota acompanha a vida da sessão (7 dias).
     if (this.store.countChatAudio(sessionId) >= this.limits.sessionQuota) return refuse('rate_limited');
     // Fila cheia: recusa em vez de enfileirar trabalho infinito.
     if (this.running >= this.limits.concurrency && this.queue.length >= this.limits.queueMax) {

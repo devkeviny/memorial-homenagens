@@ -176,7 +176,11 @@ export interface SessionStore {
   failChatAudio(audioKey: string, reason: string): void;
   /** Posse do artefato de fala do chat (rota de download dos artefatos). */
   sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean;
-  /** Quantas falas a sessão já pediu (cota por sessão — B1 do parecer). */
+  /**
+   * Quantas falas da sessão estão vivas (`pending`/`ready`) — é a base da cota
+   * (B1/N2 do parecer): recusas e falhas não gastam a cota, senão uma rajada
+   * deixa a própria sessão muda e um motor fora do ar bloqueia para sempre.
+   */
   countChatAudio(sessionId: string): number;
   /**
    * Abre o atendimento sem "mensagem do visitante": grava só a fala do agente

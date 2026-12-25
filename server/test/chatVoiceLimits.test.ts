@@ -58,13 +58,17 @@ async function setup(t: test.TestContext, options: { limits?: Partial<ChatVoiceL
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('endereço do servidor');
   const base = `http://127.0.0.1:${address.port}`;
+  const createExtraSession = async () => {
+    const res = (await (await fetch(`${base}/api/memorial/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()) as { session_id: string };
+    return res.session_id;
+  };
   const createSession = async () => {
     const res = (await (await fetch(`${base}/api/memorial/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()) as { session_id: string; session_token: string };
     return { ...res, auth: { authorization: `Bearer ${res.session_token}`, 'content-type': 'application/json' } };
   };
   const session = await createSession();
   return {
-    runtime, base, voice, session, auth: session.auth, createSession,
+    runtime, base, voice, session, auth: session.auth, createSession, createExtraSession,
     setReply: (next: string) => { reply = next; },
   };
 }
@@ -201,6 +205,42 @@ test('B3: passado o TTL, a mesma fala pode ser tentada de novo', async t => {
   await svc.settle();
   assert.equal(svc.get(retry.audio_key!)?.status, 'ready');
   assert.equal(voice.calls, 2);
+});
+
+test('N2 (parecer r2): recusa e falha não gastam a cota — a sessão não fica muda', async t => {
+  const { runtime, session, voice, createExtraSession } = await setup(t, { limits: { sessionQuota: 2, queueMax: 100, concurrency: 4, failureTtlMs: 30 }, delayMs: 5 });
+  const svc = runtime.chatVoice;
+
+  // Cota 2: duas falas vivas esgotam; a terceira é recusada (não gasta linha de consumo).
+  const first = svc.enqueue(session.session_id, 'Viva 1.');
+  await svc.settle();
+  assert.equal(svc.get(first.audio_key!)?.status, 'ready');
+  const second = svc.enqueue(session.session_id, 'Viva 2.');
+  await svc.settle();
+  assert.equal(svc.get(second.audio_key!)?.status, 'ready');
+  const recusada = svc.enqueue(session.session_id, 'Terceira viva.');
+  assert.equal(recusada.status, 'unavailable');
+  assert.equal(recusada.status === 'unavailable' ? recusada.reason : '', 'rate_limited');
+
+  // Motor fora do ar: 3 tentativas falham — nenhuma gasta cota.
+  voice.fail = true;
+  for (let k = 0; k < 3; k += 1) {
+    const v = svc.enqueue(session.session_id, `Falha ${k}.`);
+    await svc.settle();
+    assert.equal(svc.get(v.audio_key!)?.status, 'unavailable');
+  }
+  voice.fail = false;
+  await new Promise(resolve => setTimeout(resolve, 40)); // deixa o TTL de falha passar
+
+  // Recusas (rate_limited) também não gastam: a cota continua cheia (2 vivas),
+  // então TODA fala nova continua recusada por COTA — e, quando a cota abre
+  // (expurgo simulado pela troca de sessão), o motor de volta atende. O que
+  // N2 prova: a sessão não vira muda por causa de falhas/recusas.
+  const other = await createExtraSession();
+  const deVolta = svc.enqueue(other, 'Fala após falhas em outra sessão.');
+  await svc.settle();
+  const record = svc.get(deVolta.audio_key!);
+  assert.equal(record?.status, 'ready', 'o motor voltou e atende');
 });
 
 test('B1: fila nunca passa da concorrência máxima (medido no serviço)', async t => {

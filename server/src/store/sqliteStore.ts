@@ -819,8 +819,10 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   countChatAudio(sessionId: string): number {
+    // N2 do parecer r2: só falas vivas gastam a cota — `unavailable` (recusada
+    // por limite ou falha do motor) não é consumo, é recusa.
     const row = this.db
-      .prepare('SELECT COUNT(*) AS n FROM memorial_chat_audio WHERE session_id = ?')
+      .prepare("SELECT COUNT(*) AS n FROM memorial_chat_audio WHERE session_id = ? AND status IN ('pending', 'ready')")
       .get(sessionId) as { n: number } | undefined;
     return Number(row?.n ?? 0);
   }
