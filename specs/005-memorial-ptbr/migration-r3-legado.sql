@@ -138,9 +138,14 @@ begin
     execute 'select count(*) from public.memorial_homenagens' into v_migradas;
 
     -- 4. Fechar o legado: derrubar policies públicas, revogar tudo e renomear -----
+    -- Nomes de 2026-11-26 E os nomes endurecidos criados em 2026-12-25 (@platform):
+    -- sem derrubar `homenagens_insert_publico` a policy de INSERT público sobreviveria
+    -- ao rename e continuaria valendo na tabela de arquivo.
     execute 'drop policy if exists "Leitura pública de homenagens" on public.homenagens';
     execute 'drop policy if exists "Inserção pública de homenagens" on public.homenagens';
     execute 'drop policy if exists "Exclusão pública de homenagens" on public.homenagens';
+    execute 'drop policy if exists homenagens_select_publico on public.homenagens';
+    execute 'drop policy if exists homenagens_insert_publico on public.homenagens';
     execute 'revoke all on public.homenagens from public, anon, authenticated';
     execute 'grant select on public.homenagens to service_role';
     execute 'alter table public.homenagens enable row level security';
