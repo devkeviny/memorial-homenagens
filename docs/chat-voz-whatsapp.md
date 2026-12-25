@@ -55,6 +55,32 @@ Quando estoura cota ou fila, a fala é recusada na hora com
 responde **429** com `Retry-After: 30`. A conversa continua **200** com o texto
 do agente — o limite é da fala, não do atendimento.
 
+## Casca visual: comportamento de WhatsApp, cores e fonte do site (26/dez/2026)
+
+"Estilo WhatsApp" é **comportamento** (bolhas, hora, nota de voz, "digitando…",
+"Tentar novamente"), nunca paleta. O PR #9 (`6be42d0`) tinha trocado as cores do
+chat por hexadecimais do WhatsApp (`#0b141a`, `#202c33`, `#005c4b`, `#d9fdd3`,
+`#00a884`…) e a fonte por `Segoe UI/Helvetica`; voltamos aos tokens do site
+(`src/index.css`): fundo `bg-canvas`, bolha do agente `bg-surface` + hairline,
+bolha do visitante `var(--btn-action-bg)`, acento pontual `--accent-wine`,
+fonte `font-sans` (Plus Jakarta Sans). Tudo nomeado em `src/lib/chatShell.ts`
+(`CHAT_PALETTE`), com teste que proíbe hexadecimal do WhatsApp no chat.
+
+- **Nota de voz** (`src/components/VoiceNote.tsx`): bolha própria, depois do
+  texto. Waveform de 36 barras tirada da **amplitude real** do áudio
+  (`computeWaveform`, via `AudioContext.decodeAudioData`, até 4096 amostras — não
+  trava com áudio longo); duração real antes de tocar; progresso pinta a
+  waveform; seek por leitor de tela. Enquanto gera: "gravando áudio…". Se a fala
+  falhar (`unavailable`), a bolha some e **o texto fica**.
+- **"digitando…"** só enquanto o agente responde. Ordem: digitando → texto →
+  nota "gravando áudio…" → nota pronta.
+- **Aviso do sistema** (`SystemNotice`): centrado, texto inteiro, sem animação
+  letra a letra (o `BlurText` saiu do chat).
+- **Falha de envio**: a bolha do visitante fica, com "Tentar novamente" que
+  reenvia a mesma mensagem.
+- **Microfone**: o do ditado do navegador (só transcreve para o campo) ficou
+  **escondido** até o PR do áudio do visitante.
+
 ## Botões de resposta e exemplos (25/dez/2026)
 
 O contrato do agente ganhou dois campos **opcionais**:

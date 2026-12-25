@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, CheckCircle2, Heart, Send, Mic, MicOff, ImagePlus, RefreshCw, Play, Pause, Download, Loader2, X,
-  Lightbulb,
+  Lightbulb, AlertCircle,
 } from 'lucide-react';
+
 import { ScreenId } from '../types';
 import { MemorialApi, MemorialCard, MemorialResponse, MemorialJob, VoicesResponse } from '../lib/memorialApi';
 import {
@@ -20,13 +21,14 @@ import {
 } from '../lib/ux';
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import {
-  CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, WHATSAPP_FONT_STACK, formatAudioSeconds, formatChatTime,
+  CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, formatChatTime,
   isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readReplyAudio,
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
 import { motion, useReducedMotion } from 'framer-motion';
-import BlurText from '../components/BlurText/BlurText';
+import { VoiceNote } from '../components/VoiceNote';
+import { CHAT_PALETTE, CHAT_FONT } from '../lib/chatShell';
 import { ImageTouchModal } from '../components/ImageTouchModal';
 
 interface ChatScreenProps { onNavigate: (screen: ScreenId) => void; onOpenPix: () => void }
@@ -50,6 +52,8 @@ type Message = {
   audio?: MessageAudio;
   /** Botões de resposta desta mensagem (pergunta fechada) — 25/dez/2026. */
   choices?: ChatChoice[];
+  /** Envio falhou: a bolha fica, com estado de erro e "Tentar novamente" (26/dez/2026). */
+  failed?: boolean;
 };
 
 /** Traduz o `reply_audio` do servidor para o estado do balão. */
@@ -102,8 +106,25 @@ const TRANSCRIPT_KEY = 'memorial_conversation_v1';
 const POLL_READABLE_CAP = 20;
 const AUTO_POLL_HUMAN_NOTICE = 'Estamos preparando sua homenagem — leva cerca de 1 minuto. Você pode fechar esta tela que continuamos por aqui.';
 
-/** Bola de áudio estilo WhatsApp: alturas fixas da waveform (px). */
-const WAVEFORM_BARS = [8, 14, 20, 11, 17, 9, 15, 12, 19, 10, 16, 7, 13, 18, 9, 11, 15, 8];
+/**
+ * Aviso do sistema (26/dez/2026): centrado, como um aviso discreto do WhatsApp.
+ * O texto entra INTEIRO, sem animação letra a letra (o BlurText do título do
+ * cabeçalho deixava pedaços de letra soltos à esquerda do aviso de retomada).
+ * `role="status"` para leitor de tela; sem `motion`.
+ */
+function SystemNotice({ kind, text }: { kind: 'info' | 'error'; text: string }) {
+  return (
+    <div className="flex justify-center px-3 py-1.5" data-system-notice={kind}>
+      <p
+        role={kind === 'error' ? 'alert' : 'status'}
+        className={`max-w-[90%] text-center text-[12.5px] leading-snug px-3 py-1.5 rounded-lg ${kind === 'error' ? `bg-red-950/60 text-red-200 border border-red-900 dark:bg-red-950/60 dark:text-red-200 ${CHAT_PALETTE.erro}` : CHAT_PALETTE.aviso}`}
+        data-system-notice-text
+      >
+        {text}
+      </p>
+    </div>
+  );
+}
 
 /** Ação da imagem no chat (E2 do parecer): rótulo e aviso honesto. */
 const IMAGE_ACTION_LABEL = 'Eu quero a imagem';
@@ -122,12 +143,10 @@ const POLL_MAX_ATTEMPTS = 20;
  * conversa dizendo o que faz e oferece escolhas de verdade
  * (`CHAT_CHOICES` vindas do servidor), sem botão que não corresponde ao fluxo.
  */
-const WHATSAPP_CHAT_BG = 'bg-[#efeae2] dark:bg-[#0b141a]';
-const BUBBLE_ASSISTANT =
-  'bg-white text-[#111b21] dark:bg-[#202c33] dark:text-[#e9edef] rounded-2xl rounded-tl-sm shadow-[0_1px_1px_rgba(11,20,26,0.13)]';
-const BUBBLE_USER =
-  'bg-[#d9fdd3] text-[#111b21] dark:bg-[#005c4b] dark:text-[#e9edef] rounded-2xl rounded-tr-sm shadow-[0_1px_1px_rgba(11,20,26,0.13)]';
-const BUBBLE_META = 'text-[12px] text-[#667781] dark:text-[#8696a0]';
+// Paleta do SITE (26/dez/2026): "estilo WhatsApp" é comportamento, não cor.
+const BUBBLE_ASSISTANT = `rounded-2xl rounded-tl-sm ${CHAT_PALETTE.agente}`;
+const BUBBLE_USER = `rounded-2xl rounded-tr-sm ${CHAT_PALETTE.visitante}`;
+const BUBBLE_META_USER = 'text-[12px] opacity-70';
 
 /** Tipos mínimos do reconhecimento de fala do navegador (ditado apenas; nada é gravado). */
 interface SpeechRecognitionLike {
@@ -203,8 +222,6 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const reduzirMovimento = useReducedMotion() ?? false;
   const [imageHint, setImageHint] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
-  const replyAudioRef = useRef<HTMLAudioElement | null>(null);
-  const replyUrlRef = useRef<string | null>(null);
 
   const nextId = useRef(1);
   /**
@@ -289,43 +306,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     }
   }, [append, pollReplyAudio]);
 
-  const stopReplyAudio = useCallback(() => {
-    if (replyAudioRef.current) { replyAudioRef.current.pause(); replyAudioRef.current = null; }
-    if (replyUrlRef.current) { URL.revokeObjectURL(replyUrlRef.current); replyUrlRef.current = null; }
-    setPlayingMessageId(null);
-  }, []);
-
-  /** Ouvir a fala do agente: baixa os bytes autenticados do artefato e toca. */
-  const toggleMessageAudio = async (message: Message) => {
-    const audio = message.audio;
-    if (!audio?.url) return;
-    if (playingMessageId === message.id && replyAudioRef.current) {
-      replyAudioRef.current.pause();
-      setPlayingMessageId(null);
-      return;
-    }
-    updateMessageAudio(message.id, { busy: true });
-    try {
-      const bytes = await getApi().fetchArtifactBytes(audio.url);
-      if (replyAudioRef.current) replyAudioRef.current.pause();
-      if (replyUrlRef.current) URL.revokeObjectURL(replyUrlRef.current);
-      const objectUrl = URL.createObjectURL(bytes);
-      replyUrlRef.current = objectUrl;
-      const element = new Audio(objectUrl);
-      replyAudioRef.current = element;
-      element.onended = () => setPlayingMessageId(null);
-      element.onloadedmetadata = () => {
-        if (Number.isFinite(element.duration)) updateMessageAudio(message.id, { durationS: element.duration });
-      };
-      await element.play();
-      setPlayingMessageId(message.id);
-    } catch (err) {
-      updateMessageAudio(message.id, { status: 'unavailable' });
-      setError(describeError(err));
-    } finally {
-      updateMessageAudio(message.id, { busy: false });
-    }
-  };
+  /** Outra tela/navegação: para a nota de voz que estiver tocando. */
+  const stopReplyAudio = useCallback(() => { setPlayingMessageId(null); }, []);
 
   // Guarda a conversa desta aba: se a página recarregar no meio do atendimento,
   // o visitante reencontra o que já conversou (o servidor mantém o progresso).
@@ -523,22 +505,46 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     return view;
   };
 
+  const deliver = async (text: string, userMessageId: number) => {
+    const result = await getApi().sendChat(text) as MemorialResponse;
+    const view = applyResponse(result);
+    if (view.reply) {
+      const audio = audioStateFrom(readReplyAudio(result.reply_audio));
+      // Botões (pergunta fechada) e exemplo discreto vêm junto da resposta.
+      const replyChoices = readChatChoices((result as { choices?: unknown }).choices);
+      const id = append('assistant', view.reply, audio, replyChoices);
+      if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
+      setExample(readAgentExample((result as { example?: unknown }).example));
+    }
+  };
+
   const sendText = (raw: string) => {
     const text = raw.trim();
     if (!text || busy) return;
-    append('user', text);
+    const userMessageId = append('user', text);
     setInput('');
     setExample(undefined);
     void run(async () => {
-      const result = await getApi().sendChat(text) as MemorialResponse;
-      const view = applyResponse(result);
-      if (view.reply) {
-        const audio = audioStateFrom(readReplyAudio(result.reply_audio));
-        // Botões (pergunta fechada) e exemplo discreto vêm junto da resposta.
-        const replyChoices = readChatChoices((result as { choices?: unknown }).choices);
-        const id = append('assistant', view.reply, audio, replyChoices);
-        if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
-        setExample(readAgentExample((result as { example?: unknown }).example));
+      try {
+        await deliver(text, userMessageId);
+      } catch (err) {
+        // Como no WhatsApp: a bolha do visitante FICA, com erro e reenvio.
+        setMessages(previous => previous.map(m => (m.id === userMessageId ? { ...m, failed: true } : m)));
+        throw err;
+      }
+    });
+  };
+
+  /** "Tentar novamente": limpa o erro e reenvia a MESMA mensagem. */
+  const retryMessage = (message: Message) => {
+    if (busy) return;
+    setMessages(previous => previous.map(m => (m.id === message.id ? { ...m, failed: false } : m)));
+    setError('');
+    void run(async () => {
+      try {
+        await deliver(message.text, message.id);
+      } catch {
+        setMessages(previous => previous.map(m => (m.id === message.id ? { ...m, failed: true } : m)));
       }
     });
   };
@@ -890,6 +896,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const approvedList = voices ? approvedVoices(voices.voices) : [];
   const dictating = dictation.phase === 'listening' || dictation.phase === 'requesting';
+  /** Há fala do agente ainda sendo gerada: a nota de voz mostra "gravando áudio…". */
+  const vozPendente = messages.some(m => m.audio?.status === 'pending');
   const confirmBlocked = busy || version === null || !card || !canConfirmVoice(voiceMode);
 
   return (
@@ -898,22 +906,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         <div className="flex items-center gap-3">
           <button onClick={() => onNavigate('home')} className="w-11 h-11 flex items-center justify-center rounded-xl btn-tactile text-secondary shrink-0" aria-label="Voltar ao início"><ArrowLeft className="w-5 h-5 text-accent-wine" /></button>
           <div>
-            <BlurText text="Atendimento Solene" delay={40} animateBy="words" direction="top" className="text-base sm:text-lg font-bold text-primary" />
+            <h1 className="text-base sm:text-lg font-bold text-primary">Atendimento Solene</h1>
             <p className="text-[13px] sm:text-sm text-secondary">Por mensagem{humanStatus(status, job?.status) ? ` · ${humanStatus(status, job?.status)}` : ''}</p>
           </div>
         </div>
       </div>
 
       <div
-        className={`flex-1 overflow-y-auto px-3 sm:px-8 py-5 space-y-2 max-w-4xl w-full mx-auto ${WHATSAPP_CHAT_BG}`}
-        style={{ fontFamily: WHATSAPP_FONT_STACK }}
-        data-chat-shell="whatsapp"
+        className={`flex-1 overflow-y-auto px-3 sm:px-8 py-5 space-y-2 max-w-4xl w-full mx-auto ${CHAT_PALETTE.fundo} ${CHAT_FONT}`}
+        data-chat-shell="site"
       >
         {hydrating && (
-          <p role="status" className="text-center text-xs text-[#667781] dark:text-[#8696a0] py-2">
-            Verificando se há um atendimento em andamento…
-          </p>
+          <SystemNotice kind="info" text="Verificando se há um atendimento em andamento…" />
         )}
+        {notice && <SystemNotice kind="info" text={notice} />}
 
         {messages.map(message => {
           const isUser = message.sender === 'user';
@@ -927,7 +933,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} px-1`}
               data-message-id={message.id}
             >
-              <div className={`relative max-w-[85%] sm:max-w-[75%] px-3 py-2 ${isUser ? BUBBLE_USER : BUBBLE_ASSISTANT}`}>
+              <div className={`relative max-w-[85%] sm:max-w-[75%] px-3 py-2 ${isUser ? BUBBLE_USER : BUBBLE_ASSISTANT} ${message.failed ? 'opacity-70' : ''}`}>
                 <div className="text-[15px] leading-[1.38] whitespace-pre-wrap break-words">
                   {parseBold(message.text).map((segment, part) => (
                     segment.bold
@@ -936,57 +942,34 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   ))}
                 </div>
 
-                {/* Fala do agente: player do WhatsApp + "gravando áudio…" enquanto gera */}
-                {!isUser && message.audio && (
-                  <div className="mt-1.5 flex items-center gap-2">
-                    {message.audio.status === 'ready' && message.audio.url && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => { void toggleMessageAudio(message); }}
-                          aria-label={tocando ? 'Pausar a fala do atendimento' : 'Ouvir a fala do atendimento'}
-                          aria-pressed={tocando}
-                          className="w-9 h-9 flex items-center justify-center rounded-full bg-[#00a884] text-white shrink-0 disabled:opacity-60"
-                          disabled={Boolean(message.audio.busy)}
-                        >
-                          {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                        </button>
-                        {/* bola de áudio: waveform anima enquanto toca (respeita reduzir movimento) */}
-                        <span
-                          className="flex items-center gap-[3px] h-6 px-1"
-                          aria-hidden="true"
-                          data-audio-waveform={tocando ? 'playing' : 'idle'}
-                        >
-                          {WAVEFORM_BARS.map((altura, bar) => (
-                            <motion.span
-                              key={bar}
-                              className="w-[3px] rounded-full bg-[#00a884]/70"
-                              initial={{ height: altura }}
-                              animate={tocando && !reduzirMovimento
-                                ? { height: [altura, Math.max(4, altura * 0.35), Math.min(22, altura * 1.35), altura] }
-                                : { height: altura }}
-                              transition={tocando && !reduzirMovimento
-                                ? { duration: 0.9, repeat: Infinity, delay: bar * 0.06, ease: 'easeInOut' }
-                                : { duration: 0.15 }}
-                            />
-                          ))}
-                        </span>
-                        <span className={`${BUBBLE_META} tabular-nums`} data-audio-duration>
-                          {message.audio.durationS ? formatAudioSeconds(message.audio.durationS) : 'Ouvir'}
-                        </span>
-                      </>
-                    )}
-                    {message.audio.status === 'pending' && (
-                      <span className={`${BUBBLE_META} flex items-center gap-1.5`} role="status">
-                        <Mic className="w-3.5 h-3.5 animate-pulse" />
-                        {CHAT_RECORDING_LABEL}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                <span className={`${BUBBLE_META} block text-right mt-0.5 tabular-nums`}>{formatChatTime(message.at)}</span>
+                {/* Hora + estado do envio (✓✓ enviado, ! não enviado — como no WhatsApp) */}
+                <div className="flex items-center justify-end gap-1 mt-0.5">
+                  {isUser && message.failed && (
+                    <button
+                      type="button"
+                      onClick={() => retryMessage(message)}
+                      className={`text-[12px] font-semibold underline underline-offset-2 ${CHAT_PALETTE.erro}`}
+                      data-retry
+                    >
+                      <AlertCircle className="w-3.5 h-3.5" /> Tentar novamente
+                    </button>
+                  )}
+                  <span className={`${BUBBLE_META_USER} tabular-nums`}>{formatChatTime(message.at)}</span>
+                </div>
               </div>
+
+              {/* Fala do agente: bolha PRÓPRIA, como nota de voz (texto é uma mensagem, voz é a seguinte) */}
+              {!isUser && message.audio && (
+                <VoiceNote
+                  id={`${message.id}`}
+                  state={{ key: message.audio.key, status: message.audio.status, url: message.audio.url, durationS: message.audio.durationS, reason: message.audio.reason }}
+                  fetchBytes={url => getApi().fetchArtifactBytes(url)}
+                  playingId={playingMessageId === message.id ? `${message.id}` : null}
+                  onPlayingChange={id => setPlayingMessageId(id ? Number(id) : null)}
+                  onDuration={s => updateMessageAudio(message.id, { durationS: s })}
+                  onUnavailable={() => updateMessageAudio(message.id, { status: 'unavailable' })}
+                />
+              )}
 
               {/* Botões de resposta da mensagem (pergunta fechada): clicar envia a
                   mensagem da opção, como se a pessoa tivesse digitado. */}
@@ -1004,7 +987,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                       disabled={busy}
                       whileTap={reduzirMovimento ? undefined : { scale: 0.97 }}
                       onClick={() => chooseOnMessage(message.id, choice)}
-                      className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-[15px] font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-[#7ee8c8] dark:focus-visible:ring-offset-[#202c33]"
+                      className={`min-h-11 px-4 py-2.5 rounded-full text-[15px] font-semibold border border-hairline transition-colors disabled:opacity-50 ${CHAT_PALETTE.agente} ${CHAT_PALETTE.foco}`}
                       data-choice={choice.id}
                     >
                       {choice.label}
@@ -1027,7 +1010,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             type="button"
             data-action="quero-imagem"
             onClick={requestImage}
-            className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-sm font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30"
+            className={`min-h-11 px-4 py-2.5 rounded-full text-sm font-semibold border border-hairline transition-colors ${CHAT_PALETTE.agente} ${CHAT_PALETTE.foco}`}
           >
             {IMAGE_ACTION_LABEL}
           </button>
@@ -1047,13 +1030,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </div>
         )}
 
+        {/* "digitando…" só enquanto o AGENTE responde. Enquanto a voz gera, quem avisa
+            é a própria nota ("gravando áudio…") — sem duplicar o aviso. */}
         {busy && (
-          <div className="flex justify-start px-1">
+          <div className="flex justify-start px-1" data-typing-indicator="agent">
             <div role="status" aria-live="polite" className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2`}>
-              <span className="text-[13px] text-[#667781] dark:text-[#8696a0]">{CHAT_TYPING_LABEL}</span>
+              <span className="text-[13px] text-secondary">{CHAT_TYPING_LABEL}</span>
               <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
                 {[0, 1, 2].map(dot => (
-                  <span key={dot} className="w-1.5 h-1.5 rounded-full bg-[#8696a0] animate-bounce" style={{ animationDelay: `${dot * 120}ms` }} />
+                  <motion.span
+                    key={dot}
+                    className="w-1.5 h-1.5 rounded-full bg-secondary"
+                    animate={reduzirMovimento ? undefined : { y: [0, -3, 0], opacity: [0.5, 1, 0.5] }}
+                    transition={{ duration: 0.9, repeat: Infinity, delay: dot * 0.12 }}
+                  />
                 ))}
               </span>
             </div>
@@ -1259,8 +1249,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </div>
         )}
 
-        {notice && <p role="status" className="p-3 rounded-xl bg-surface border border-hairline text-xs text-secondary">{notice}</p>}
-        {error && <p role="alert" className="p-4 rounded-xl border border-red-300 text-red-700 bg-surface">{error}</p>}
+        {error && <SystemNotice kind="error" text={error} />}
       </div>
 
       {/* Ditado por voz (opcional) */}
@@ -1280,7 +1269,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             className="max-w-4xl mx-auto mb-2 text-[13px] leading-snug text-secondary flex items-start gap-1.5"
             data-example-hint
           >
-            <Lightbulb className="w-4 h-4 mt-[1px] shrink-0 text-accent-wine/70" aria-hidden="true" />
+            <Lightbulb className="w-4 h-4 mt-[1px] shrink-0 text-secondary" aria-hidden="true" />
             <span>
               <span className="text-muted">ex.:</span>{' '}
               <span className="italic">{example}</span>
@@ -1295,17 +1284,22 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             aria-label="Mensagem"
             enterKeyHint="send"
             autoComplete="off"
-            className="flex-1 min-w-0 bg-transparent border-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#075e54] dark:focus-visible:ring-[#7ee8c8] focus-visible:ring-offset-2 focus-visible:ring-offset-surface rounded-full text-primary placeholder:text-muted text-[16px] py-2"
+            className={`flex-1 min-w-0 bg-transparent border-none focus:outline-none rounded-full text-primary placeholder:text-muted text-[16px] py-2 ${CHAT_PALETTE.foco}`}
           />
-          <button
-            type="button"
-            onClick={toggleDictation}
-            aria-label={dictating ? 'Parar ditado por voz' : 'Ativar ditado por voz'}
-            title="Ditado por voz (transcreve em texto; não grava nem envia áudio)"
-            className={`w-11 h-11 flex items-center justify-center rounded-full btn-tactile shrink-0 ${dictating ? 'btn-tactile-white' : 'text-secondary'}`}
-          >
-            {dictating ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
+          {/* Item 8 (26/dez/2026): o microfone fazia DITADO do navegador (só transcreve
+              para o campo, não grava nem envia áudio). O Kevinny esperava nota de voz.
+              Botão morto é pior que ausente: fica escondido até o PR do áudio do
+              visitante (gravar + transcrever). O código do ditado continua no lib. */}
+          {false && (
+            <button
+              type="button"
+              onClick={toggleDictation}
+              aria-label={dictating ? 'Parar ditado por voz' : 'Ativar ditado por voz'}
+              className={`w-11 h-11 flex items-center justify-center rounded-full btn-tactile shrink-0 ${dictating ? 'btn-tactile-white' : 'text-secondary'}`}
+            >
+              {dictating ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+            </button>
+          )}
           <button type="submit" disabled={busy || !input.trim()} aria-label="Enviar mensagem" className="w-11 h-11 flex items-center justify-center rounded-full btn-tactile-white shrink-0 disabled:opacity-50"><Send className="w-5 h-5" /></button>
         </div>
         {dictation.phase !== 'idle' && dictation.phase !== 'listening' && dictation.phase !== 'requesting' && (

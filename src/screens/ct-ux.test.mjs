@@ -152,20 +152,31 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   assert.ok(chat.includes('const choiceLock = useRef(false);'), 'trava síncrona do clique');
   assert.match(chat, /if \(busy \|\| choiceLock\.current\) return;\s*\n\s*choiceLock\.current = true;/, 'primeiro toque fecha a porta');
   assert.match(chat, /finally \{ setBusy\(false\); choiceLock\.current = false; \}/, 'trava reabre ao fim do turno');
-  // C2: anel de foco visível (só teclado) nos botões de escolha e na entrada
-  assert.ok(chat.includes('focus-visible:ring-2 focus-visible:ring-[#075e54]'), 'anel de foco nos botões');
+  // C2 (26/dez/2026): anel de foco visível (só teclado) com token do site
   const posBotao = chat.indexOf('data-choice={choice.id}');
   const botao = chat.slice(posBotao - 1200, posBotao);
-  assert.ok(botao.includes('focus-visible:outline-none') && botao.includes('focus-visible:ring-offset-2'), 'botão de escolha tem anel + offset');
-  assert.ok(chat.includes('dark:focus-visible:ring-[#7ee8c8]'), 'anel no escuro com contraste');
-  assert.match(chat, /aria-label="Mensagem"[\s\S]{0,400}focus-visible:ring-2 focus-visible:ring-\[#075e54\]/, 'campo de entrada tem anel de foco');
+  assert.ok(botao.includes('CHAT_PALETTE.foco'), 'botão de escolha aplica o anel de foco do site');
+  assert.match(chat, /aria-label="Mensagem"[\s\S]{0,400}CHAT_PALETTE\.foco/, 'campo de entrada aplica o anel de foco do site');
+  const shell = await read('lib/chatShell.ts');
+  assert.ok(shell.includes('focus-visible:ring-2') && shell.includes('focus-visible:ring-offset-2'), 'o anel do site tem ring e offset');
 
-  // bola de áudio: waveform com framer-motion e respeito a prefers-reduced-motion
-  assert.ok(chat.includes('data-audio-waveform='), 'waveform no balão da fala');
-  assert.ok(chat.includes('WAVEFORM_BARS.map('), 'barras da waveform');
-  assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
-  assert.match(chat, /animate=\{tocando && !reduzirMovimento/, 'sem animação quando o visitante pede menos movimento');
+  // nota de voz: componente próprio, waveform REAL do áudio (não barras fixas), reduced-motion
+  const voice = await read('components/VoiceNote.tsx');
+  assert.ok(chat.includes('<VoiceNote'), 'a fala do agente é uma nota de voz em bolha própria');
+  assert.ok(voice.includes('computeWaveform('), 'waveform tirada da amplitude real do áudio');
+  assert.ok(voice.includes('data-waveform-source='), 'expõe se a waveform veio do áudio');
+  assert.ok(voice.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
+  assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento respeitado na tela');
   assert.match(chat, /initial=\{reduzirMovimento \? false : \{ opacity: 0, y: 10, scale: 0\.98 \}\}/, 'entrada do balão animada (desligável)');
+  // aviso do sistema centrado e sem animação letra a letra
+  assert.ok(chat.includes('function SystemNotice('), 'aviso do sistema centralizado');
+  assert.equal(/<BlurText|import BlurText/.test(chat), false, 'sem BlurText renderizado no chat (letras soltas)');
+  // falha de envio: bolha fica com "Tentar novamente"
+  assert.ok(chat.includes('data-retry') && chat.includes('retryMessage('), 'estado de erro com reenvio');
+  // paleta: nenhum hexadecimal do WhatsApp sobrou no chat
+  for (const hex of ['#0b141a', '#202c33', '#005c4b', '#d9fdd3', '#efeae2', '#00a884', '#075e54']) {
+    assert.equal(chat.includes(hex), false, `cor do WhatsApp (${hex}) saiu do chat`);
+  }
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {

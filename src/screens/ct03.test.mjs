@@ -111,9 +111,9 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
     'data-choices-for=', 
     'CHAT_TYPING_LABEL',
     'CHAT_RECORDING_LABEL',
-    'toggleMessageAudio',
+    'VoiceNote',
     'parseBold(',
-    'WHATSAPP_FONT_STACK',
+    'CHAT_FONT',
   ]) {
     assert.ok(source.includes(needle), `ChatScreen.tsx deveria conter ${needle}`);
   }
