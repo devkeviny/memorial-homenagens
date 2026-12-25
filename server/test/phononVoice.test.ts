@@ -117,9 +117,16 @@ test('pronúncia: "Homenagens" sai como "Omenagens" na fala (o H é mudo em port
   assert.equal(fala, 'Olá! Eu sou o assistente do Memorial de Omenagens.');
   assert.equal(fala.includes('Homenagens'), false, 'a grafia que a voz lia como R não vai para o TTS');
   assert.ok(naTela.includes('Homenagens'), 'a tela continua escrito Homenagens');
-  // só a palavra do nome próprio é trocada
-  assert.equal(plainSpeechText('as homenagens da noite'), 'as homenagens da noite');
+  // A2 do revisor: a palavra sai como "Omenagens" em qualquer caixa, preservando a caixa
   assert.equal(plainSpeechText('Homenagens e mais nada'), 'Omenagens e mais nada');
+  assert.equal(plainSpeechText('as homenagens da noite'), 'as omenagens da noite');
+  assert.equal(plainSpeechText('MEMORIAL DE HOMENAGENS'), 'MEMORIAL DE OMENAGENS');
+  // e o que NÃO deve ser trocado continua intacto
+  assert.equal(plainSpeechText('uma homenagem sincera'), 'uma homenagem sincera');
+  assert.equal(plainSpeechText('vamos homenagear quem partiu'), 'vamos homenagear quem partiu');
+  assert.equal(plainSpeechText('o homenageado recebe as flores'), 'o homenageado recebe as flores');
+  // "homenagens" só some com o H; o resto da palavra fica igual
+  assert.equal(plainSpeechText('Homenageado e homenagem'), 'Homenageado e homenagem');
 });
 
 test('texto falado não destrói o que não é formatação', () => {

@@ -101,10 +101,12 @@ healthcheck do compose:
 ```yaml
 healthcheck:
   test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3).status == 200 else 1)"]
-  interval: 5s
+  interval: 15s
   timeout: 5s
-  retries: 24          # até ~2 min de carregamento (load medido: 0,95 s com cache)
-  start_period: 60s
+  retries: 4
+  start_period: 120s   # carregamento do modelo (medido: ~0,5–7 s)
+# e no memorial-api: depends_on: memorial-voice: { condition: service_healthy }
+# (a abertura do chat já pede voz ao sidecar)
 ```
 
 
@@ -144,10 +146,39 @@ relato. Isolada a palavra, o modelo já lia o H como mudo (H ≈ O); o erro apar
 no contexto "Memorial de Homenagens".
 
 **Correção, na fronteira do ChatVoiceService (`plainSpeechText`, vale para
-qualquer motor):** a lista `PRONUNCIAS` troca `\bHomenagens\b` → `Omenagens`
-**só no texto falado**; a tela continua escrita "Homenagens". WAVs da medição:
-`/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav` (+
-`h_controle_r.wav`, `w_*.wav` isoladas, e `h_medicao.json`).
+qualquer motor):** a lista `PRONUNCIAS` troca `homenagens` (qualquer caixa —
+`Homenagens`, `homenagens`, `HOMENAGENS`, preservando a caixa) → `omenagens`
+**só no texto falado**; a tela continua escrita "Homenagens". `homenagem`,
+`homenagear` e `homenageado` **não** são trocados (teste cobre). WAVs da
+medição: `/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav`.
+
+### O modelo lê todo "h" mudo como "r"? (A4 do revisor — medido)
+
+O modelo é determinístico (a mesma frase sintetizada duas vezes dá o mesmo
+áudio, distância 0), então qualquer diferença medida é do texto. Para cada
+palavra, a mesma frase de luto foi sintetizada **com o H**, **sem o H** (o que a
+pronúncia correta soaria) e **com R**:
+
+| palavra | distância H × semH | H × R | o H vira R? |
+|---|---|---|---|
+| hoje | 0,470 | 0,615 | não |
+| hora | 0,648 | 0,637 | ambíguo (empate) |
+| homenagem | 0,280 | 0,922 | não |
+| homenageado | 0,399 | 0,525 | não |
+| história | 0,364 | 0,808 | não |
+| humilde | 0,417 | 0,562 | não |
+| honra | 0,300 | 1,143 | não |
+| Homenagens | 0,314 | 1,118 | não |
+| homenagens | 0,385 | 0,729 | não |
+| HOMENAGENS | 0,273 | 0,887 | não |
+
+Conclusão: **não é todo "h" mudo** — em 9 das 10 palavras a versão com H fica
+muito mais perto da versão sem H do que da versão com R (só `hora` empatou).
+Por isso **não** se normaliza o H mudo em geral (seria trocar o som de palavras
+que já saem certas); a correção fica pontual em `homenagens`. WAVs e JSON em
+`/opt/data/cache/scratch/phonon-prova/h-mudo/` (`h_mudo.json`, `h_vs_r.json`,
+`*_com_h.wav`, `*_sem_h.wav`, `*_com_r.wav`) — vale o Kevinny ouvir `hoje` e
+`hora` para confirmar.
 
 ## Modelo carregado na subida (medido)
 

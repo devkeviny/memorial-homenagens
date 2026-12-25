@@ -95,8 +95,21 @@ function tirarMarcador(texto: string, regex: RegExp): string {
  * som de R ("Romenagens"). Escrever "Omenagens" na fala reproduz a pronúncia
  * correta (o-n-mê-nagens) sem mexer no que o visitante lê.
  */
-const PRONUNCIAS: ReadonlyArray<[RegExp, string]> = [
-  [/\bHomenagens\b/g, 'Omenagens'],
+/**
+ * "Homenagens" em qualquer caixa (A2 do revisor, 25/dez/2026): a palavra do nome
+ * "Memorial de Homenagens" sai como "Omenagens" na fala — `Homenagens`,
+ * `homenagens`, `HOMENAGENS`, preservando a caixa. Só a forma plural do nome:
+ * `homenagem`, `homenagear` e `homenageado` ficam como estão (teste cobre).
+ */
+function semHDeHomenagens(palavra: string): string {
+  const base = 'omenagens';
+  if (palavra === palavra.toUpperCase()) return base.toUpperCase();
+  if (palavra[0] === palavra[0]?.toUpperCase()) return `O${base.slice(1)}`;
+  return base;
+}
+
+const PRONUNCIAS: ReadonlyArray<[RegExp, (palavra: string) => string]> = [
+  [/\bhomenagens\b/gi, semHDeHomenagens],
 ];
 
 // Marcadores de ênfase e de código inline: a fronteira de palavra é preservada
@@ -139,7 +152,7 @@ export function plainSpeechText(input: string): string {
     .trim();
 
   // 5) pronúncia só na fala (o visitante continua lendo "Homenagens")
-  for (const [padrao, fala] of PRONUNCIAS) texto = texto.replace(padrao, fala);
+  for (const [padrao, fala] of PRONUNCIAS) texto = texto.replace(padrao, (palavra) => fala(palavra));
   return texto;
 }
 
