@@ -1,0 +1,6 @@
+# Dívida do parecer do PR #11: testes não entram na imagem.
+tests/
+__pycache__/
+*.pyc
+.pytest_cache/
+_check.wav

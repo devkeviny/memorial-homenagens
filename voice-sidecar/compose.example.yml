@@ -1,0 +1,42 @@
+# Sidecar `memorial-voice` — trecho de compose (Coolify / docker compose).
+
+# Serviço do Memorial que dá voz às mensagens do agente (Phonon 40m-pt, voz Davi).
+# Só rede interna; o modelo vive no volume `memorial-voice-models`.
+#
+#   volumes:
+#     memorial-voice-models:
+#
+# O healthcheck só passa quando o modelo está EM MEMÓRIA: o sidecar carrega o
+# modelo na subida e responde 503 em /health enquanto isso (25/dez/2026).
+
+services:
+  memorial-voice:
+    build: ./voice-sidecar
+    restart: unless-stopped
+    environment:
+      HF_HOME: /models
+      HF_HUB_OFFLINE: "1"                     # produção não usa token nem rede
+      MEMORIAL_VOICE_PORT: "8077"
+      MEMORIAL_VOICE_MODEL: hf://gradium/phonon-40m-pt
+      MEMORIAL_VOICE_VOICE: Davi
+      MEMORIAL_VOICE_VOICES: Davi             # lista fechada (M2)
+      MEMORIAL_VOICE_CONCURRENCY: "2"
+      MEMORIAL_VOICE_THREADS: "2"
+      MEMORIAL_VOICE_API_KEY: ${MEMORIAL_VOICE_API_KEY}   # >= 32 chars
+    volumes:
+      - memorial-voice-models:/models
+    expose:
+      - "8077"
+    mem_limit: 1200m                          # pico medido: 635 MB com 2 sínteses
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8077/health', timeout=3).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24                             # até ~2 min de carregamento
+      start_period: 60s
+
+# O memorial-api aponta para este serviço:
+#   MEMORIAL_CHAT_VOICE_ENGINE=phonon
+#   MEMORIAL_VOICE_URL=http://memorial-voice:8077
+#   MEMORIAL_VOICE_API_KEY=<mesma chave>
+#   MEMORIAL_CHAT_VOICE=Davi

@@ -52,6 +52,12 @@ _VOZES_POR_MINUSCULA = {v.lower(): v for v in VOZES_PERMITIDAS}
 
 _lock = threading.Lock()
 _tts = None
+# Item 3 (25/dez/2026): o modelo é carregado NA SUBIDA, antes de o servidor
+# aceitar trabalho. `/health` responde 503 enquanto o modelo não está em memória,
+# para o container só ficar `healthy` depois do carregamento — a primeira fala
+# deixa de pagar 6–13 s de load.
+_pronto = threading.Event()
+_erro_carga: str | None = None
 _semaforo = threading.BoundedSemaphore(max(1, CONCORRENCIA))
 _metricas = {"sinteses": 0, "falhas": 0, "segundos_sintese": 0.0, "segundos_audio": 0.0}
 
@@ -129,23 +135,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if self.path != "/health":
             return self._json(404, {"error": "not_found"})
-        return self._json(200, {
-            "status": "ok",
+        pronto = _pronto.is_set() and _tts is not None
+        corpo = {
+            "status": "ok" if pronto else "loading",
             "modelo": MODELO,
             "voz": VOZ_PADRAO,
             "vozes_permitidas": list(VOZES_PERMITIDAS),
-            "modelo_carregado": _tts is not None,
+            "modelo_carregado": pronto,
             "concorrencia": CONCORRENCIA,
             "threads": THREADS,
             "offline": os.environ.get("HF_HUB_OFFLINE", "") == "1",
-            **({"metricas": _metricas} if True else {}),
-        })
+            **({"erro_carga": _erro_carga} if _erro_carga else {}),
+            "metricas": _metricas,
+        }
+        # 503 até o modelo estar em memória (healthcheck do compose depende disso)
+        return self._json(200 if pronto else 503, corpo)
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/synthesize":
             return self._json(404, {"error": "not_found"})
         if not self._autorizado():
             return self._json(401, {"error": "unauthorized"})
+        if not _pronto.is_set():
+            return self._json(503, {"error": "model_loading"})
         try:
             tamanho = int(self.headers.get("content-length", "0"))
             if tamanho <= 0 or tamanho > 200_000:
@@ -179,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    global _erro_carga
     if not CHAVE:
         raise SystemExit("MEMORIAL_VOICE_API_KEY é obrigatória (chave interna; só rede interna)")
     if len(CHAVE) < CHAVE_MIN:
@@ -186,7 +199,26 @@ def main() -> None:
     servidor = ThreadingHTTPServer(("0.0.0.0", PORTA), Handler)
     print(f"[memorial-voice] ouvindo em :{PORTA} | modelo={MODELO} | voz={VOZ_PADRAO} | "
           f"concorrencia={CONCORRENCIA} | offline={os.environ.get('HF_HUB_OFFLINE') == '1'}", flush=True)
-    servidor.serve_forever()
+    # Responde /health (503) em thread enquanto o modelo carrega: o healthcheck
+    # só passa quando o modelo está em memória.
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    t0 = time.perf_counter()
+    try:
+        carregar_tts()
+    except Exception as error:  # noqa: BLE001 — falha na subida com mensagem clara
+        _erro_carga = f"{type(error).__name__}: {error}"
+        print(f"[memorial-voice] FALHOU carregar o modelo {MODELO}: {_erro_carga}", flush=True)
+        print("[memorial-voice] confira o volume memorial-voice-models e rode "
+              "`python download_model.py --check`", flush=True)
+        servidor.shutdown()
+        raise SystemExit(1) from error
+    _pronto.set()
+    print(f"[memorial-voice] modelo carregado em {time.perf_counter() - t0:.2f} s — pronto", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        servidor.shutdown()
 
 
 if __name__ == "__main__":

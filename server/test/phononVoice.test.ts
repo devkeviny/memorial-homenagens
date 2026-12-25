@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { createMemorialRuntime, createMemorialServer, type MemorialRuntime } from '../src/app.js';
 import { plainSpeechText, chatAudioKey } from '../src/services/chatVoiceService.js';
+import { OPENING_KICKOFFS, openingKickoff } from '../src/services/atendimentoService.js';
 import { PhononVoice } from '../src/services/phononVoice.js';
 import { loadConfig } from '../src/config/env.js';
 import type { AtendimentoPort } from '../src/services/atendimentoService.js';
@@ -75,6 +76,50 @@ test('R2 (parecer PR #11): ênfase e código colados de UM lado só também sepa
   assert.equal(plainSpeechText('Isto é __forte__.'), 'Isto é forte.');
   // R3 (trade-off registrado): identificador com `__` no meio é separado
   assert.equal(plainSpeechText('meu_campo__duplo__aqui'), 'meu_campo duplo aqui');
+});
+
+test('formatação do agente: emoji, negrito, itálico, lista, link e código não sobram na fala e nenhuma palavra some', () => {
+  const casos: Array<[string, string]> = [
+    ['Olá 👋 Tudo bem?', 'Olá Tudo bem?'],
+    ['Meus sentimentos 🕊️ pela sua perda.', 'Meus sentimentos pela sua perda.'],
+    ['Oi 👋🏽 tudo certo? 👍🏽', 'Oi tudo certo?'],
+    ['Bom dia 👨‍👩‍👧‍👦 família 🇧🇷', 'Bom dia família'],
+    ['Olá 👋👋👋👋', 'Olá'],
+    ['**Atenção**: me diga o **nome completo** e a **data** do falecimento.', 'Atenção: me diga o nome completo e a data do falecimento.'],
+    ['Use *itálico* e _ênfase_ aqui.', 'Use itálico e ênfase aqui.'],
+    ['## Próximo passo\n- nome\n- data\n1. local\n2. horário', 'Próximo passo nome data local horário'],
+    ['Veja [a página](https://exemplo.com) para detalhes.', 'Veja a página para detalhes.'],
+    ['Rodou `comando` e `código` agora.', 'Rodou comando e código agora.'],
+    ['**Negrito com * dentro** aqui.', 'Negrito com * dentro aqui.'],
+    ['so `` vazio', 'so vazio'],
+  ];
+  for (const [entrada, esperada] of casos) {
+    const fala = plainSpeechText(entrada);
+    assert.equal(fala, esperada, `entrada: ${entrada}`);
+    // nenhum caractere de formatação sobra
+    for (const proibido of ['**', '__', '`', '#', '•', '\uFE0F', '\u200D']) {
+      assert.equal(fala.includes(proibido), false, `sobrou ${proibido} em ${JSON.stringify(fala)}`);
+    }
+    assert.equal(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}]/u.test(fala), false, `sobrou emoji em ${JSON.stringify(fala)}`);
+  }
+  // nenhuma palavra do conteúdo se perde: comparando as palavras "de conteúdo"
+  const comFormato = '**Atenção** 👏: me diga o **nome completo** 🙏 e a **data** do falecimento.';
+  const palavras = (t: string) => t
+    .replace(/\*\*|\*|_|`|#|[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}\p{Regional_Indicator}]/gu, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .split(/\s+/).filter(Boolean);
+  assert.deepEqual(plainSpeechText(comFormato).split(/\s+/), palavras(comFormato));
+});
+
+test('pronúncia: "Homenagens" sai como "Omenagens" na fala (o H é mudo em português), a tela não muda', () => {
+  const naTela = 'Olá! Eu sou o assistente do **Memorial de Homenagens** 🕊️.';
+  const fala = plainSpeechText(naTela);
+  assert.equal(fala, 'Olá! Eu sou o assistente do Memorial de Omenagens.');
+  assert.equal(fala.includes('Homenagens'), false, 'a grafia que a voz lia como R não vai para o TTS');
+  assert.ok(naTela.includes('Homenagens'), 'a tela continua escrito Homenagens');
+  // só a palavra do nome próprio é trocada
+  assert.equal(plainSpeechText('as homenagens da noite'), 'as homenagens da noite');
+  assert.equal(plainSpeechText('Homenagens e mais nada'), 'Omenagens e mais nada');
 });
 
 test('texto falado não destrói o que não é formatação', () => {
@@ -190,6 +235,55 @@ test('config: MEMORIAL_CHAT_VOICE_ENGINE escolhe o motor; phonon pede URL intern
   } as never);
   assert.equal(service.chatVoice.engine, 'audio-service');
   assert.equal(service.chatVoice.enabled, true);
+});
+
+test('abertura: a instrução de partida VARIA entre sessões e é estável na mesma sessão', () => {
+  // 20 sessões distintas: tem de sair mais de uma formulação
+  const ids = Array.from({ length: 20 }, (_, i) => `sess_${String(i).padStart(4, '0')}`);
+  const partidas = ids.map(openingKickoff);
+  assert.ok(new Set(partidas).size >= 2, `variação entre sessões: ${new Set(partidas).size} formulações`);
+  assert.equal(partidas.every(texto => OPENING_KICKOFFS.includes(texto)), true, 'só formulações conhecidas');
+  // estável: mesma sessão, mesma partida (retry não troca a instrução)
+  assert.equal(openingKickoff(ids[0]!), openingKickoff(ids[0]!));
+  // toda partida pede abertura nova, a primeira pergunta e proíbe inventar dado
+  for (const texto of OPENING_KICKOFFS) {
+    assert.match(texto, /abertura NOVA/i);
+    assert.match(texto, /primeira pergunta/i);
+    assert.match(texto, /não invente nenhum dado/i);
+    assert.match(texto, /negrito/i, 'o agente escreve com negrito e emoji');
+  }
+  assert.equal(new Set(OPENING_KICKOFFS).size, OPENING_KICKOFFS.length, 'formulações diferentes entre si');
+});
+
+test('abertura HTTP: duas sessões novas recebem instruções de partida diferentes', async t => {
+  const recebidas: string[] = [];
+  const atendimento: AtendimentoPort = {
+    respond: async (mensagem: string) => {
+      recebidas.push(mensagem);
+      return { reply: 'Olá! Sou o assistente do Memorial. Qual é o **nome completo**?' };
+    },
+  };
+  const runtime: MemorialRuntime = createMemorialRuntime({ atendimento, nodeEnv: 'test', dbPath: ':memory:' });
+  const server: Server = createMemorialServer(runtime);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await runtime.chatVoice.settle();
+    await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+    runtime.close();
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('endereço');
+  const base = `http://127.0.0.1:${address.port}`;
+  for (let i = 0; i < 6; i += 1) {
+    const criada = (await (await fetch(`${base}/api/memorial/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()) as { session_token: string };
+    await fetch(`${base}/api/memorial/chat/greeting`, {
+      method: 'POST', headers: { authorization: `Bearer ${criada.session_token}`, 'content-type': 'application/json' }, body: '{}',
+    });
+  }
+  assert.equal(recebidas.length, 6);
+  assert.ok(new Set(recebidas).size >= 2, `instruções distintas entre sessões: ${new Set(recebidas).size}`);
+  assert.equal(recebidas.every(m => OPENING_KICKOFFS.includes(m)), true);
 });
 
 async function setupRuntime(t: test.TestContext, voice: PhononVoice) {

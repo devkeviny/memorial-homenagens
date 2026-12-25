@@ -15,8 +15,24 @@ import server as sidecar  # noqa: E402  (o módulo lê o ambiente ao importar)
 
 @pytest.fixture()
 def cliente(monkeypatch):
-    """Sobe o sidecar com uma síntese FALSA (não carrega o modelo)."""
+    """Sobe o sidecar com uma síntese FALSA (não carrega o modelo) e PRONTO."""
     monkeypatch.setattr(sidecar, "sintetizar", lambda texto, voz=None: b"RIFF" + b"\x00" * 40)
+    monkeypatch.setattr(sidecar, "_tts", object())  # modelo "em memória"
+    monkeypatch.setattr(sidecar, "_pronto", sidecar.threading.Event())
+    sidecar._pronto.set()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), sidecar.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", httpd
+    httpd.shutdown()
+    httpd.server_close()
+
+
+@pytest.fixture()
+def cliente_carregando(monkeypatch):
+    """Sidecar no ar ANTES de o modelo carregar: /health 503 e /synthesize 503."""
+    monkeypatch.setattr(sidecar, "_tts", None)
+    monkeypatch.setattr(sidecar, "_pronto", sidecar.threading.Event())  # não setado
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), sidecar.Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -43,7 +59,63 @@ def test_health_responde_sem_chave_e_diz_o_modelo(cliente):
     assert body["status"] == "ok"
     assert body["modelo"] == sidecar.MODELO
     assert body["voz"] == sidecar.VOZ_PADRAO
-    assert body["modelo_carregado"] is False  # nada carregado antes da 1ª síntese
+    assert body["modelo_carregado"] is True, "o sidecar só fica pronto com o modelo em memória"
+
+
+def test_i3_health_503_enquanto_o_modelo_nao_carrega(cliente_carregando):
+    """Item 3: o container só pode ficar healthy depois do carregamento."""
+    url, httpd = cliente_carregando
+    with pytest.raises(urllib.error.HTTPError) as erro:
+        urllib.request.urlopen(f"{url}/health", timeout=5)
+    assert erro.value.code == 503
+    body = json.loads(erro.value.read())
+    assert body["status"] == "loading"
+    assert body["modelo_carregado"] is False
+
+
+def test_i3_synthesize_503_enquanto_o_modelo_nao_carrega_e_200_depois(cliente_carregando, monkeypatch):
+    url, _ = cliente_carregando
+    with pytest.raises(urllib.error.HTTPError) as erro:
+        _post(url, {"text": "oi"})
+    assert erro.value.code == 503
+    assert json.loads(erro.value.read())["error"] == "model_loading"
+    # modelo carregou: synthesiza
+    monkeypatch.setattr(sidecar, "sintetizar", lambda texto, voz=None: b"RIFF" + b"\x00" * 40)
+    monkeypatch.setattr(sidecar, "_tts", object())
+    sidecar._pronto.set()
+    with _post(url, {"text": "oi"}) as resp:
+        assert resp.status == 200
+    with urllib.request.urlopen(f"{url}/health", timeout=5) as resp:
+        assert resp.status == 200
+
+
+def test_i3_main_carrega_o_modelo_na_subida_e_falha_com_mensagem_clara(monkeypatch):
+    """main() carrega o modelo ANTES de servir trabalho; se não carregar, não sobe."""
+    monkeypatch.setattr(sidecar, "CHAVE", "k" * 32)
+    monkeypatch.setattr(sidecar, "_pronto", sidecar.threading.Event())
+    monkeypatch.setattr(sidecar, "_tts", None)
+    monkeypatch.setattr(sidecar, "ThreadingHTTPServer", lambda *a, **k: _ServidorFalso())
+    chamou = {"n": 0}
+
+    def falha():
+        chamou["n"] += 1
+        raise RuntimeError("modelo fora do volume")
+
+    monkeypatch.setattr(sidecar, "carregar_tts", falha)
+    with pytest.raises(SystemExit) as erro:
+        sidecar.main()
+    assert erro.value.code == 1
+    assert chamou["n"] == 1, "carregar_tts é chamado na subida"
+    assert sidecar._pronto.is_set() is False, "não fica pronto se o modelo não carrega"
+    assert "modelo fora do volume" in (sidecar._erro_carga or "")
+
+
+class _ServidorFalso:
+    def serve_forever(self):
+        return None
+
+    def shutdown(self):
+        return None
 
 
 def test_synthesize_devolve_wav_com_a_chave_interna(cliente):
@@ -153,9 +225,11 @@ def test_r1_header_nao_ascii_da_401_e_o_sidecar_continua_de_pe(cliente):
         assert resp.status == 200, "o sidecar segue de pé depois do header esquisito"
 
 
-def test_3_comparacao_da_chave_e_em_tempo_constante_por_bytes(cliente):
-    """3 do parecer: a comparação é hmac.compare_digest sobre bytes — e a
-    diferença de comprimento não levanta exceção (vira 401)."""
+def test_3_chave_de_comprimento_diferente_vira_401_sem_excecao(cliente):
+    """H4 do parecer do PR #12: este teste prova COMPORTAMENTO (comprimento
+    diferente não levanta exceção, vira 401) — não tempo constante, que não é
+    observável por teste funcional. A garantia de tempo constante é conferida à
+    parte, no fonte, pelo teste `test_3_a_comparacao_da_chave_usa_compare_digest`."""
     url, _ = cliente
     with pytest.raises(urllib.error.HTTPError) as erro:
         _post(url, {"text": "oi"}, chave="k" * 33)
@@ -163,9 +237,17 @@ def test_3_comparacao_da_chave_e_em_tempo_constante_por_bytes(cliente):
     with pytest.raises(urllib.error.HTTPError) as erro:
         _post(url, {"text": "oi"}, chave="k" * 31)
     assert erro.value.code == 401
+
+
+def test_3_a_comparacao_da_chave_usa_compare_digest():
+    """Checagem de FONTE (não de comportamento): tempo constante não se prova
+    por requisição; trocar `compare_digest` por `==` não quebraria os testes
+    funcionais acima, e é por isso que esta asserção existe separada."""
     import inspect
 
-    assert "hmac.compare_digest" in inspect.getsource(sidecar.Handler._autorizado)
+    fonte = inspect.getsource(sidecar.Handler._autorizado)
+    assert "hmac.compare_digest" in fonte
+    assert "== CHAVE" not in fonte
 
 
 def test_corpo_grande_demais_e_400(cliente):

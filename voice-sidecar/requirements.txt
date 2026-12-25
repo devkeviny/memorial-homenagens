@@ -1,0 +1,5 @@
+# Dependências do sidecar `memorial-voice`, com hash (dívida do parecer do PR #11).
+# Instalado com `pip install --require-hashes -r requirements.txt` (Dockerfile).
+# Hashes das wheels para linux/aarch64, CPython 3.12 (python:3.12-slim na VPS ARM).
+ptts==0.10.2 --hash=sha256:85180ca432d71af5d54a2cac89e231b2aaa6572b40488b120d91b1087211024c
+numpy==2.2.6 --hash=sha256:f2618db89be1b4e05f7a1a847a9c1c0abd63e63a1607d892dd54668dd92faf87

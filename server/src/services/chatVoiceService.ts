@@ -70,31 +70,57 @@ export const CHAT_VOICE_LIMITS: ChatVoiceLimits = {
  * `__` no meio também é separado (`meu_campo__duplo__aqui` → "meu_campo duplo
  * aqui"). É o preço de não grudar palavras — e o chat não mostra identificador.
  */
-function semEnfase(texto: string, regex: RegExp): string {
-  return texto.replace(regex, (_tudo: string, antes: string | undefined, meio: string, depois: string | undefined) => (
-    `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`
-  ));
+function semEnfase(antes: string | undefined, meio: string, depois: string | undefined): string {
+  return `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`;
 }
 
+/**
+ * Aplica o marcador repetidamente até não haver mais par: `**a**b**c**` → passa
+ * 1 "a b**c**" → passa 2 "a b c". Sem isso a segunda passada ficava colada.
+ */
+function tirarMarcador(texto: string, regex: RegExp): string {
+  let atual = texto;
+  for (let volta = 0; volta < 5; volta += 1) {
+    const proximo = atual.replace(regex, (_t: string, antes: string | undefined, meio: string, depois: string | undefined) =>
+      semEnfase(antes, meio, depois));
+    if (proximo === atual) return atual;
+    atual = proximo;
+  }
+  return atual;
+}
+
+/**
+ * Pronúncias do texto FALADO (nunca do texto da tela). "Homenagens" começa com
+ * H, que em português é mudo — a voz Davi do Phonon lia o H inicial como um
+ * som de R ("Romenagens"). Escrever "Omenagens" na fala reproduz a pronúncia
+ * correta (o-n-mê-nagens) sem mexer no que o visitante lê.
+ */
+const PRONUNCIAS: ReadonlyArray<[RegExp, string]> = [
+  [/\bHomenagens\b/g, 'Omenagens'],
+];
+
+// Marcadores de ênfase e de código inline: a fronteira de palavra é preservada
+// nos dois lados (M1 e R2 do parecer do PR #11), e a passada se repete até
+// estabilizar (`**a**b**c**` → "a b c").
+const MARCADOR_NEGRITO = /([\p{L}\p{N}])?\*\*([^*\n]+?)\*\*([\p{L}\p{N}])?/gu;
+const MARCADOR_ENFASE = /([\p{L}\p{N}])?__([^_\n]+?)__([\p{L}\p{N}])?/gu;
+// H2 do parecer do PR #12: `[^`\n]*?` aceita crase vazia (``) e ela some junto.
+const MARCADOR_CODIGO = /([\p{L}\p{N}])?`([^`\n]*?)`([\p{L}\p{N}])?/gu;
+
 export function plainSpeechText(input: string): string {
-  return input
-    // código em bloco: o texto fica, só as cercas saem (a etiqueta de linguagem
-    // só sai quando vem antes de uma quebra de linha)
-    .replace(/```[a-zA-Z0-9]*[ \t]*\n/g, '')
-    .replace(/```/g, '')
-    // negrito (`**x**`), ênfase (`__x__`) e código inline (`x`) — com a
-    // fronteira de palavra preservada nos dois lados (M1 e R2 do parecer)
-    .replace(/([\p{L}\p{N}])?\*\*([^*\n]+?)\*\*([\p{L}\p{N}])?/gu,
-      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
-        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
-    .replace(/([\p{L}\p{N}])?__([^_\n]+?)__([\p{L}\p{N}])?/gu,
-      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
-        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
-    .replace(/([\p{L}\p{N}])?`([^`\n]+?)`([\p{L}\p{N}])?/gu,
-      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
-        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
-    // itálico com um marcador só (o chat usa **); `_itálico_` no meio da frase e
-    // `audio_key_123` (identificador) continuam como estão
+  // 1) cercas de bloco saem primeiro (a etiqueta de linguagem só sai quando vem
+  //    antes de uma quebra de linha); o conteúdo fica
+  let texto = input.replace(/```[a-zA-Z0-9]*[ \t]*\n/g, '').replace(/```/g, '');
+  // 2) negrito, ênfase e código inline — repetindo até não sobrar par
+  texto = tirarMarcador(texto, MARCADOR_NEGRITO);
+  texto = tirarMarcador(texto, MARCADOR_ENFASE);
+  texto = tirarMarcador(texto, MARCADOR_CODIGO);
+  // 3) H1 do parecer do PR #12: negrito com `*` dentro (`**a * b**`) não casa a
+  //    regra de fronteira (que exige `[^*\n]`); esta tira os `**` restantes
+  texto = texto.replace(/\*\*([\s\S]+?)\*\*/g, '$1');
+  // 4) itálico com um marcador só (o chat usa **); `_itálico_` no meio da frase e
+  //    `audio_key_123` (identificador) continuam como estão
+  texto = texto
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1$2')
     .replace(/(^|[^\w_])_([^_\n]+)_(?![\w_])/g, '$1$2')
     // título markdown no começo da linha (#, ##, ###)
@@ -102,14 +128,19 @@ export function plainSpeechText(input: string): string {
     // marcador de lista (-, *, •, ‣, ·) e numerada (1. / 1))
     .replace(/^\s{0,3}(?:[-*+•‣·–—]|\d{1,2}[.)])\s+/gm, '')
     .replace(/\u2022/g, ' ')
-    // emoji / pictogramas e seletores de variação
-    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ')
+    // emoji, pictogramas, seletores de variação, bandeiras (2 letras regionais)
+    // e modificadores de tom de pele
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}\p{Regional_Indicator}]/gu, ' ')
     // links [texto](url) → texto
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
     // sobras: colapsa espaços, tira espaço antes de pontuação
     .replace(/\s+/g, ' ')
     .replace(/\s+([.,;:!?])/g, '$1')
     .trim();
+
+  // 5) pronúncia só na fala (o visitante continua lendo "Homenagens")
+  for (const [padrao, fala] of PRONUNCIAS) texto = texto.replace(padrao, fala);
+  return texto;
 }
 
 /**
