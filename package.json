@@ -12,13 +12,11 @@
     "test:artes": "node scripts/generate_test_artes.js",
     "test:client": "node --test src/lib/*.test.mjs src/screens/*.test.mjs",
     "test": "npm run test:client",
-    "test:supabase": "node scripts/test_supabase_integration.js",
     "test:audio:trava": "python3 scripts/test_audio_flow.py --dry-run",
     "test:perfil:instalador": "python3 scripts/test_install_memorial_profile.py",
     "test:adhoc:instalador": "python3 /home/hermes/.hermes/profiles/coder/cache/scratch/run_adhoc_installer.py"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.2",
     "canvas-confetti": "^1.9.4",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.77.0",

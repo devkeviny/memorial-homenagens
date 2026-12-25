@@ -87,7 +87,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ currentScreen, onNav
 
           {/* Theme Selector at the top of fullscreen menu (Requisito Inegociável 1) */}
           <div className="pt-4 pb-2">
-            <span className="block text-[10px] font-bold text-muted uppercase tracking-wider mb-1.5 px-1 font-sans">
+            <span className="block text-[13px] font-bold text-muted uppercase tracking-wider mb-1.5 px-1 font-sans">
               Aparência do Memorial
             </span>
             <ThemeToggle />
@@ -128,7 +128,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ currentScreen, onNav
               <Heart className="w-4 h-4 text-red-500 fill-red-500/30" />
               <span>Contribuir via PIX</span>
             </button>
-            <p className="text-center text-[11px] text-muted font-sans">
+            <p className="text-center text-[13px] text-muted font-sans">
               Serviço 100% gratuito e mantido com acolhimento pela comunidade
             </p>
           </div>

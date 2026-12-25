@@ -54,14 +54,31 @@ test('CT03 Chat usa o contrato real: hidratação, card, edição, voz aprovada,
   }
 });
 
-test('CT03 Histórico usa GET /history, cache local rotulado e replay autenticado — sem Supabase', async () => {
+test('CT03 Histórico usa GET /history, cópia local rotulada e replay autenticado — sem Supabase', async () => {
   const source = await readFile(new URL('./HistoricoScreen.tsx', import.meta.url), 'utf8');
-  for (const needle of ['.getHistory()', 'fetchArtifactBytes(', 'Cache local', 'cachedAt', 'describeError(']) {
+  for (const needle of ['.getHistory()', 'fetchArtifactBytes(', 'Cópia guardada neste aparelho', 'cachedAt', 'describeError(']) {
     assert.ok(source.includes(needle), `HistoricoScreen.tsx deveria usar ${needle}`);
   }
   for (const forbidden of ["from '../lib/supabase'", 'saveHomenagem', 'supabase']) {
     assert.equal(source.includes(forbidden), false, `HistoricoScreen.tsx não deve conter ${forbidden}`);
   }
+});
+
+test('Bloco B: o legado Supabase saiu do front (arquivo, imports, dependência e script)', async () => {
+  // Nenhum arquivo do front pode falar com Supabase (anon) direto do navegador.
+  const files = await walk(srcRoot);
+  for (const file of files) {
+    const source = await readFile(file, 'utf8');
+    assert.equal(/@supabase\/supabase-js|from ['"]\.\/supabase['"]|from ['"]\.\.\/lib\/supabase['"]|saveHomenagem/.test(source), false, `${file} ainda fala com Supabase`);
+  }
+  // src/lib/supabase.ts removido do disco
+  await assert.rejects(readFile(new URL('../lib/supabase.ts', import.meta.url), 'utf8'), /ENOENT/);
+  const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(Object.keys(pkg.dependencies).some((name) => name.includes('supabase')), false, 'package.json ainda depende de supabase');
+  assert.equal('test:supabase' in pkg.scripts, false, 'script test:supabase ainda existe');
+  // O teste do schema/RLS do servidor continua no repo (não tocamos em RLS/Supabase do servidor).
+  const rls = await readFile(new URL('../../scripts/verify_supabase_rls.sh', import.meta.url), 'utf8');
+  assert.ok(rls.length > 0, 'harness de RLS do servidor deve continuar existindo');
 });
 
 test('microfone é só ditado: nenhum envio de áudio do mic para /v1/voices em todo o src', async () => {
@@ -96,12 +113,13 @@ test('CT03 ações rápidas: "Eu quero a música" conversa de verdade e "Eu quer
   }
   // A ação de música usa o MESMO caminho real de conversa (sendChat), nunca atalho local.
   assert.ok(/const requestMusic = \(\) => \{[\s\S]{0,200}sendText\(MUSIC_ACTION_TEXT\)/.test(source), 'requestMusic deve enviar mensagem real pelo chat');
-  // A ação de imagem não simula geração: mostra o aviso honesto no chat e só
-  // sai da conversa quando o visitante clica em "Abrir Postagens (imagens)".
+  // A ação de imagem não simula geração de arte: sem resumo, mostra o aviso
+  // honesto no chat; com o resumo em mãos (P0-5/P1-7), abre as Postagens com os
+  // dados já preenchidos — que é exatamente o que o visitante pediu.
   const imageFn = source.slice(source.indexOf('const requestImage'), source.indexOf('const requestImage') + 400);
   assert.equal(/fetch\(|setArtFeed|setArtStory|renderSolemnArt/.test(imageFn), false, 'requestImage não pode simular geração de arte');
-  assert.ok(imageFn.includes('setImageHint(true)'), 'requestImage deve mostrar o aviso honesto de imagem');
-  assert.equal(imageFn.includes('onNavigate('), false, 'requestImage não deve tirar o visitante da conversa sem ele pedir');
+  assert.ok(imageFn.includes('setImageHint(true)'), 'sem resumo, requestImage deve mostrar o aviso honesto de imagem');
+  assert.ok(imageFn.includes("onNavigate('artes-submenu')"), 'com resumo, requestImage leva às Postagens (dados preenchidos)');
   assert.ok(source.includes('Abrir Postagens (imagens)'), 'o aviso deve oferecer o botão Abrir Postagens (imagens)');
   assert.ok(source.includes("onClick={() => onNavigate('artes-submenu')}"), 'o botão deve abrir a área de artes de verdade');
 });

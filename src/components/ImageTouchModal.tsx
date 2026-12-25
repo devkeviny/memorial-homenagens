@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Check, Move } from 'lucide-react';
+import { coverDrawSize } from '../lib/cropMath';
 
 interface ImageTouchModalProps {
   isOpen: boolean;
@@ -26,6 +27,7 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   // Reset when image changes
   useEffect(() => {
@@ -34,6 +36,37 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
       setPosition({ x: 0, y: 0 });
     }
   }, [isOpen, imageSrc]);
+
+  // Acessibilidade do modal (P2): ESC fecha, foco preso dentro do diálogo.
+  useEffect(() => {
+    if (!isOpen) return;
+    const dialog = dialogRef.current;
+    const focusables = () => dialog
+      ? Array.from(dialog.querySelectorAll<HTMLElement>('button, input, [href], select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter(el => !el.hasAttribute('disabled') && el.offsetParent !== null)
+      : [];
+    const first = focusables()[0];
+    first?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const current = document.activeElement as HTMLElement | null;
+      const index = current ? items.indexOf(current) : -1;
+      const next = event.shiftKey
+        ? items[(index <= 0 ? items.length : index) - 1]
+        : items[(index + 1) % items.length];
+      event.preventDefault();
+      next?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   // Touch handlers for mobile pan & pinch-to-zoom
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -138,18 +171,20 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     ctx.fillStyle = '#0C0C0F';
     ctx.fillRect(0, 0, outWidth, outHeight);
 
-    // Calculate transformation
+    // Transformação: as dimensões NATURAIS em modo "cover" cobrem o quadro
+    // inteiro (sem faixas pretas dentro da moldura circular) e o arrasto/zoom
+    // do visitante entra depois, como sempre.
     const ratioX = outWidth / containerRect.width;
     const ratioY = outHeight / containerRect.height;
+
+    const naturalWidth = img.naturalWidth || img.width;
+    const naturalHeight = img.naturalHeight || img.height;
+    const { drawW, drawH } = coverDrawSize(naturalWidth, naturalHeight, outWidth, outHeight);
 
     ctx.save();
     ctx.translate(outWidth / 2, outHeight / 2);
     ctx.translate(position.x * ratioX, position.y * ratioY);
     ctx.scale(scale, scale);
-
-    // Draw image centered
-    const drawW = img.width * ratioX;
-    const drawH = img.height * ratioY;
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
 
@@ -162,7 +197,13 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/85 backdrop-blur-md animate-fadeIn select-none font-sans">
-      <div className="relative w-full max-w-lg bg-surface border border-hairline rounded-3xl shadow-2xl overflow-hidden card-tactile flex flex-col max-h-[92vh]">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="relative w-full max-w-lg bg-surface border border-hairline rounded-3xl shadow-2xl overflow-hidden card-tactile flex flex-col max-h-[92vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-hairline bg-surface-elevated">
           <div className="flex items-center space-x-2">

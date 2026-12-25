@@ -97,6 +97,17 @@ export function requestDigest(body: Record<string, unknown>): string {
   return sha256Hex(canonicalJson(body));
 }
 
+/**
+ * Faixa de teste/fixture do acervo (P0-4): "Piano Prova Frente C — Acervo Teste"
+ * apareceu para visitante real na auditoria. Nunca deve ser listada.
+ */
+const TEST_FIXTURE_RE = /(^|[^a-z0-9])(teste|test|prova|fixture|demo)([^a-z0-9]|$)/i;
+
+export function isTestFixtureTrack(track: { id?: string; title?: string; artist?: string }): boolean {
+  const haystack = `${track.id ?? ''} ${track.title ?? ''} ${track.artist ?? ''}`;
+  return TEST_FIXTURE_RE.test(haystack);
+}
+
 export class AudioServiceJobAdapter implements JobPort {
   private readonly baseUrl: string;
   private readonly apiKey: string;
@@ -407,6 +418,8 @@ export class AudioServiceJobAdapter implements JobPort {
 
   async listCatalog(): Promise<CatalogTrack[]> {
     this.counters.catalog_calls += 1;
+    // P0-4: faixa de teste do desenvolvedor nunca chega ao visitante, mesmo que
+    // o acervo do audio-service ainda exponha a fixture.
     let response: Response;
     try {
       response = await this.fetchFn(`${this.baseUrl}/v1/vinheta/catalog`, {
@@ -437,7 +450,7 @@ export class AudioServiceJobAdapter implements JobPort {
                   : undefined,
             }
           : undefined,
-    }));
+    })).filter((track) => !isTestFixtureTrack(track));
   }
 
   /** Vozes reais do audio-service (referências + perfis) para as ferramentas. */

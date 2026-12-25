@@ -14,7 +14,7 @@ export const ArtesSubmenuScreen: React.FC<ArtesSubmenuScreenProps> = ({ onNaviga
       <div className="shrink-0 mb-3 sm:mb-4">
         <button
           onClick={() => onNavigate('home')}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl btn-tactile text-xs sm:text-sm font-medium text-secondary hover:text-primary transition-all active:scale-95 cursor-pointer font-sans"
+          className="min-h-11 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl btn-tactile text-[13px] sm:text-sm font-medium text-secondary hover:text-primary transition-all active:scale-95 cursor-pointer font-sans"
         >
           <ArrowLeft className="w-4 h-4 text-accent-wine" />
           <span>Voltar ao Início</span>
@@ -72,7 +72,7 @@ export const ArtesSubmenuScreen: React.FC<ArtesSubmenuScreenProps> = ({ onNaviga
           <div className="relative z-10 pt-4 sm:pt-6 mt-4 border-t border-hairline flex items-center justify-end">
             <button
               type="button"
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans"
+              className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-xl text-[13px] sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans"
             >
               <span>Criar Foto</span>
               <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
@@ -119,7 +119,7 @@ export const ArtesSubmenuScreen: React.FC<ArtesSubmenuScreenProps> = ({ onNaviga
           <div className="relative z-10 pt-4 sm:pt-6 mt-4 border-t border-hairline flex items-center justify-end">
             <button
               type="button"
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans"
+              className="w-full sm:w-auto min-h-11 px-5 py-2.5 rounded-xl text-[13px] sm:text-sm font-bold btn-tactile-white flex items-center justify-center gap-2 font-sans"
             >
               <span>Ver Modelos</span>
               <ArrowRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />

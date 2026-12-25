@@ -12,7 +12,7 @@ import {
 import { ScreenId, HistoryItem } from '../types';
 import BlurText from '../components/BlurText/BlurText';
 import { ImageTouchModal } from '../components/ImageTouchModal';
-import { saveHomenagem } from '../lib/supabase';
+import { asciiFilename } from '../lib/ux';
 
 interface EditorPerfilScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -396,48 +396,34 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
     const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     a.href = url;
-    a.download = `foto-perfil-luto-${(nameText || 'memorial').toLowerCase().replace(/\s+/g, '-')}.png`;
+    a.download = `foto-perfil-${asciiFilename(nameText || 'memorial')}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
   };
 
-  // Save to Local History
+  // Baixar a foto de perfil pronta (nada de "salvar no histórico" fingido:
+  // o histórico do site vem do atendimento; aqui a pessoa leva o arquivo).
   const handleSaveToHistory = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const url = canvas.toDataURL('image/png');
-
-    const item: HistoryItem = {
-      id: `hist_profile_${Date.now()}`,
-      type: 'foto-perfil',
-      name: nameText || 'Foto de Perfil com Luto',
-      dateStr: new Date().toLocaleDateString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric'
-      }),
-      timestamp: Date.now(),
-      previewUrl: url,
-      details: {
-        mensagem: badgeText,
-        falecimento: datesText
-      }
-    };
-
     try {
-      saveHomenagem(item).catch((err) => {
-        console.warn('Erro ao salvar no Supabase:', err);
-      });
+      const url = canvas.toDataURL('image/png');
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `foto-perfil-${asciiFilename(nameText || 'memorial')}.png`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 3000);
     } catch (e) {
-      console.error('Error saving profile photo to history:', e);
+      console.error('Erro ao baixar a foto de perfil:', e);
     }
   };
 
   return (
-    <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-6 sm:pb-10 animate-fadeIn select-none font-sans">
+    <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn select-none font-sans">
       {/* Hidden file input */}
       <input
         type="file"
@@ -503,7 +489,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
 
           {/* Header */}
           <div className="text-center mb-4 sm:mb-8">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-elevated border border-hairline text-secondary text-[11px] sm:text-xs font-semibold mb-2 shadow-sm font-sans">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-elevated border border-hairline text-secondary text-[13px] sm:text-xs font-semibold mb-2 shadow-sm font-sans">
               <Layers className="w-3 h-3 text-accent-wine" />
               <span>Molduras Solenes</span>
             </div>
@@ -744,12 +730,12 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   {isSaved ? (
                     <>
                       <Check className="w-4 h-4 text-emerald-500" />
-                      <span className="text-emerald-500 font-semibold">Salvo no Histórico</span>
+                      <span className="text-emerald-500 font-semibold">Foto baixada</span>
                     </>
                   ) : (
                     <>
                       <Bookmark className="w-4 h-4 text-accent-wine" />
-                      <span>Salvar no Histórico Local</span>
+                      <span>Baixar a foto</span>
                     </>
                   )}
                 </button>
@@ -873,7 +859,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <span className="text-[11px] text-secondary mb-1 block font-sans">Selo Superior</span>
+                    <span className="text-[13px] text-secondary mb-1 block font-sans">Selo Superior</span>
                     <input
                       type="text"
                       value={badgeText}
@@ -884,7 +870,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[11px] text-secondary mb-1 block font-sans">Nome do Ente</span>
+                    <span className="text-[13px] text-secondary mb-1 block font-sans">Nome do Ente</span>
                     <input
                       type="text"
                       value={nameText}
@@ -895,7 +881,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[11px] text-secondary mb-1 block font-sans">Anos / Datas</span>
+                    <span className="text-[13px] text-secondary mb-1 block font-sans">Anos / Datas</span>
                     <input
                       type="text"
                       value={datesText}

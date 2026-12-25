@@ -173,13 +173,20 @@ test('polling controlado para em terminal ou ao esgotar tentativas', () => {
   assert.equal(nextPollDecision(failed, 1, 20), 'stop');
 });
 
-test('describeError traduz códigos reais do memorial-api sem inventar sucesso', () => {
-  assert.match(describeError(new MemorialApiError('version_conflict', 409, 'Versão dos dados mudou')), /Recarregue os dados/);
-  assert.match(describeError(new MemorialApiError('invalid_session', 401, 'Sessão inválida')), /sessão expirou/);
-  assert.match(describeError(new MemorialApiError('stale_confirmation', 409, 'x')), /novo card/);
-  assert.match(describeError(new MemorialApiError('incomplete_data', 409, 'Card incompleto')), /dados completos/);
-  assert.match(describeError(new MemorialApiError('stale_version', 409, 'x')), /Recarregue os dados/);
-  assert.match(describeError(new MemorialApiError('audio_unavailable', 503, 'x')), /áudio está indisponível/);
+test('describeError traduz erros em linguagem de gente, sem jargão de engenharia', () => {
+  assert.match(describeError(new MemorialApiError('version_conflict', 409, 'Versão dos dados mudou')), /Atualizamos seus dados/);
+  assert.match(describeError(new MemorialApiError('invalid_session', 401, 'Sessão inválida')), /atendimento expirou/);
+  assert.match(describeError(new MemorialApiError('stale_confirmation', 409, 'x')), /confirme outra vez/);
+  assert.match(describeError(new MemorialApiError('incomplete_data', 409, 'Card incompleto')), /Ainda falta alguma informação/);
+  assert.match(describeError(new MemorialApiError('stale_version', 409, 'x')), /Atualizamos seus dados/);
+  assert.match(describeError(new MemorialApiError('audio_unavailable', 503, 'x')), /preparar o áudio/);
   assert.match(describeError(new Error('rede caiu')), /rede caiu/);
-  assert.match(describeError(undefined), /Serviço indisponível/);
+  assert.match(describeError(undefined), /Algo deu errado/);
+  // Jargão de engenharia nunca aparece nas mensagens tratadas.
+  for (const code of ['version_conflict', 'invalid_session', 'stale_confirmation', 'incomplete_data', 'stale_version', 'audio_unavailable', 'artifact_not_found', 'forbidden', 'job_not_found']) {
+    const message = describeError(new MemorialApiError(code, 400, ''));
+    for (const jargon of ['servidor', 'memorial-api', 'catálogo', 'card', 'job', 'LUFS', 'duck', 'slug']) {
+      assert.equal(message.toLowerCase().includes(jargon.toLowerCase()), false, `${code} vazou "${jargon}": ${message}`);
+    }
+  }
 });

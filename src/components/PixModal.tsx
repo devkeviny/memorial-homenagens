@@ -86,14 +86,14 @@ export const FloatingPixButton: React.FC<{ onOpen: () => void }> = ({ onOpen }) 
   return (
     <button
       onClick={onOpen}
-      className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 py-3 px-5 rounded-full bg-surface-elevated border border-hairline text-primary backdrop-blur-md transition-all btn-pix-floating group cursor-pointer shadow-lg"
+      className="fixed bottom-24 right-4 md:bottom-6 md:right-6 z-40 min-h-11 flex items-center gap-2.5 py-3 px-5 rounded-full bg-surface-elevated border border-hairline text-primary backdrop-blur-md transition-all btn-pix-floating group cursor-pointer shadow-lg"
       title="Apoiar este memorial voluntariamente via PIX"
       aria-label="Apoiar PIX"
     >
       <div className="relative flex items-center justify-center">
         <Heart className="w-4 h-4 text-accent-wine group-hover:scale-110 transition-transform" />
       </div>
-      <span className="text-xs font-bold tracking-wider font-sans uppercase text-primary">Apoiar PIX</span>
+      <span className="text-[13px] font-bold tracking-wider font-sans uppercase text-primary">Apoiar PIX</span>
     </button>
   );
 };
