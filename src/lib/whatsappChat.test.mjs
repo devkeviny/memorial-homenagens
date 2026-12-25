@@ -9,6 +9,7 @@ import {
   parseBold,
   plainChatText,
   isTerminalAudioStatus,
+  readAgentExample,
   readChatChoices,
   readReplyAudio,
 } from './whatsappChat.ts';
@@ -89,6 +90,16 @@ test('R1 (parecer r3): 429/404/403 encerram a espera da fala; o resto é rede in
   for (const status of [0, 401, 408, 500, 502, 503, undefined, NaN]) {
     assert.equal(isTerminalAudioStatus(status), false, `status ${String(status)} segue tentando até o teto`);
   }
+});
+
+test('exemplo da pergunta: texto curto e puro; HTML e exagero são descartados', () => {
+  assert.equal(readAgentExample('  Maria Aparecida de Souza  '), 'Maria Aparecida de Souza');
+  assert.equal(readAgentExample('teve 85 anos, nasceu em…, foi professora, amava a igreja'), 'teve 85 anos, nasceu em…, foi professora, amava a igreja');
+  assert.equal(readAgentExample('<b>Maria</b>'), undefined, 'HTML não vira exemplo');
+  assert.equal(readAgentExample('x'.repeat(200)), undefined, 'exemplo é dica, não textão');
+  assert.equal(readAgentExample('   '), undefined);
+  assert.equal(readAgentExample(42), undefined);
+  assert.equal(readAgentExample(undefined), undefined);
 });
 
 test('escolhas da abertura: só id/label/message válidos', () => {

@@ -103,10 +103,12 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
   // de verdade, vindas do servidor, que mandam mensagem real pelo chat.
   for (const needle of [
     'getGreeting()',
-    'setChoices(greeting.choices)',
-    'role="group" aria-label="Escolhas do atendimento"',
-    'onClick={() => choose(choice)}',
+    "append('assistant', greeting.reply, audio, greeting.choices)",
+    'aria-label="Escolhas do atendimento"',
+    'data-choices-for=',
+    'onClick={() => chooseOnMessage(message.id, choice)}',
     'sendText(choice.message)',
+    'data-choices-for=', 
     'CHAT_TYPING_LABEL',
     'CHAT_RECORDING_LABEL',
     'toggleMessageAudio',
@@ -120,7 +122,7 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
   assert.ok(source.includes('data-action="quero-imagem"'), 'a ação da imagem precisa estar no chat');
   assert.ok(source.includes("onNavigate('artes-submenu')"), 'a ação da imagem abre Postagens');
   assert.equal(source.includes('Eu quero a música'), false);
-  const chooseFn = source.slice(source.indexOf('const choose ='), source.indexOf('const choose =') + 300);
+  const chooseFn = source.slice(source.indexOf('const chooseOnMessage ='), source.indexOf('const chooseOnMessage =') + 300);
   assert.ok(/sendText\(choice\.message\)/.test(chooseFn), 'a escolha precisa usar o caminho real de conversa');
   // A abertura não pode simular nada: o texto vem do servidor e o áudio do
   // balão só aparece quando o artefato existe (nada de chime/speechSynthesis).

@@ -3,6 +3,8 @@ import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { createHash } from 'node:crypto';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 import { CHAT_GREETING } from './chatGreeting.js';
+import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
+import { exampleForNextField } from './chatExamples.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -72,7 +74,12 @@ export class AtendimentoService {
    * constante `CHAT_GREETING` vira só reserva caso o agente não responda.
    * Sessão que já tem conversa não fala de novo — devolve a primeira fala.
    */
-  async opening(sessionId: string, token: string): Promise<{ reply: string; opened_by: 'agent' | 'server_fallback' }> {
+  async opening(sessionId: string, token: string): Promise<{
+    reply: string;
+    opened_by: 'agent' | 'server_fallback';
+    choices?: AgentChoice[];
+    example?: string;
+  }> {
     if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
     const history = this.store.listChat(sessionId, token);
     const first = history.find((turn) => turn.role === 'assistant');
@@ -81,21 +88,30 @@ export class AtendimentoService {
     const before = this.store.getSession(sessionId)!;
     let reply: string;
     let openedBy: 'agent' | 'server_fallback' = 'agent';
+    let choices: AgentChoice[] | undefined;
+    let example: string | undefined;
     try {
       const raw = await this.port.respond(openingKickoff(sessionId), { sessionId });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
       const obj = raw as Record<string, unknown>;
-      if (Object.keys(obj).some((key) => !['reply', 'state'].includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {
+      if (Object.keys(obj).some((key) => !['reply', 'state', 'choices', 'example'].includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {
         throw new Error('envelope');
       }
       reply = obj.reply.trim();
+      choices = parseAgentChoices(obj.choices);
+      example = parseAgentExample(obj.example);
     } catch {
       // Agente fora do ar: a conversa não pode nascer vazia.
       reply = CHAT_GREETING;
       openedBy = 'server_fallback';
     }
     this.store.appendAssistantMessage(sessionId, token, before.data_version, reply);
-    return { reply, opened_by: openedBy };
+    return {
+      reply,
+      opened_by: openedBy,
+      ...(choices && choices.length > 0 ? { choices } : {}),
+      ...(example ? { example } : {}),
+    };
   }
 
   async chat(sessionId: string, token: string, message: string) {
@@ -114,6 +130,8 @@ export class AtendimentoService {
     let progress: Partial<CardData> = previous;
     let reply: string;
     let data: CardData | undefined;
+    let choices: AgentChoice[] | undefined;
+    let agentExample: string | undefined;
     try {
       const raw = await this.port.respond(message, {
         sessionId,
@@ -125,8 +143,13 @@ export class AtendimentoService {
       });
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
       const obj = raw as Record<string, unknown>;
-      if (Object.keys(obj).some((k) => !['reply', 'state'].includes(k)) || typeof obj.reply !== 'string' || !obj.reply.trim()) throw new Error('envelope');
+      if (Object.keys(obj).some((k) => !['reply', 'state', 'choices', 'example'].includes(k)) || typeof obj.reply !== 'string' || !obj.reply.trim()) throw new Error('envelope');
       reply = obj.reply;
+      // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
+      // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
+      // segue só com o texto. Botão mal formado nunca derruba o turno.
+      choices = parseAgentChoices(obj.choices);
+      agentExample = parseAgentExample(obj.example);
       if (obj.state !== undefined) {
         if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new Error('state');
         const state = obj.state as Record<string, unknown>;
@@ -223,8 +246,13 @@ export class AtendimentoService {
       throw new ApiError('atendimento_unavailable', 'Atendimento indisponível', 502);
     }
     const session = this.store.saveChatTurn(sessionId, token, before.data_version, message, reply, data, progress, previous);
+    // Exemplo discreto: o do agente (se válido) ou o do próximo campo que falta
+    // coletar. Nunca é enviado como resposta — só ajuda quem está de luto.
+    const example = agentExample ?? (data ? undefined : exampleForNextField(progress));
     return { reply, state: progress, data_version: session.data_version, status: session.status,
       confirmation_card: session.data ? buildCard(session.data, session.data_version) : undefined,
+      ...(choices && choices.length > 0 ? { choices } : {}),
+      ...(example ? { example } : {}),
       ...(this.port.takeSessionReset?.(sessionId) ? { session_reset: true } : {}) };
   }
 }

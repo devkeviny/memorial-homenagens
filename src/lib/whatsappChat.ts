@@ -77,6 +77,17 @@ export interface ReplyAudioView {
   reason?: string;
 }
 
+/**
+ * Exemplo discreto que acompanha a pergunta (25/dez/2026): só uma dica, nunca
+ * é enviado. Texto puro, curto, sem HTML.
+ */
+export function readAgentExample(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const limpo = value.replace(/\s+/g, ' ').trim();
+  if (!limpo || limpo.length > 160 || /[<>]/.test(limpo)) return undefined;
+  return limpo;
+}
+
 export interface ChatChoice {
   id: string;
   label: string;

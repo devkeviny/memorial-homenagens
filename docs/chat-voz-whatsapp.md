@@ -55,6 +55,33 @@ Quando estoura cota ou fila, a fala é recusada na hora com
 responde **429** com `Retry-After: 30`. A conversa continua **200** com o texto
 do agente — o limite é da fala, não do atendimento.
 
+## Botões de resposta e exemplos (25/dez/2026)
+
+O contrato do agente ganhou dois campos **opcionais**:
+
+```json
+{ "reply": "Você confere: **Maria Aparecida de Souza**, falecida em 20/12/2026?",
+  "state": { "nome": "Maria Aparecida de Souza", "falecimento": "20/12/2026" },
+  "choices": [
+    { "label": "Sim, está certo", "message": "Sim, está certo." },
+    { "label": "Quero ajustar", "message": "Quero ajustar os dados." }
+  ],
+  "example": "Maria Aparecida de Souza" }
+```
+
+- **`choices`** — pergunta fechada (2 a 4 opções): `label` é o que aparece no
+  botão (até 40 caracteres) e `message` é o que é enviado quando a pessoa clica
+  (até 200), como se tivesse digitado. `id` é opcional (o servidor numera
+  `c1..c4`). Sem HTML (`<` `>`), rótulos distintos. **Se vier inválido, é
+  descartado e a resposta do agente segue só com o texto** — botão mal formado
+  nunca derruba o turno. Pergunta aberta (nome, trajetória) vai sem `choices`.
+- **`example`** — dica discreta que acompanha a pergunta (até 160 caracteres, sem
+  HTML). Se o agente não mandar, o servidor manda o exemplo do próximo campo
+  que falta coletar (`server/src/services/chatExamples.ts`). **O exemplo nunca é
+  enviado como resposta.**
+- Na abertura (`/chat/greeting`) valem os `choices` do agente quando válidos; sem
+  eles, entram os atalhos fixos `CHAT_CHOICES`.
+
 ## Abertura e ação da imagem (E2)
 
 A abertura (`POST /api/memorial/chat/greeting`) agora é **do agente**: o

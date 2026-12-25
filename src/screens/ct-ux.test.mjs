@@ -83,10 +83,13 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   // N1 do parecer r2: FORA do bloco das escolhas — o botão não pode sumir na
   // primeira mensagem, quando passa a abrir Postagens com o card.
   const imgBtn = chat.indexOf('data-action="quero-imagem"');
-  const choicesBlock = chat.indexOf('{choices.length > 0 && (');
-  assert.ok(imgBtn > 0 && choicesBlock > 0 && imgBtn > choicesBlock, 'o botão da imagem está fora do bloco condicional das escolhas');
-  const imgBlock = chat.slice(imgBtn - 700, imgBtn + 60);
-  assert.equal(imgBlock.includes('{choices.length > 0 && ('), false, 'o botão da imagem não depende das escolhas (que somem no envio)');
+  // 25/dez/2026: os botões agora vivem presos a cada mensagem (pergunta fechada),
+  // não numa fileira global que sumia no primeiro envio.
+  const choicesBlock = chat.indexOf('data-choices-for=');
+  assert.ok(imgBtn > 0 && choicesBlock > 0, 'ação da imagem e botões de resposta por mensagem existem');
+  assert.equal(/\{choices\.length > 0 && \(/.test(chat), false, 'não voltou a fileira global de escolhas');
+  const imgBlock = chat.slice(imgBtn - 900, imgBtn + 60);
+  assert.equal(imgBlock.includes('data-choices-for='), false, 'o botão da imagem não está dentro do bloco de botões da mensagem');
   // renderiza SEMPRE: nada de `{card && ...}` nem `{!card && ...}` em volta
   const before = imgBlock.slice(0, imgBlock.lastIndexOf('<button'));
   assert.equal(/\{\s*!?\s*card\s*&&/.test(before), false, 'o botão da imagem não é condicional ao card (vale antes e depois dele)');
@@ -96,9 +99,10 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   assert.ok(chat.includes("data-action=\"abrir-postagens\""), 'botão honesto de abrir Postagens');
   // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
   assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
-  assert.ok(chat.includes('setChoices(greeting.choices)'));
-  assert.ok(chat.includes('role="group" aria-label="Escolhas do atendimento"'));
-  assert.match(chat, /const choose = \(choice: ChatChoice\) => \{[\s\S]{0,120}sendText\(choice\.message\)/);
+  assert.ok(chat.includes("append('assistant', greeting.reply, audio, greeting.choices)"), 'os botões da abertura vão presos à mensagem');
+  assert.ok(chat.includes('data-choices-for='), 'botões por mensagem (pergunta fechada)');
+  assert.ok(chat.includes('aria-label="Escolhas do atendimento"'));
+  assert.match(chat, /const chooseOnMessage = \(messageId: number, choice: ChatChoice\) => \{[\s\S]{0,160}sendText\(choice\.message\)/);
 });
 
 test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {
@@ -128,6 +132,28 @@ test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao re
   assert.ok(chat.includes('R1 do parecer r3'), 'a consulta é quem recusa chave alheia (404/403), não a transcrição');
   const restoreFn = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 600);
   assert.match(restoreFn, /\^chataudio_\[a-f0-9\]\{32\}\$/, 'a chave restaurada é validada antes de usar');
+});
+
+test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/dez/2026)', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  // botões presos à mensagem do agente, desabilitados enquanto o chat trabalha
+  assert.ok(chat.includes('data-choices-for={message.id}'), 'grupo de botões por mensagem');
+  assert.ok(chat.includes('data-choice={choice.id}'), 'cada botão carrega o id da escolha');
+  assert.match(chat, /disabled=\{busy\}[\s\S]{0,200}onClick=\{\(\) => chooseOnMessage\(message\.id, choice\)\}/, 'clicar envia a message da escolha');
+  assert.ok(chat.includes('markChoicesUsed(messageId)'), 'botões usados são desabilitados/limpos');
+  assert.equal(/setChoices\(/.test(chat), false, 'sumiu a fileira global de escolhas');
+  // exemplo discreto acima da entrada, marcado e sem botão de enviar
+  assert.ok(chat.includes('data-example-hint'), 'dica do exemplo');
+  assert.ok(chat.includes('readAgentExample('), 'exemplo validado antes de mostrar');
+  const hint = chat.slice(chat.indexOf('data-example-hint'), chat.indexOf('data-example-hint') + 500);
+  assert.equal(hint.includes('onClick'), false, 'o exemplo nunca é enviado ao clicar');
+  assert.ok(chat.includes('const [example, setExample] = useState<string | undefined>(undefined);'));
+  // bola de áudio: waveform com framer-motion e respeito a prefers-reduced-motion
+  assert.ok(chat.includes('data-audio-waveform='), 'waveform no balão da fala');
+  assert.ok(chat.includes('WAVEFORM_BARS.map('), 'barras da waveform');
+  assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
+  assert.match(chat, /animate=\{tocando && !reduzirMovimento/, 'sem animação quando o visitante pede menos movimento');
+  assert.match(chat, /initial=\{reduzirMovimento \? false : \{ opacity: 0, y: 10, scale: 0\.98 \}\}/, 'entrada do balão animada (desligável)');
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {
@@ -223,7 +249,7 @@ test('P1-7 Postagens herdam os dados do atendimento (editáveis, sem redigitar)'
 
 test('P1-8 barra de digitação do chat não tem PIX', async () => {
   const chat = await read('screens/ChatScreen.tsx');
-  const formBlock = chat.slice(chat.indexOf('<form onSubmit'), chat.indexOf('</form>'));
+  const formBlock = chat.slice(chat.indexOf('<form'), chat.indexOf('</form>'));
   assert.equal(formBlock.includes('Doe Pix'), false, 'PIX não pode ficar na barra de digitação');
   assert.equal(formBlock.includes('onOpenPix'), false, 'PIX não pode ficar na barra de digitação');
   assert.ok(formBlock.includes('aria-label="Mensagem"'));

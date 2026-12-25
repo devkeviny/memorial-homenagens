@@ -108,6 +108,7 @@ export interface MemorialResponse {
 export interface GreetingResponse {
   reply: string;
   choices: ChatChoice[];
+  example?: string;
   reply_audio: ReplyAudioView | null;
 }
 const STORAGE_KEY = 'memorial_api_session';
