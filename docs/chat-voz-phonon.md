@@ -157,28 +157,60 @@ medição: `/opt/data/cache/scratch/phonon-prova/h_antes.wav` e `h_depois.wav`.
 O modelo é determinístico (a mesma frase sintetizada duas vezes dá o mesmo
 áudio, distância 0), então qualquer diferença medida é do texto. Para cada
 palavra, a mesma frase de luto foi sintetizada **com o H**, **sem o H** (o que a
-pronúncia correta soaria) e **com R**:
+pronúncia correta soaria) e **com R** (substituindo o H — `Romenagens`, não
+`HRmenagens`).
 
-| palavra | distância H × semH | H × R | o H vira R? |
+**Métricas (declaradas).** Dois números por par, os dois no JSON:
+
+- **`dist_frame`** — média do `|Δ log-espectro|` em 24 bandas, comparando
+  **frame a frame** (quadros de 0,02 s). É sensível a alinhamento: exagera todas
+  as distâncias, mas não inverte a ordem. É a escala das tabelas abaixo
+  (0,2–1,1).
+- **`dist_cos`** — `1 − cosseno` do **espectro médio** da frase. É ~0 quando é o
+  mesmo som (0,00001–0,00013 sem H; 0,00025–0,0038 com R nos casos claros). É
+  grosseira (média no tempo), então serve de contraprova, não de régua.
+
+| palavra | `dist_frame` H × semH | H × R | H vira R? |
 |---|---|---|---|
 | hoje | 0,470 | 0,615 | não |
-| hora | 0,648 | 0,637 | ambíguo (empate) |
+| hora | 0,648 | 0,637 | **H como consoante leve nessa palavra** (1/10; com H = 2,88 s, sem H = 3,04 s = com R) |
 | homenagem | 0,280 | 0,922 | não |
 | homenageado | 0,399 | 0,525 | não |
 | história | 0,364 | 0,808 | não |
 | humilde | 0,417 | 0,562 | não |
 | honra | 0,300 | 1,143 | não |
-| Homenagens | 0,314 | 1,118 | não |
-| homenagens | 0,385 | 0,729 | não |
+| Homenagens | 0,314 | **0,408** | não |
+| homenagens | 0,385 | **0,435** | não |
 | HOMENAGENS | 0,273 | 0,887 | não |
 
-Conclusão: **não é todo "h" mudo** — em 9 das 10 palavras a versão com H fica
-muito mais perto da versão sem H do que da versão com R (só `hora` empatou).
+(`Homenagens`/`homenagens` refeitos: a coluna "com R" antes era
+`HRmenagens`/`hRmenagens` — o R era inserido depois do H.)
+
+**As quatro palavras que faltavam** (H3), nas duas formas — em frase do
+atendimento e isolada entre pausas:
+
+| palavra | forma | `dist_frame` H × semH | H × R | `dist_cos` H × semH / H × R | leitura |
+|---|---|---|---|---|---|
+| horário | frase | 0,371 | 1,115 | 0,00006 / 0,00386 | H mudo |
+| horário | isolada | 0,627 | 0,654 | 0,00060 / 0,00044 | como `hora`: H leve entre pausas |
+| havia | frase | 0,226 | 1,091 | 0,00004 / 0,00111 | H mudo |
+| havia | isolada | 0,316 | 0,387 | 0,00002 / 0,00002 | H mudo |
+| homem | frase | 0,470 | 0,673 | 0,00003 / 0,00025 | H mudo |
+| homem | isolada | 0,294 | 0,441 | 0,00002 / 0,00002 | H mudo |
+| haver | frase | 0,555 | 1,134 | 0,00013 / 0,00300 | H mudo |
+| haver | isolada | 0,463 | 0,745 | 0,00001 / 0,00055 | H mudo |
+
+Conclusão: **não é todo "h" mudo** — no contexto de frase, H ≈ sem H e longe de
+R em todas; entre pausas o H vira consoante leve em `hora`/`horário` (as de
+"h + o") e nas outras não. **A pronúncia depende do contexto**: na frase real da
+abertura ("Bem-vindo ao Memorial de Homenagens. Estou aqui para ajudar."),
+`Homenagens` sai mais perto de `Romenagens` (0,295 × 1,018) — é o defeito em
+produção; isolada entre pausas, ela já sai igual a `Omenagens` (0,236/0,193).
 Por isso **não** se normaliza o H mudo em geral (seria trocar o som de palavras
-que já saem certas); a correção fica pontual em `homenagens`. WAVs e JSON em
-`/opt/data/cache/scratch/phonon-prova/h-mudo/` (`h_mudo.json`, `h_vs_r.json`,
-`*_com_h.wav`, `*_sem_h.wav`, `*_com_r.wav`) — vale o Kevinny ouvir `hoje` e
-`hora` para confirmar.
+que já saem certas) e a troca pontual de `homenagens` **fica** como rede de
+segurança. WAVs e JSON em `/opt/data/cache/scratch/phonon-prova/h-mudo/`
+(`h_mudo.json`, `h_vs_r.json`, `final/h_final.json`, `final/*.wav`) — vale o
+Kevinny ouvir `hoje` e `hora` para confirmar.
 
 ## Modelo carregado na subida (medido)
 
