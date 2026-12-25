@@ -69,7 +69,9 @@ música agora é conversa.
 ## Cliente (B4)
 
 - A espera da fala é de ~3 min (`REPLY_AUDIO_MAX_ATTEMPTS = 90` × 2 s), não
-  21 s; um 429 encerra a espera na hora (insistir piora o limite).
+  21 s; respostas definitivas encerram na hora (`isTerminalAudioStatus`: 429
+  limite, 404 chave alheia ou fala expirada, 403 artefato de outra sessão) —
+  antes um 404 repetia a cada 2 s por ~3 min com "gravando áudio…" na tela.
 - A transcrição guarda a **chave** do áudio (`restoreMessageAudio`, validada
   contra `^chataudio_[a-f0-9]{32}$`); ao recarregar, `reconcilePendingAudio`
   volta a consultar o servidor para as falas que ficaram `pending`.

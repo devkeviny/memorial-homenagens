@@ -103,6 +103,18 @@ export function readReplyAudio(value: unknown): ReplyAudioView | null {
   };
 }
 
+/**
+ * Respostas HTTP que encerram a espera da fala do agente (R1 do parecer r3):
+ * 429 = recusa por limite (insistir piora); 404 = chave que não é desta sessão
+ * ou fala expirada (7 dias); 403 = artefato de outra sessão. Qualquer outra
+ * coisa (5xx, timeout, sem rede) ainda é "rede instável: tenta de novo".
+ */
+export const TERMINAL_AUDIO_STATUSES: ReadonlySet<number> = new Set([429, 404, 403]);
+
+export function isTerminalAudioStatus(status: number | undefined): boolean {
+  return typeof status === 'number' && TERMINAL_AUDIO_STATUSES.has(status);
+}
+
 export function readChatChoices(value: unknown): ChatChoice[] {
   if (!Array.isArray(value)) return [];
   const choices: ChatChoice[] = [];

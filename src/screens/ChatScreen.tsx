@@ -20,7 +20,8 @@ import {
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import {
   CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, WHATSAPP_FONT_STACK, formatAudioSeconds, formatChatTime,
-  parseBold, readChatChoices, readReplyAudio, type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
+  isTerminalAudioStatus, parseBold, readChatChoices, readReplyAudio,
+  type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
 import BlurText from '../components/BlurText/BlurText';
@@ -54,8 +55,8 @@ function audioStateFrom(view: ReplyAudioView | null | undefined): MessageAudio |
 
 /**
  * Áudio do balão retomado do sessionStorage (B4 do parecer do PR #9): a chave
- * volta, o `url` não (é object URL da aba anterior) — quem tem a chave
- * reconcilia com o servidor.
+ * e a url relativa do servidor voltam junto; a object URL da aba anterior não.
+ * Quem tem a chave reconcilia com o servidor antes de tocar.
  */
 function restoreMessageAudio(value: unknown): MessageAudio | undefined {
   if (!value || typeof value !== 'object') return undefined;
@@ -63,14 +64,17 @@ function restoreMessageAudio(value: unknown): MessageAudio | undefined {
   if (typeof audio.key !== 'string' || !/^chataudio_[a-f0-9]{32}$/.test(audio.key)) return undefined;
   const status: ReplyAudioStatus = audio.status === 'ready' || audio.status === 'pending' || audio.status === 'unavailable'
     ? audio.status : 'pending';
-  // N3 do parecer r2: `ready` restaurado SEM a url da própria aba (a object URL
-  // morre com ela) vira `pending` — o balão reconcilia com o servidor antes de
-  // oferecer o play, e uma chave alheia nunca vira botão "falso": a posse é
-  // provada na consulta (404/403), não na transcrição.
-  const provenReady = status === 'ready' && typeof audio.url === 'string' && audio.url !== '';
+  // R2 do parecer r3: a transcrição NÃO é prova de nada — a url gravada é a
+  // relativa do servidor (`/api/memorial/artifacts/...`), que vale igual para
+  // chave alheia. Quem prova a posse é a RECONCILIAÇÃO: `reconcilePendingAudio`
+  // consulta o servidor para `ready` e `pending` e só então o balão ganha
+  // player (chave alheia ou fala expirada volta 404/403 e vira `unavailable` —
+  // ver R1 em `pollReplyAudio`). Aqui só se normaliza um `ready` sem url, que
+  // não teria por onde tocar.
+  const temUrlServidor = typeof audio.url === 'string' && audio.url !== '';
   return {
     key: audio.key,
-    status: provenReady ? 'ready' : status === 'ready' ? 'pending' : status,
+    status: status === 'ready' && !temUrlServidor ? 'pending' : status,
     ...(typeof audio.reason === 'string' ? { reason: audio.reason } : {}),
   };
 }
@@ -217,12 +221,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           return;
         }
       } catch (error) {
-        // 429 = fala recusada por limite: para de insistir e segue sem áudio.
-        if (error && typeof error === 'object' && 'status' in error && (error as { status?: number }).status === 429) {
+        // R1 do parecer r3: respostas definitivas do servidor param na hora.
+        // 429 = recusa por limite (insistir piora); 404 = chave que não é desta
+        // sessão ou fala expirada (7 dias); 403 = artefato de outra sessão.
+        // Antes só o 429 era tratado e 404/403 repetiam a cada 2 s por ~3 min
+        // com "gravando áudio…" na tela.
+        const status = error && typeof error === 'object' && 'status' in error ? (error as { status?: number }).status : undefined;
+        if (isTerminalAudioStatus(status)) {
           updateMessageAudio(messageId, { status: 'unavailable' });
           return;
         }
-        /* rede instável: tenta de novo até o teto */
+        /* rede instável (5xx/timeout/sem rede): tenta de novo até o teto */
       }
       await new Promise(resolve => setTimeout(resolve, REPLY_AUDIO_POLL_MS));
     }

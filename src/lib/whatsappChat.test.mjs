@@ -8,6 +8,7 @@ import {
   formatChatTime,
   parseBold,
   plainChatText,
+  isTerminalAudioStatus,
   readChatChoices,
   readReplyAudio,
 } from './whatsappChat.ts';
@@ -79,6 +80,15 @@ test('reply_audio: aceita pending/ready/unavailable e só URL canônica de artef
   assert.equal(readReplyAudio({ status: 'oops' }), null);
   assert.equal(readReplyAudio(null), null);
   assert.equal(readReplyAudio({ status: 'unavailable', reason: 'voice_disabled' })?.reason, 'voice_disabled');
+});
+
+test('R1 (parecer r3): 429/404/403 encerram a espera da fala; o resto é rede instável', () => {
+  assert.equal(isTerminalAudioStatus(429), true, 'limite: para de insistir');
+  assert.equal(isTerminalAudioStatus(404), true, 'chave alheia ou fala expirada: para');
+  assert.equal(isTerminalAudioStatus(403), true, 'artefato de outra sessão: para');
+  for (const status of [0, 401, 408, 500, 502, 503, undefined, NaN]) {
+    assert.equal(isTerminalAudioStatus(status), false, `status ${String(status)} segue tentando até o teto`);
+  }
 });
 
 test('escolhas da abertura: só id/label/message válidos', () => {

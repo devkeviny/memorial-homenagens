@@ -107,17 +107,25 @@ test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao re
   const waitMs = Number((chat.match(/const REPLY_AUDIO_POLL_MS = (\d+)/) ?? [])[1]);
   assert.ok(attempts > 0 && waitMs > 0, 'as constantes da janela de espera existem');
   assert.ok(attempts * waitMs >= 120_000, `janela de espera da fala: ${attempts * waitMs} ms (era 21 s)`);
-  // recusa por limite (429) encerra na hora — insistir piora o limite
-  assert.ok(chat.includes('=== 429'), 'o cliente trata 429 sem insistir');
+  // R1 do parecer r3: resposta definitiva do servidor para a espera na hora —
+  // 429 (limite), 404 (chave alheia/fala expirada) e 403 (artefato de outra
+  // sessão). Antes só o 429 era tratado e 404/403 repetiam por ~3 min.
+  assert.ok(chat.includes('isTerminalAudioStatus(status)'), 'o cliente usa o predicado dos status definitivos (429/404/403, provado em whatsappChat.test.mjs)');
+  const pollFn = chat.slice(chat.indexOf('const pollReplyAudio'), chat.indexOf('const pollReplyAudio') + 2200);
+  assert.ok(/if \(isTerminalAudioStatus\(status\)\) \{[\s\S]{0,160}return;/.test(pollFn), 'resposta definitiva deixa o balão sem áudio e sai do laço na hora');
+  assert.ok(pollFn.includes('updateMessageAudio(messageId, { status: \'unavailable\' });'), 'resposta definitiva deixa o balão sem áudio (unavailable)');
   // a chave do áudio volta com a transcrição e o servidor é consultado de novo
   assert.ok(chat.includes('function restoreMessageAudio'), 'a chave do áudio é restaurada do sessionStorage');
   assert.ok(chat.includes('reconcilePendingAudio'), 'a fala pendente é reconciliada ao recarregar');
-  assert.ok(chat.includes("message?.audio?.status === 'pending' || message?.audio?.status === 'ready'"), 'pending e ready sem url própria são reconciliados');
-  // N3 do parecer r2: `ready` restaurado sem url da aba não vira botão de play
-  // antes de provar posse no servidor — vira pending e reconcilia.
-  const restoreFnN3 = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 1800);
-  assert.ok(restoreFnN3.includes("provenReady"), 'ready só vale com a url da própria aba');
-  assert.ok(restoreFnN3.includes("status: provenReady ? 'ready' : status === 'ready' ? 'pending' : status"), 'ready sem url degrada para pending (reconcilia antes do play)');
+  assert.ok(chat.includes("message?.audio?.status === 'pending' || message?.audio?.status === 'ready'"), 'pending E ready restaurados são reconciliados com o servidor');
+  // R2 do parecer r3: a transcrição não prova posse (a url gravada é relativa,
+  // vale para chave alheia). O que prova é a reconciliação com o servidor, e o
+  // teste daqui por diante checa isso — não um nome de variável.
+  const restoreFnR2 = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 1800);
+  assert.equal(restoreFnR2.includes('provenReady'), false, 'nada de heurística de "posse provada" pela transcrição');
+  assert.ok(restoreFnR2.includes('a posse') || restoreFnR2.includes('posse é a RECONCILIAÇÃO'), 'o comentário aponta a reconciliação como prova de posse');
+  assert.ok(restoreFnR2.includes('status: status === \'ready\' && !temUrlServidor ? \'pending\' : status'), 'ready sem url só normaliza para pending (não é prova de posse)');
+  assert.ok(chat.includes('R1 do parecer r3'), 'a consulta é quem recusa chave alheia (404/403), não a transcrição');
   const restoreFn = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 600);
   assert.match(restoreFn, /\^chataudio_\[a-f0-9\]\{32\}\$/, 'a chave restaurada é validada antes de usar');
 });

@@ -232,15 +232,31 @@ test('N2 (parecer r2): recusa e falha não gastam a cota — a sessão não fica
   voice.fail = false;
   await new Promise(resolve => setTimeout(resolve, 40)); // deixa o TTL de falha passar
 
-  // Recusas (rate_limited) também não gastam: a cota continua cheia (2 vivas),
-  // então TODA fala nova continua recusada por COTA — e, quando a cota abre
-  // (expurgo simulado pela troca de sessão), o motor de volta atende. O que
-  // N2 prova: a sessão não vira muda por causa de falhas/recusas.
+  // R3 do parecer r3: a prova que importa é na MESMA sessão — ela não fica
+  // muda depois de falhas do motor. Cota 2 já está gasta pelas 2 vivas, então
+  // para ver a fala sair na mesma sessão usamos uma sessão com cota 1 onde a
+  // única fala anterior FALHOU (não ficou viva).
   const other = await createExtraSession();
-  const deVolta = svc.enqueue(other, 'Fala após falhas em outra sessão.');
+  const deVoltaOutra = svc.enqueue(other, 'Fala após falhas em outra sessão.');
   await svc.settle();
-  const record = svc.get(deVolta.audio_key!);
-  assert.equal(record?.status, 'ready', 'o motor voltou e atende');
+  assert.equal(svc.get(deVoltaOutra.audio_key!)?.status, 'ready', 'outra sessão não é afetada pelas falhas da primeira');
+
+  // Sessão própria: cota 1, motor fora do ar (a fala falha e não fica viva),
+  // motor volta → a fala seguinte da MESMA sessão tem de sair `ready`.
+  {
+    const s = await setup(t, { limits: { sessionQuota: 1, queueMax: 5, concurrency: 2, failureTtlMs: 20 }, delayMs: 5 });
+    s.voice.fail = true;
+    const falhou = s.runtime.chatVoice.enqueue(s.session.session_id, 'Fala que falha.');
+    await s.runtime.chatVoice.settle();
+    assert.equal(s.runtime.chatVoice.get(falhou.audio_key!)?.status, 'unavailable', 'falha fica unavailable');
+    s.voice.fail = false;
+    await new Promise(resolve => setTimeout(resolve, 30)); // passa o TTL da falha
+    const mesmaSessao = s.runtime.chatVoice.enqueue(s.session.session_id, 'Fala depois do motor voltar.');
+    await s.runtime.chatVoice.settle();
+    const record = s.runtime.chatVoice.get(mesmaSessao.audio_key!);
+    assert.equal(record?.status, 'ready', 'na MESMA sessão o motor voltou e atende (falha não gastou a cota)');
+    await s.runtime.chatVoice.settle();
+  }
 });
 
 test('B1: fila nunca passa da concorrência máxima (medido no serviço)', async t => {
