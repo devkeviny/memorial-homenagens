@@ -275,6 +275,7 @@ export class AtendimentoService {
         const state = obj.state as Record<string, unknown>;
         const fields = [
           'nome',
+          'apelido',
           'nascimento',
           'falecimento',
           'cidade',
