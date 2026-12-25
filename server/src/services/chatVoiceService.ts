@@ -59,22 +59,42 @@ export const CHAT_VOICE_LIMITS: ChatVoiceLimits = {
  * de lista, hashtag de título nem emoji. Fica na fronteira do ChatVoiceService
  * para valer em qualquer motor (Phonon ou audio-service).
  */
+/**
+ * Tira o marcador de ênfase/código preservando a fronteira entre palavras: se
+ * houver letra ou número colado em qualquer um dos lados, entra um espaço.
+ * `foo__bar__baz` → "foo bar baz"; `cemitério__nome__ José` → "cemitério nome
+ * José"; `use`AB12`agora` → "use AB12 agora". Sem vizinho de palavra, o texto
+ * sai igual (`__Negrito__ no começo` → "Negrito no começo").
+ *
+ * Trade-off conhecido (R3 do parecer do PR #11): um identificador que tenha
+ * `__` no meio também é separado (`meu_campo__duplo__aqui` → "meu_campo duplo
+ * aqui"). É o preço de não grudar palavras — e o chat não mostra identificador.
+ */
+function semEnfase(texto: string, regex: RegExp): string {
+  return texto.replace(regex, (_tudo: string, antes: string | undefined, meio: string, depois: string | undefined) => (
+    `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`
+  ));
+}
+
 export function plainSpeechText(input: string): string {
   return input
-    // código em bloco e inline: o texto fica, só as cercas saem (a etiqueta de
-    // linguagem só sai quando vem antes de uma quebra de linha)
+    // código em bloco: o texto fica, só as cercas saem (a etiqueta de linguagem
+    // só sai quando vem antes de uma quebra de linha)
     .replace(/```[a-zA-Z0-9]*[ \t]*\n/g, '')
     .replace(/```/g, '')
-    .replace(/`([^`]*)`/g, '$1')
-    // M1 do parecer do PR #11: marcador de ênfase COLADO em palavra dos dois
-    // lados (`foo__bar__baz`, `foo**bar**baz`) separa as palavras em vez de
-    // grudá-las — "foo bar baz", não "foobarbaz". Vem antes da regra geral.
-    .replace(/([\p{L}\p{N}])\*\*([^*\n]+)\*\*([\p{L}\p{N}])/gu, '$1 $2 $3')
-    .replace(/([\p{L}\p{N}])__([^_\n]+)__([\p{L}\p{N}])/gu, '$1 $2 $3')
-    // negrito/itálico com ** e * e __ e _ (o chat usa **); `_itálico_` no meio da
-    // frase e `audio_key_123` (identificador) continuam como estão
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
+    // negrito (`**x**`), ênfase (`__x__`) e código inline (`x`) — com a
+    // fronteira de palavra preservada nos dois lados (M1 e R2 do parecer)
+    .replace(/([\p{L}\p{N}])?\*\*([^*\n]+?)\*\*([\p{L}\p{N}])?/gu,
+      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
+        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
+    .replace(/([\p{L}\p{N}])?__([^_\n]+?)__([\p{L}\p{N}])?/gu,
+      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
+        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
+    .replace(/([\p{L}\p{N}])?`([^`\n]+?)`([\p{L}\p{N}])?/gu,
+      (_t: string, antes: string | undefined, meio: string, depois: string | undefined) => (
+        `${antes ? `${antes} ` : ''}${meio}${depois ? ` ${depois}` : ''}`))
+    // itálico com um marcador só (o chat usa **); `_itálico_` no meio da frase e
+    // `audio_key_123` (identificador) continuam como estão
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1$2')
     .replace(/(^|[^\w_])_([^_\n]+)_(?![\w_])/g, '$1$2')
     // título markdown no começo da linha (#, ##, ###)

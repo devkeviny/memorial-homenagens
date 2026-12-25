@@ -101,12 +101,29 @@ O `ptts` procura o nome da voz no catálogo, não abre arquivo: `../../etc/passw
 dá `LookupError: no voice ... is registered` (medido). A whitelist é defesa em
 profundidade — e evita que um nome desconhecido dispare consulta ao catálogo.
 
+A chave interna é comparada **em bytes** (`hmac.compare_digest(a.encode(),
+b.encode())`): `compare_digest` com `str` só aceita ASCII e lançava `TypeError`
+com acento no header — o que derrubava a thread e fechava a conexão sem
+resposta. Com bytes, qualquer header inválido (inclusive UTF-8 cru) dá **401** e
+o sidecar continua de pé.
+
 ## Falha do Phonon (o visitante nunca vê erro)
 
 `PhononVoice.synthesize` devolve `null` em 5xx, timeout, rede caída ou resposta
 que não seja WAV (`RIFF`). O `ChatVoiceService` marca
 `reply_audio.status = "unavailable"` (`voice_unavailable`), o texto na tela fica
 e o cache de falha de 60 s evita re-sintetizar a mesma resposta a cada turno.
+
+## Trade-offs conhecidos da limpeza do texto falado
+
+- **Ênfase/código colados separam em vez de grudar.** `foo__bar__baz` →
+  "foo bar baz", `cemitério__nome__ José` → "cemitério nome José",
+  `use`AB12`agora` → "use AB12 agora". Sem vizinho de palavra, nada muda
+  (`__Negrito__ no começo` → "Negrito no começo").
+- **Identificador com `__` no meio também é separado**: `meu_campo__duplo__aqui`
+  → "meu_campo duplo aqui" (R3 do parecer do PR #11). É o preço de não grudar
+  palavras na fala; o chat não mostra identificador ao visitante, então na
+  prática só texto de conversa chega aqui.
 
 ## Texto falado = texto da tela, sem formatação
 
