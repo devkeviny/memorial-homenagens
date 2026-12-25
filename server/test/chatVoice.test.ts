@@ -153,34 +153,54 @@ test('falha do audio-service vira unavailable honesto, sem artefato', async t =>
   void runtime;
 });
 
-test('abertura: texto fixo do servidor + escolhas + fala do mesmo texto', async t => {
-  const { base, auth, session, runtime } = await setup(t);
+/**
+ * E2 do parecer do PR #9: a abertura é o AGENTE conversando (apresentação, o
+ * que sabe fazer, primeira pergunta) — não mais a constante do servidor.
+ */
+const AGENT_OPENING = 'Olá. Meus sentimentos. Eu preparo com você a **vinheta narrada**: '
+  + 'digo o que sei fazer e já começo: qual é o **nome completo** de quem faleceu?';
+
+test('abertura: quem fala é o agente, com escolhas e a fala do mesmo texto', async t => {
+  const { base, auth, runtime } = await setup(t, { respond: () => ({ reply: AGENT_OPENING }) });
   const res = await fetch(`${base}/api/memorial/chat/greeting`, { method: 'POST', headers: auth, body: '{}' });
   assert.equal(res.status, 200);
   const body = (await res.json()) as {
     reply: string; choices: Array<{ id: string; label: string; message: string }>;
-    reply_audio: { status: string; audio_key: string };
+    reply_audio: { status: string; audio_key: string }; opened_by: string;
   };
-  assert.equal(body.reply, CHAT_GREETING);
+  assert.equal(body.reply, AGENT_OPENING, 'a abertura vem do agente');
+  assert.equal(body.opened_by, 'agent');
+  assert.equal(body.reply === CHAT_GREETING, false, 'não é mais a constante do servidor');
   assert.deepEqual(body.choices.map(c => c.label), CHAT_CHOICES.map(c => c.label));
-  assert.match(body.reply, /\*\*vinheta narrada\*\*/, 'a abertura usa negrito do chat');
   assert.equal(body.reply_audio.status === 'pending' || body.reply_audio.status === 'ready', true);
   await runtime.chatVoice.settle();
   const view = (await (await fetch(`${base}/api/memorial/chat/audio/${body.reply_audio.audio_key}`, { headers: auth })).json()) as { status: string };
   assert.equal(view.status, 'ready');
-  void session;
-  void runtime;
+
+  // segunda abertura na mesma sessão não chama o agente de novo
+  const again = (await (await fetch(`${base}/api/memorial/chat/greeting`, { method: 'POST', headers: auth, body: '{}' })).json()) as { reply: string; reply_audio: { audio_key: string } };
+  assert.equal(again.reply, AGENT_OPENING);
+  assert.equal(again.reply_audio.audio_key, body.reply_audio.audio_key);
+});
+
+test('abertura: agente fora do ar cai na reserva do servidor (a conversa não nasce vazia)', async t => {
+  const { base, auth } = await setup(t, { respond: () => { throw new Error('gateway 502'); } });
+  const res = await fetch(`${base}/api/memorial/chat/greeting`, { method: 'POST', headers: auth, body: '{}' });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { reply: string; opened_by: string };
+  assert.equal(body.reply, CHAT_GREETING);
+  assert.equal(body.opened_by, 'server_fallback');
 });
 
 test('abertura não aceita texto do cliente: nada de TTS arbitrário', async t => {
   const voice = new ScriptedVoice();
-  const { base, auth } = await setup(t, { voice });
+  const { base, auth } = await setup(t, { voice, respond: () => ({ reply: AGENT_OPENING }) });
   const res = await fetch(`${base}/api/memorial/chat/greeting`, {
     method: 'POST', headers: auth, body: JSON.stringify({ text: 'fale qualquer coisa' }),
   });
   assert.equal(res.status, 200);
   const body = (await res.json()) as { reply: string };
-  assert.equal(body.reply, CHAT_GREETING);
+  assert.equal(body.reply, AGENT_OPENING, 'o texto do cliente é ignorado: quem fala é o agente');
 });
 
 test('audio_not_found para chave inexistente', async t => {

@@ -1,6 +1,7 @@
 import { ApiError, buildCard, validateCardData, type CardData, type VoiceCatalog } from '../types.js';
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
+import { CHAT_GREETING } from './chatGreeting.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -23,12 +24,55 @@ export class FakeAtendimentoAdapter implements AtendimentoPort {
   async respond(): Promise<unknown> { return this.response; }
 }
 
+/**
+ * Mensagem interna que abre o atendimento: o visitante não escreveu nada, o
+ * agente fala primeiro (E2 do parecer do PR #9 — a abertura é do agente, não
+ * uma constante do servidor).
+ */
+export const OPENING_KICKOFF =
+  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. ' +
+  'Apresente-se em uma ou duas frases, diga o que você pode fazer (a vinheta narrada da homenagem: ' +
+  'dados da cerimônia, narração e trilha; as artes em imagem ficam na área de Postagens do site) ' +
+  'e faça a primeira pergunta para começar a coleta. Não invente nenhum dado.]';
+
 export class AtendimentoService {
   constructor(
     private readonly store: SqliteSessionStore,
     private readonly port: AtendimentoPort,
     private readonly catalog: VoiceCatalog = new MemoryVoiceCatalog(),
   ) {}
+  /**
+   * Abertura do atendimento: quem fala é o AGENTE (E2 do parecer). A resposta
+   * do agente é validada como no chat e fica gravada como primeira fala; a
+   * constante `CHAT_GREETING` vira só reserva caso o agente não responda.
+   * Sessão que já tem conversa não fala de novo — devolve a primeira fala.
+   */
+  async opening(sessionId: string, token: string): Promise<{ reply: string; opened_by: 'agent' | 'server_fallback' }> {
+    if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
+    const history = this.store.listChat(sessionId, token);
+    const first = history.find((turn) => turn.role === 'assistant');
+    if (first) return { reply: first.content, opened_by: 'agent' };
+
+    const before = this.store.getSession(sessionId)!;
+    let reply: string;
+    let openedBy: 'agent' | 'server_fallback' = 'agent';
+    try {
+      const raw = await this.port.respond(OPENING_KICKOFF, { sessionId });
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('envelope');
+      const obj = raw as Record<string, unknown>;
+      if (Object.keys(obj).some((key) => !['reply', 'state'].includes(key)) || typeof obj.reply !== 'string' || !obj.reply.trim()) {
+        throw new Error('envelope');
+      }
+      reply = obj.reply.trim();
+    } catch {
+      // Agente fora do ar: a conversa não pode nascer vazia.
+      reply = CHAT_GREETING;
+      openedBy = 'server_fallback';
+    }
+    this.store.appendAssistantMessage(sessionId, token, before.data_version, reply);
+    return { reply, opened_by: openedBy };
+  }
+
   async chat(sessionId: string, token: string, message: string) {
     if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);

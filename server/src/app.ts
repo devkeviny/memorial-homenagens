@@ -24,7 +24,7 @@ import {
   type VoiceCatalog,
 } from './types.js';
 import { AtendimentoService, type AtendimentoPort } from './services/atendimentoService.js';
-import { ChatVoiceService, type ReplyVoicePort } from './services/chatVoiceService.js';
+import { CHAT_VOICE_LIMITS, ChatVoiceService, type ReplyVoicePort } from './services/chatVoiceService.js';
 import { CHAT_CHOICES, CHAT_GREETING } from './services/chatGreeting.js';
 import { VinhetaService } from './services/vinhetaService.js';
 import { RetentionPurger } from './services/retentionPurge.js';
@@ -46,6 +46,8 @@ export interface MemorialRuntimeOptions {
   /** Voz das respostas do agente no chat (audio-service). */
   replyVoice?: ReplyVoicePort;
   chatVoice?: ChatVoiceService;
+  /** Tetos da fala do chat (B1/B2/B3) — só para teste; em produção vale o ambiente. */
+  chatVoiceLimits?: Partial<import('./services/chatVoiceService.js').ChatVoiceLimits>;
   audioEnabled?: boolean;
   artifactDir?: string;
   dbPath?: string;
@@ -495,13 +497,16 @@ async function handle(
   }
 
   if (path === '/api/memorial/chat/greeting' && method === 'POST') {
-    // Abertura do atendimento: texto fixo do servidor + fala do mesmo texto.
+    // Abertura do atendimento (E2 do parecer do PR #9): quem fala é o AGENTE
+    // — apresentação, o que ele pode fazer e a primeira pergunta. A constante
+    // do servidor (`CHAT_GREETING`) fica só como reserva se o agente cair.
     const auth = requireToken(runtime.store, token);
-    const replyAudio = runtime.chatVoice.enqueue(auth.session_id, CHAT_GREETING);
+    const opening = await runtime.atendimento.opening(auth.session_id, token!);
     return send(200, {
-      reply: CHAT_GREETING,
-      reply_audio: replyAudio,
+      reply: opening.reply,
+      reply_audio: runtime.chatVoice.enqueue(auth.session_id, opening.reply),
       choices: CHAT_CHOICES,
+      opened_by: opening.opened_by,
     });
   }
 
@@ -613,6 +618,11 @@ async function handle(
     const record = runtime.store.getChatAudio(audioKey);
     if (!record || record.session_id !== auth.session_id) throw new ApiError('audio_not_found', 'Áudio não encontrado', 404);
     if (view.status === 'pending') return send(202, view);
+    if (view.status === 'unavailable' && view.reason === 'rate_limited') {
+      // B1 do parecer: rota anônima não pode virar minerador de TTS.
+      res.setHeader('retry-after', '30');
+      return send(429, view);
+    }
     return send(200, view);
   }
 
@@ -671,7 +681,10 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
   const artifactDir = options.artifactDir ?? (nodeEnv === 'production' ? process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts' : mkdtempSync(join(tmpdir(), 'memorial-artifacts-')));
   const artifacts = new FileArtifactStore(artifactDir, store);
   const atendimento = options.atendimentoService ?? new AtendimentoService(store, options.atendimento ?? new UnavailableAtendimentoAdapter(), catalog);
-  const chatVoice = options.chatVoice ?? new ChatVoiceService(store, artifacts, options.replyVoice);
+  const chatVoice = options.chatVoice ?? new ChatVoiceService(store, artifacts, options.replyVoice, {
+    ...CHAT_VOICE_LIMITS,
+    ...(options.chatVoiceLimits ?? {}),
+  });
   const vinheta = new VinhetaService(store, jobPort, catalog);
   const logger = createSafeLogger(options.logger);
   const poller = new JobPoller(store, jobPort, artifacts, {

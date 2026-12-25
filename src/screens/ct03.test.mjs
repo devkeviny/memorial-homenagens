@@ -115,7 +115,10 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
   ]) {
     assert.ok(source.includes(needle), `ChatScreen.tsx deveria conter ${needle}`);
   }
-  assert.equal(source.includes('Eu quero a imagem'), false, 'botão que confundia o visitante não volta');
+  // E2 do parecer do PR #9: a ação da imagem voltou (abre Postagens com os
+  // dados; sem dados avisa e oferece o botão). A música continua só na conversa.
+  assert.ok(source.includes('data-action="quero-imagem"'), 'a ação da imagem precisa estar no chat');
+  assert.ok(source.includes("onNavigate('artes-submenu')"), 'a ação da imagem abre Postagens');
   assert.equal(source.includes('Eu quero a música'), false);
   const chooseFn = source.slice(source.indexOf('const choose ='), source.indexOf('const choose =') + 300);
   assert.ok(/sendText\(choice\.message\)/.test(chooseFn), 'a escolha precisa usar o caminho real de conversa');

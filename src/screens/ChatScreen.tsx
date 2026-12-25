@@ -36,6 +36,8 @@ type MessageAudio = {
   playing?: boolean;
   busy?: boolean;
   durationS?: number;
+  /** Motivo quando não há fala (ex.: 'rate_limited') — o balão diz a verdade. */
+  reason?: string;
 };
 type Message = { id: number; sender: 'user' | 'assistant'; text: string; at: number; audio?: MessageAudio };
 
@@ -43,7 +45,30 @@ type Message = { id: number; sender: 'user' | 'assistant'; text: string; at: num
 function audioStateFrom(view: ReplyAudioView | null | undefined): MessageAudio | undefined {
   if (!view || !view.audio_key) return undefined;
   if (view.status === 'ready' && view.url) return { key: view.audio_key, status: 'ready', url: view.url };
-  return { key: view.audio_key, status: view.status === 'pending' ? 'pending' : 'unavailable' };
+  return {
+    key: view.audio_key,
+    status: view.status === 'pending' ? 'pending' : 'unavailable',
+    ...(view.reason ? { reason: view.reason } : {}),
+  };
+}
+
+/**
+ * Áudio do balão retomado do sessionStorage (B4 do parecer do PR #9): a chave
+ * volta, o `url` não (é object URL da aba anterior) — quem tem a chave
+ * reconcilia com o servidor.
+ */
+function restoreMessageAudio(value: unknown): MessageAudio | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const audio = value as { key?: unknown; status?: unknown; url?: unknown; reason?: unknown };
+  if (typeof audio.key !== 'string' || !/^chataudio_[a-f0-9]{32}$/.test(audio.key)) return undefined;
+  const status: ReplyAudioStatus = audio.status === 'ready' || audio.status === 'pending' || audio.status === 'unavailable'
+    ? audio.status : 'pending';
+  return {
+    key: audio.key,
+    status,
+    ...(typeof audio.url === 'string' && audio.url ? { url: audio.url } : {}),
+    ...(typeof audio.reason === 'string' ? { reason: audio.reason } : {}),
+  };
 }
 
 /** Campos de texto do card. Datas e voz têm controle próprio (máscara e seleção). */
@@ -59,6 +84,14 @@ const TRANSCRIPT_KEY = 'memorial_conversation_v1';
 const POLL_READABLE_CAP = 20;
 const AUTO_POLL_HUMAN_NOTICE = 'Estamos preparando sua homenagem — leva cerca de 1 minuto. Você pode fechar esta tela que continuamos por aqui.';
 
+/** Ação da imagem no chat (E2 do parecer): rótulo e aviso honesto. */
+const IMAGE_ACTION_LABEL = 'Eu quero a imagem';
+const IMAGE_ACTION_NOTICE =
+  'As artes em imagem ficam na área de Postagens do site, e usam os dados que você já informou aqui. '
+  + 'Assim que os dados do atendimento estiverem completos, elas saem prontas para baixar.';
+/** Janela de espera da fala do agente (B4): ~3 min, não 21 s. */
+const REPLY_AUDIO_MAX_ATTEMPTS = 90;
+const REPLY_AUDIO_POLL_MS = 2000;
 const POLL_INTERVAL_MS = 5000;
 const POLL_MAX_ATTEMPTS = 20;
 
@@ -144,6 +177,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const dictationBaseRef = useRef('');
 
   const [choices, setChoices] = useState<ChatChoice[]>([]);
+  const [imageHint, setImageHint] = useState(false);
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
   const replyAudioRef = useRef<HTMLAudioElement | null>(null);
   const replyUrlRef = useRef<string | null>(null);
@@ -161,15 +195,32 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     )));
   }, []);
 
-  /** A fala do agente chega depois do texto: "gravando áudio…" até ficar pronta. */
+  /**
+   * A fala do agente chega depois do texto: "gravando áudio…" até ficar pronta.
+   *
+   * B4 do parecer do PR #9: o cliente desistia em 21 s (30 × 700 ms), menos do
+   * que a síntese pode levar (o servidor espera até ~20 s por tentativa, e a
+   * fala pode entrar numa fila). A janela agora é de ~3 min, e uma recusa por
+   * limite (429) encerra na hora — insistir ali só piora o limite.
+   */
   const pollReplyAudio = useCallback(async (key: string, messageId: number) => {
-    for (let attempt = 0; attempt < 30; attempt += 1) {
+    for (let attempt = 0; attempt < REPLY_AUDIO_MAX_ATTEMPTS; attempt += 1) {
       try {
         const view = await getApi().getChatAudio(key);
         if (view.status === 'ready' && view.url) { updateMessageAudio(messageId, { status: 'ready', url: view.url }); return; }
-        if (view.status === 'unavailable') { updateMessageAudio(messageId, { status: 'unavailable' }); return; }
-      } catch { /* rede instável: tenta de novo até o teto */ }
-      await new Promise(resolve => setTimeout(resolve, 700));
+        if (view.status === 'unavailable') {
+          updateMessageAudio(messageId, { status: 'unavailable', reason: view.reason });
+          return;
+        }
+      } catch (error) {
+        // 429 = fala recusada por limite: para de insistir e segue sem áudio.
+        if (error && typeof error === 'object' && 'status' in error && (error as { status?: number }).status === 429) {
+          updateMessageAudio(messageId, { status: 'unavailable' });
+          return;
+        }
+        /* rede instável: tenta de novo até o teto */
+      }
+      await new Promise(resolve => setTimeout(resolve, REPLY_AUDIO_POLL_MS));
     }
     updateMessageAudio(messageId, { status: 'unavailable' });
   }, [updateMessageAudio]);
@@ -250,11 +301,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       const restored: Message[] = [];
       for (const item of parsed) {
         if (!item || typeof item !== 'object') continue;
-        const record = item as { sender?: unknown; text?: unknown; at?: unknown };
+        const record = item as { sender?: unknown; text?: unknown; at?: unknown; audio?: unknown };
         if ((record.sender !== 'user' && record.sender !== 'assistant') || typeof record.text !== 'string') continue;
         // Balões retomados guardam o horário original; sem ele, o momento atual.
         const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now();
-        restored.push({ id: ++nextId.current, sender: record.sender, text: record.text, at });
+        // B4: a chave do áudio volta junto — o áudio reconcilia ao recarregar.
+        const audio = restoreMessageAudio(record.audio);
+        restored.push({ id: ++nextId.current, sender: record.sender, text: record.text, at, ...(audio ? { audio } : {}) });
       }
       if (restored.length > 0) { setMessages(restored); return restored.length; }
       return 0;
@@ -262,6 +315,28 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       return 0;
     }
   }, []);
+
+  /**
+   * Retomada (B4): balão cuja fala ficou `pending` volta a ser consultado no
+   * servidor — o áudio pode ter ficado pronto enquanto a página recarregava.
+   */
+  const reconcilePendingAudio = useCallback(() => {
+    let restored: Message[] = [];
+    try {
+      const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(parsed)) restored = parsed as Message[];
+    } catch { return; }
+    const pending = restored.filter(message => message?.audio?.status === 'pending' && typeof message.audio.key === 'string');
+    if (pending.length === 0) return;
+    setMessages(previous => {
+      for (const message of previous) {
+        const match = pending.find(item => item.audio?.key === message.audio?.key);
+        if (match?.audio?.key) void pollReplyAudio(match.audio.key, message.id);
+      }
+      return previous;
+    });
+  }, [pollReplyAudio]);
 
   const releaseAudio = useCallback(() => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
@@ -320,6 +395,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           // Retomada honesta: devolve a conversa desta aba e diz o que já foi informado.
           const restored = restoreTranscript();
           hasConversation = restored > 0 || Boolean(hydrated.card);
+          // B4: o recarregamento não perde a fala que estava sendo gerada.
+          if (restored > 0) reconcilePendingAudio();
           if (hydrated.card) {
             setCard(hydrated.card);
             setNotice(restored > 0
@@ -421,6 +498,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const choose = (choice: ChatChoice) => {
     if (busy) return;
     sendText(choice.message);
+  };
+
+  /**
+   * E2 do parecer do PR #9: a ação "Eu quero a imagem" volta ao chat. Com os
+   * dados já coletados ela abre Postagens (que herda o card pelo estado da
+   * sessão); sem eles, o chat diz a verdade e oferece o botão de abrir.
+   */
+  const requestImage = () => {
+    if (card) { onNavigate('artes-submenu'); return; }
+    setImageHint(true);
+    setNotice(IMAGE_ACTION_NOTICE);
   };
 
   const startEditing = () => {
@@ -844,6 +932,29 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                 {choice.label}
               </button>
             ))}
+            {/* E2 do parecer do PR #9: a ação da imagem voltou para o chat. */}
+            <button
+              type="button"
+              data-action="quero-imagem"
+              onClick={requestImage}
+              className="min-h-11 px-4 py-2.5 rounded-full bg-white text-[#00a884] dark:bg-[#202c33] dark:text-[#00a884] text-sm font-semibold shadow-[0_1px_1px_rgba(11,20,26,0.13)] border border-[#00a884]/30"
+            >
+              {IMAGE_ACTION_LABEL}
+            </button>
+          </div>
+        )}
+
+        {imageHint && (
+          <div className="px-1">
+            <p className="text-[13px] text-secondary">{IMAGE_ACTION_NOTICE}</p>
+            <button
+              type="button"
+              data-action="abrir-postagens"
+              onClick={() => onNavigate('artes-submenu')}
+              className="mt-2 min-h-11 px-4 py-2.5 rounded-full border border-hairline text-sm font-semibold text-primary"
+            >
+              Abrir Postagens (imagens)
+            </button>
           </div>
         )}
 

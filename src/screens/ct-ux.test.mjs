@@ -72,18 +72,40 @@ test('P0-3 confirmar música (409) tem saída: reidrata o resumo e mostra "Músi
   assert.equal(chatState.includes('Recarregue os dados antes de salvar de novo'), false);
 });
 
-test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e sem "Eu quero a imagem"', async () => {
+test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da imagem de volta', async () => {
   const chat = await read('screens/ChatScreen.tsx');
-  // Ordem do Kevinny (25/dez/2026): os botões antigos estavam errados e saíram.
-  assert.equal(chat.includes('Eu quero a imagem'), false, 'botão antigo "Eu quero a imagem" ainda está no chat');
+  // Ordem do Kevinny (25/dez/2026): o botão da música saiu (a escolha agora é
+  // conversa). E2 do parecer do PR #9: a ação da imagem VOLTA ao chat — com os
+  // dados prontos abre Postagens, sem eles avisa e oferece o botão de abrir.
   assert.equal(chat.includes('Eu quero a música'), false, 'botão antigo "Eu quero a música" ainda está no chat');
   assert.equal(chat.includes('MUSIC_ACTION_LABEL'), false);
-  assert.equal(chat.includes('IMAGE_ACTION_LABEL'), false);
+  assert.ok(chat.includes("data-action=\"quero-imagem\""), 'a ação da imagem precisa estar no chat');
+  assert.ok(chat.includes('const requestImage = () => {'), 'handler da ação da imagem');
+  assert.ok(chat.includes("onNavigate('artes-submenu')"), 'a ação da imagem abre Postagens');
+  assert.ok(chat.includes('IMAGE_ACTION_NOTICE'), 'sem dados, avisa em vez de abrir vazio');
+  assert.ok(chat.includes("data-action=\"abrir-postagens\""), 'botão honesto de abrir Postagens');
+  assert.ok(chat.includes('Abriu Postagens') === false);
   // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
   assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
   assert.ok(chat.includes('setChoices(greeting.choices)'));
   assert.ok(chat.includes('role="group" aria-label="Escolhas do atendimento"'));
   assert.match(chat, /const choose = \(choice: ChatChoice\) => \{[\s\S]{0,120}sendText\(choice\.message\)/);
+});
+
+test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  const attempts = Number((chat.match(/const REPLY_AUDIO_MAX_ATTEMPTS = (\d+)/) ?? [])[1]);
+  const waitMs = Number((chat.match(/const REPLY_AUDIO_POLL_MS = (\d+)/) ?? [])[1]);
+  assert.ok(attempts > 0 && waitMs > 0, 'as constantes da janela de espera existem');
+  assert.ok(attempts * waitMs >= 120_000, `janela de espera da fala: ${attempts * waitMs} ms (era 21 s)`);
+  // recusa por limite (429) encerra na hora — insistir piora o limite
+  assert.ok(chat.includes('=== 429'), 'o cliente trata 429 sem insistir');
+  // a chave do áudio volta com a transcrição e o servidor é consultado de novo
+  assert.ok(chat.includes('function restoreMessageAudio'), 'a chave do áudio é restaurada do sessionStorage');
+  assert.ok(chat.includes('reconcilePendingAudio'), 'a fala pendente é reconciliada ao recarregar');
+  assert.ok(chat.includes("message?.audio?.status === 'pending'"), 'só o que ficou pendente é reconciliado');
+  const restoreFn = chat.slice(chat.indexOf('function restoreMessageAudio'), chat.indexOf('function restoreMessageAudio') + 600);
+  assert.match(restoreFn, /\^chataudio_\[a-f0-9\]\{32\}\$/, 'a chave restaurada é validada antes de usar');
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {

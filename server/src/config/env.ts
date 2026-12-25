@@ -139,12 +139,18 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
   const chatVoiceForcedOn = ['on', 'true', '1'].includes((env.MEMORIAL_CHAT_VOICE_ENABLED ?? '').trim().toLowerCase());
   const chatVoiceUrl = env.MEMORIAL_CHAT_VOICE_URL?.trim() || serviceUrl || env.AUDIO_SERVICE_URL?.trim() || undefined;
   const chatVoiceKey = env.MEMORIAL_CHAT_VOICE_API_KEY?.trim() || apiKey || env.AUDIO_SERVICE_API_KEY?.trim() || undefined;
+  // E1: modelo e voz SÃO configuração (nada de constante no código).
+  const chatVoiceModel = env.MEMORIAL_CHAT_VOICE_MODEL?.trim() || undefined;
+  const chatVoiceName = env.MEMORIAL_CHAT_VOICE?.trim() || undefined;
   const chatVoiceFormat = env.MEMORIAL_CHAT_VOICE_FORMAT === 'wav' ? 'wav' : 'mp3';
   const chatVoiceTimeoutMs = Number(env.MEMORIAL_CHAT_VOICE_TIMEOUT_MS ?? 20000);
-  if (chatVoiceForcedOn && (!chatVoiceUrl || !chatVoiceKey)) {
-    throw new ConfigError('MEMORIAL_CHAT_VOICE_ENABLED=true exige MEMORIAL_CHAT_VOICE_URL (ou AUDIO_SERVICE_URL) e a chave de API');
+  if (chatVoiceForcedOn && (!chatVoiceUrl || !chatVoiceKey || !chatVoiceModel || !chatVoiceName)) {
+    throw new ConfigError(
+      'MEMORIAL_CHAT_VOICE_ENABLED=true exige MEMORIAL_CHAT_VOICE_URL (ou AUDIO_SERVICE_URL), a chave de API, ' +
+      'MEMORIAL_CHAT_VOICE_MODEL (ex.: phonon-v1) e MEMORIAL_CHAT_VOICE (voz, ex.: Davi)',
+    );
   }
-  const chatVoiceEnabled = !chatVoiceOff && Boolean(chatVoiceUrl && chatVoiceKey);
+  const chatVoiceEnabled = !chatVoiceOff && Boolean(chatVoiceUrl && chatVoiceKey && chatVoiceModel && chatVoiceName);
   if (chatVoiceEnabled) {
     let parsedVoice: URL;
     try {
@@ -165,8 +171,8 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
       enabled: chatVoiceEnabled,
       serviceUrl: chatVoiceEnabled ? (chatVoiceUrl as string).replace(/\/+$/, '') : undefined,
       apiKey: chatVoiceEnabled ? chatVoiceKey : undefined,
-      model: env.MEMORIAL_CHAT_VOICE_MODEL?.trim() || 'piper-v1',
-      voice: env.MEMORIAL_CHAT_VOICE?.trim() || 'pt_BR-faber-medium',
+      model: chatVoiceModel,
+      voice: chatVoiceName,
       format: chatVoiceFormat,
       timeoutMs: Number.isFinite(chatVoiceTimeoutMs) && chatVoiceTimeoutMs > 0 ? chatVoiceTimeoutMs : 20000,
     },

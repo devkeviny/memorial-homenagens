@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS memorial_chat_audio (
   engine TEXT,
   voice TEXT,
   reason TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_chat_audio_session ON memorial_chat_audio(session_id);
 CREATE INDEX IF NOT EXISTS idx_chat_audio_artifact ON memorial_chat_audio(artifact_id);
@@ -229,6 +230,7 @@ const MIGRATIONS: Array<[string, string]> = [
   ['memorial_jobs', 'render_id TEXT'],
   ['memorial_jobs', 'engine_used TEXT'],
   ['memorial_jobs', 'metrics_json TEXT'],
+  ['memorial_chat_audio', 'updated_at TEXT'],
 ];
 
 export class SqliteSessionStore implements SessionStore {
@@ -808,17 +810,43 @@ export class SqliteSessionStore implements SessionStore {
     const now = nowIso();
     this.db
       .prepare(
-        `INSERT INTO memorial_chat_audio (audio_key, session_id, status, created_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(audio_key) DO UPDATE SET status=excluded.status, reason=NULL`,
+        `INSERT INTO memorial_chat_audio (audio_key, session_id, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(audio_key) DO UPDATE SET status=excluded.status, reason=NULL, updated_at=excluded.updated_at`,
       )
-      .run(entry.audioKey, entry.sessionId, entry.status, now);
+      .run(entry.audioKey, entry.sessionId, entry.status, now, now);
     return this.getChatAudio(entry.audioKey)!;
+  }
+
+  countChatAudio(sessionId: string): number {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS n FROM memorial_chat_audio WHERE session_id = ?')
+      .get(sessionId) as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  }
+
+  appendAssistantMessage(sessionId: string, token: string, version: number, reply: string): MemorialSession {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.requireSession(sessionId, token);
+      const session = this.getSession(sessionId)!;
+      if (session.data_version !== version) throw new ApiError('version_conflict', 'Versão alterada', 409);
+      this.db
+        .prepare("INSERT INTO memorial_chat (session_id, role, content) VALUES (?, 'assistant', ?)")
+        .run(sessionId, reply);
+      this.db.prepare('UPDATE memorial_sessions SET updated_at = ? WHERE session_id = ?').run(nowIso(), sessionId);
+      const updated = this.getSession(sessionId)!;
+      this.db.exec('COMMIT');
+      return updated;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   getChatAudio(audioKey: string): ChatAudioRecord | undefined {
     const row = this.db
-      .prepare('SELECT audio_key, session_id, status, artifact_id, engine, voice, reason, created_at FROM memorial_chat_audio WHERE audio_key = ?')
+      .prepare('SELECT audio_key, session_id, status, artifact_id, engine, voice, reason, created_at, updated_at FROM memorial_chat_audio WHERE audio_key = ?')
       .get(audioKey) as ChatAudioRecord | undefined;
     return row ? { ...row } : undefined;
   }
@@ -826,16 +854,16 @@ export class SqliteSessionStore implements SessionStore {
   completeChatAudio(audioKey: string, input: { artifactId: string; engine: string; voice: string }): void {
     this.db
       .prepare(
-        `UPDATE memorial_chat_audio SET status='ready', artifact_id=?, engine=?, voice=?, reason=NULL
+        `UPDATE memorial_chat_audio SET status='ready', artifact_id=?, engine=?, voice=?, reason=NULL, updated_at=?
          WHERE audio_key = ?`,
       )
-      .run(input.artifactId, input.engine, input.voice, audioKey);
+      .run(input.artifactId, input.engine, input.voice, nowIso(), audioKey);
   }
 
   failChatAudio(audioKey: string, reason: string): void {
     this.db
-      .prepare(`UPDATE memorial_chat_audio SET status='unavailable', reason=? WHERE audio_key = ?`)
-      .run(reason.slice(0, 200), audioKey);
+      .prepare(`UPDATE memorial_chat_audio SET status='unavailable', reason=?, updated_at=? WHERE audio_key = ?`)
+      .run(reason.slice(0, 200), nowIso(), audioKey);
   }
 
   sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean {

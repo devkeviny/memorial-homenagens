@@ -56,6 +56,8 @@ export class MemorySessionStore implements SessionStore {
   private readonly jobsByKey = new Map<string, string>();
   private readonly chatProgress = new Map<string, Partial<CardData>>();
   private readonly chatAudio = new Map<string, ChatAudioRecord>();
+  /** Turnos da conversa (só o necessário para a abertura não se repetir). */
+  private readonly chatRows = new Map<string, Array<{ role: 'user' | 'assistant'; content: string }>>();
 
   createSession(now?: string): CreateSessionResult {
     const timestamp = nowIso(now);
@@ -416,6 +418,7 @@ export class MemorySessionStore implements SessionStore {
 
   upsertChatAudio(entry: { audioKey: string; sessionId: string; status: ChatAudioStatus }): ChatAudioRecord {
     const existing = this.chatAudio.get(entry.audioKey);
+    const now = new Date().toISOString();
     const record: ChatAudioRecord = {
       audio_key: entry.audioKey,
       session_id: entry.sessionId,
@@ -424,10 +427,30 @@ export class MemorySessionStore implements SessionStore {
       engine: existing?.engine ?? null,
       voice: existing?.voice ?? null,
       reason: null,
-      created_at: existing?.created_at ?? new Date().toISOString(),
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
     };
     this.chatAudio.set(entry.audioKey, record);
     return { ...record };
+  }
+
+  countChatAudio(sessionId: string): number {
+    let total = 0;
+    for (const record of this.chatAudio.values()) if (record.session_id === sessionId) total += 1;
+    return total;
+  }
+
+  appendAssistantMessage(sessionId: string, token: string, version: number, reply: string): MemorialSession {
+    const session = this.requireSession(sessionId, token);
+    if (session.data_version !== version) throw new ApiError('version_conflict', 'Versão alterada', 409);
+    const rows = this.chatRows.get(sessionId) ?? [];
+    rows.push({ role: 'assistant', content: reply });
+    this.chatRows.set(sessionId, rows);
+    return cloneSession(session);
+  }
+
+  listChatRows(sessionId: string): Array<{ role: 'user' | 'assistant'; content: string }> {
+    return [...(this.chatRows.get(sessionId) ?? [])];
   }
 
   getChatAudio(audioKey: string): ChatAudioRecord | undefined {

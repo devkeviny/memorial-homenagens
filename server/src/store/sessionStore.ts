@@ -63,6 +63,8 @@ export interface ChatAudioRecord {
   voice?: string | null;
   reason?: string | null;
   created_at?: string;
+  /** Última transição de estado (base do TTL do cache de falha). */
+  updated_at?: string | null;
 }
 
 export interface PurgeArtifactRef {
@@ -174,6 +176,18 @@ export interface SessionStore {
   failChatAudio(audioKey: string, reason: string): void;
   /** Posse do artefato de fala do chat (rota de download dos artefatos). */
   sessionOwnsChatAudio(sessionId: string, artifactId: string): boolean;
+  /** Quantas falas a sessão já pediu (cota por sessão — B1 do parecer). */
+  countChatAudio(sessionId: string): number;
+  /**
+   * Abre o atendimento sem "mensagem do visitante": grava só a fala do agente
+   * (a abertura é do agente — E2 do parecer).
+   */
+  appendAssistantMessage(
+    sessionId: string,
+    token: string,
+    version: number,
+    reply: string,
+  ): import('../types.js').MemorialSession;
   /**
    * Expurgo de retenção (R3 §1): remove sessões expiradas (recência anterior ao
    * corte) com seus filhos e artefatos sem referência restante; sessões com job
