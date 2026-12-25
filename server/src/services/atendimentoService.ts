@@ -8,6 +8,7 @@ import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
 import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
+import { estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -208,6 +209,9 @@ export class AtendimentoService {
       });
       const obj = readEnvelope(raw);
       const reply = obj.reply as string;
+      // O texto da resposta pode ser reescrito pelo guard de datas (N2 do
+      // PR #19) sem tocar no `reply` original do envelope.
+      let replyFinal = reply;
       let progress: Partial<CardData> = previous;
       let data: CardData | undefined;
       if (obj.state !== undefined) {
@@ -260,6 +264,15 @@ export class AtendimentoService {
             corrected: guard.corrected.length,
           });
         }
+        // Ano de velório/sepultamento só se o visitante deu: o modelo costuma
+        // completar "dia 21/12" com o ano do falecimento ao remontar o state.
+        progress = {
+          ...progress,
+          ...estadoComDatasFieis(previous, progress, message),
+        } as Partial<CardData>;
+        // O texto da resposta afirma o mesmo que o estado: sem o ano que o
+        // visitante não deu.
+        replyFinal = replyComDatasFieis(reply, progress, message);
         // Normalização determinística da voz: o modelo pode devolver a
         // preferência em linguagem natural ("solene feminina"); o contrato
         // do card exige o valor canônico. Sinônimos inequívocos são mapeados;
@@ -322,7 +335,7 @@ export class AtendimentoService {
       // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
       // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
       // segue só com o texto. Botão mal formado nunca derruba o turno.
-      return { reply, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
+      return { reply: replyFinal, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
     });
     if (agent.ok) {
       reply = agent.value.reply;

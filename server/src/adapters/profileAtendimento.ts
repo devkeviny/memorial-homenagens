@@ -1,5 +1,6 @@
 import type { AtendimentoContext, AtendimentoPort } from '../services/atendimentoService.js';
 import type { CardData } from '../types.js';
+import { DATAS_CERIMONIA_INSTRUCAO } from '../services/chatDates.js';
 
 /**
  * Adapter real de atendimento (F3/T3.3): chama o gateway Hermes multiplex
@@ -72,7 +73,26 @@ function contextMessage(progress: Partial<CardData>): string {
   return (
     '[Retomada de atendimento: a conversa foi reiniciada no sistema. ' +
     `Dados já coletados até aqui: ${JSON.stringify(progress)}. ` +
-    'Continue a coleta a partir desses dados, sem repetir perguntas já respondidas.]'
+    'Continue a coleta a partir desses dados, sem repetir perguntas já respondidas. ' +
+    DATAS_CERIMONIA_INSTRUCAO +
+    ']'
+  );
+}
+
+/**
+ * Estado gravado, enviado em TODO turno que já tem progresso (não só na
+ * retomada). O histórico do gateway continua valendo para a conversa, mas o
+ * `state` que o modelo devolve é conferido contra este — sem ele o modelo
+ * remonta o estado de memória e "arruma" datas (ano de velório que o
+ * visitante não deu).
+ */
+function stateMessage(progress: Partial<CardData>): string {
+  return (
+    `[Estado gravado no sistema, fonte da verdade: ${JSON.stringify(progress)}. ` +
+    'Mantenha estes valores exatamente como estão; altere um deles só se o visitante ' +
+    'corrigi-lo nesta mensagem, e acrescente só o que ele informar agora. ' +
+    DATAS_CERIMONIA_INSTRUCAO +
+    ']'
   );
 }
 
@@ -166,6 +186,8 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     const parts: string[] = [];
     if (needsContext) {
       parts.push(contextMessage(progress as Partial<CardData>));
+    } else if (hasProgress(progress)) {
+      parts.push(stateMessage(progress as Partial<CardData>));
     }
     const signature = context && sessionId
       ? JSON.stringify([context.receiptId ?? null, context.lastJob?.job_id ?? null, context.lastJob?.status ?? null, context.lastJob?.render_id ?? null])

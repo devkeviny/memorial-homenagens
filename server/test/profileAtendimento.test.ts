@@ -253,17 +253,68 @@ test('contexto operacional: entrega, mudança, falha e reset sem progresso', asy
   assert.equal(hasTools(0), true);
   assert.equal(hasTools(1), true);
   assert.equal(hasTools(2), false);
+  // O estado gravado vai em todo turno com progresso (não só na retomada).
+  const estadoEm = (i: number) => mock.requests[i]!.body.messages[0].content.includes('Estado gravado no sistema');
+  assert.equal(estadoEm(1), false); // progresso vazio: nada a enviar
+  await adapter.respond('continua 2', { ...ctx, progress: { nome: 'Ana' } });
+  assert.match(mock.requests[3]!.body.messages[0].content, /Estado gravado no sistema[^]*"nome":"Ana"[^]*\n\ncontinua 2$/);
+  await adapter.respond('continua 3', { ...ctx, progress: { nome: 'Ana' } });
+  assert.equal(estadoEm(4), true);
   await adapter.respond('confirmado', { ...ctx, receiptId: 'receipt-test' });
-  assert.equal(hasTools(3), true);
+  assert.equal(hasTools(5), true);
   await adapter.respond('editado', ctx);
-  assert.equal(hasTools(4), true);
+  assert.equal(hasTools(6), true);
   reset = true;
   await adapter.respond('reset', ctx);
   await adapter.respond('após reset', ctx);
-  assert.equal(hasTools(6), true);
+  assert.equal(hasTools(8), true);
   await adapter.respond('outra sessão', { sessionId: 'other-session', progress: {} });
-  assert.equal(hasTools(7), true);
-  assert.match(mock.requests[7]!.body.messages[0].content, /other-session/);
+  assert.equal(hasTools(9), true);
+  assert.match(mock.requests[9]!.body.messages[0].content, /other-session/);
+});
+
+test('T3.3 datas: o servidor não deixa o modelo completar o ano de data que o visitante não deu', async (t) => {
+  // Gateway que se comporta como o modelo real da conversa de 25/dez: remonta o
+  // state a partir do que já recebeu e "arruma" datas com o ano do falecimento.
+  let gravado: Record<string, string> = {};
+  // Passo 7 real: o texto da resposta também afirma o ano inventado.
+  let reply = 'ok';
+  const mock = await startMockGateway((req, res) => {
+    const texto = req.body.messages[0].content as string;
+    const estado = /Estado gravado no sistema, fonte da verdade: (\{.*?\})\./s.exec(texto);
+    gravado = estado ? JSON.parse(estado[1]!) : gravado;
+    if (/velório na igreja nossa senhora aparecida, dia 21\/12/i.test(texto)) {
+      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' };
+    } else if (/cemitério são pedro, dia 22\/12/i.test(texto)) {
+      gravado = { ...gravado, sepultamento: 'Cemitério São Pedro, 22/12/2026' };
+      reply = 'O velório será na Igreja em 21/12/2026 e o sepultamento no Cemitério em 22/12/2026, correto?';
+    } else if (/velório é dia 21\/12\/2026/i.test(texto)) {
+      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' };
+    }
+    completion(res, { reply, state: { ...gravado } }, req.headers['x-hermes-session-id'] as string);
+  });
+  t.after(() => mock.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const adapter = new ProfileAtendimentoAdapter({ baseUrl: mock.baseUrl, apiKey: TEST_KEY });
+  const service = new AtendimentoService(store, adapter);
+  const { session, session_token } = store.createSession();
+  const r1 = await service.chat(session.session_id, session_token, 'Velório na Igreja Nossa Senhora Aparecida, dia 21/12');
+  assert.equal((r1 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12');
+  const r2 = await service.chat(session.session_id, session_token, 'Sepultamento no Cemitério São Pedro, dia 22/12');
+  // O estado gravado (sem o ano inventado) é o que volta para o agente no turno seguinte.
+  assert.match(mock.requests[1]!.body.messages[0].content, /Estado gravado no sistema[^]*"velorio":"Igreja Nossa Senhora Aparecida, 21\/12"/);
+  assert.deepEqual((r2 as any).state, {
+    velorio: 'Igreja Nossa Senhora Aparecida, 21/12',
+    sepultamento: 'Cemitério São Pedro, 22/12',
+  });
+  assert.equal(
+    (r2 as any).reply,
+    'O velório será na Igreja em 21/12 e o sepultamento no Cemitério em 22/12, correto?',
+  );
+  // O visitante dá o ano depois: aí o ano fica.
+  const r3 = await service.chat(session.session_id, session_token, 'o velório é dia 21/12/2026');
+  assert.equal((r3 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12/2026');
 });
 
 test('T3.3 config: produção exige gateway; dev aceita ausente; parcial aborta', () => {
