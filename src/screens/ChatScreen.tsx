@@ -332,6 +332,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       setError('Escolha a voz da homenagem antes de salvar os dados.');
       return;
     }
+    // N1: data inválida não chega ao servidor (evita 422 com texto cru).
+    const badDate = dateFieldError(String(draft.nascimento ?? '')) ?? dateFieldError(String(draft.falecimento ?? ''));
+    if (badDate) {
+      setError(badDate);
+      return;
+    }
     void run(async () => {
       try {
         const saved = await getApi().patchData({ ...draft }, version);
@@ -462,7 +468,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                 setPollAttempts(0);
                 setAutoPoll(true);
                 setStatus('generating');
-                setNotice(`${VERSION_CONFLICT_NOTICE} Já iniciamos o áudio com os dados atualizados.`);
+                setNotice('Atualizamos seus dados e já iniciamos o áudio — ouça e baixe quando ficar pronto.');
                 return;
               }
             }

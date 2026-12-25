@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Check, Move } from 'lucide-react';
+import { coverDrawSize } from '../lib/cropMath';
 
 interface ImageTouchModalProps {
   isOpen: boolean;
@@ -170,18 +171,20 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     ctx.fillStyle = '#0C0C0F';
     ctx.fillRect(0, 0, outWidth, outHeight);
 
-    // Calculate transformation
+    // Transformação: as dimensões NATURAIS em modo "cover" cobrem o quadro
+    // inteiro (sem faixas pretas dentro da moldura circular) e o arrasto/zoom
+    // do visitante entra depois, como sempre.
     const ratioX = outWidth / containerRect.width;
     const ratioY = outHeight / containerRect.height;
+
+    const naturalWidth = img.naturalWidth || img.width;
+    const naturalHeight = img.naturalHeight || img.height;
+    const { drawW, drawH } = coverDrawSize(naturalWidth, naturalHeight, outWidth, outHeight);
 
     ctx.save();
     ctx.translate(outWidth / 2, outHeight / 2);
     ctx.translate(position.x * ratioX, position.y * ratioY);
     ctx.scale(scale, scale);
-
-    // Draw image centered
-    const drawW = img.width * ratioX;
-    const drawH = img.height * ratioY;
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
 

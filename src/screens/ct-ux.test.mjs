@@ -199,6 +199,41 @@ test('P1-10 alvos de toque com pelo menos 44 px nas ações principais', async (
   assert.ok(sidebar.includes('min-h-11 flex items-center gap-4 px-4 py-3 rounded-full'));
 });
 
+test('B1 recorte em cover: usa dimensões naturais e cobre o quadro (sem faixas pretas)', async () => {
+  const modal = await read('components/ImageTouchModal.tsx');
+  assert.ok(modal.includes("import { coverDrawSize } from '../lib/cropMath'"));
+  assert.ok(modal.includes('img.naturalWidth || img.width'));
+  assert.ok(modal.includes('coverDrawSize(naturalWidth, naturalHeight, outWidth, outHeight)'));
+  // O cálculo antigo (tamanho de layout em "contain") não pode voltar.
+  assert.equal(modal.includes('img.width * ratioX'), false, 'voltou a usar o tamanho de layout (contain)');
+  assert.equal(modal.includes('img.height * ratioY'), false, 'voltou a usar o tamanho de layout (contain)');
+  // O zoom/arrasto do visitante continua entrando depois da escala base.
+  const block = modal.slice(modal.indexOf('const naturalWidth = img.naturalWidth'), modal.indexOf('ctx.restore();'));
+  assert.ok(block.indexOf('ctx.scale(scale, scale)') > block.indexOf('coverDrawSize('), 'scale do usuário depois do cover');
+});
+
+test('N1 data inválida não chega ao servidor (sem 422 de texto cru)', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  const save = chat.slice(chat.indexOf('const saveEditing = () => {'), chat.indexOf('const voiceMode'));
+  assert.ok(save.includes('dateFieldError(String(draft.nascimento'), 'saveEditing deveria checar a data de nascimento');
+  assert.ok(save.includes('dateFieldError(String(draft.falecimento'), 'saveEditing deveria checar a data de falecimento');
+  assert.ok(save.indexOf('const badDate =') < save.indexOf('patchData('), 'a checagem tem de vir antes do PATCH');
+  assert.ok(save.includes('if (badDate) {'), 'retorno cedo com a mensagem do campo');
+});
+
+test('N2 recuperação de 409 não mistura mensagens contraditórias', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  assert.equal(chat.includes('${VERSION_CONFLICT_NOTICE} Já iniciamos o áudio'), false, 'aviso duplicado/contraditório');
+  assert.ok(chat.includes('Atualizamos seus dados e já iniciamos o áudio — ouça e baixe quando ficar pronto.'));
+  // O aviso "confira e confirme de novo" continua existindo só para o caso em que a geração NÃO saiu.
+  assert.ok(chat.includes("setNotice(VERSION_CONFLICT_NOTICE);"));
+});
+
+test('N6 sem resquício de Supabase nos tipos do ambiente', async () => {
+  const viteEnv = await read('vite-env.d.ts');
+  assert.equal(/VITE_SUPABASE/i.test(viteEnv), false, 'vite-env.d.ts ainda declara variáveis do Supabase');
+});
+
 test('P2 nome de arquivo baixado é ASCII e o modal de recorte é um diálogo acessível', async () => {
   for (const file of ['screens/ChatScreen.tsx', 'screens/HistoricoScreen.tsx', 'screens/EditorPerfilScreen.tsx', 'screens/TemplatesArtesScreen.tsx']) {
     const source = await read(file);

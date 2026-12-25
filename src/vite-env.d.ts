@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 
+// Sem variáveis de ambiente do legado Supabase: o front não fala com Supabase
+// (o schema/RLS do servidor vive em specs/ e scripts/, fora do bundle).
 interface ImportMetaEnv {
-  readonly VITE_SUPABASE_URL?: string;
-  readonly VITE_SUPABASE_ANON_KEY?: string;
+  readonly [key: string]: unknown;
 }
 
 interface ImportMeta {
