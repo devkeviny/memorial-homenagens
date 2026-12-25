@@ -143,6 +143,11 @@ begin
         raise exception 'FAIL anon_purge: anon executou memorial_purge_expired';
     exception when insufficient_privilege then null;
     end;
+    begin
+        perform public.memorial_retention_interval();
+        raise exception 'FAIL anon_retencao: anon leu a config de retenção';
+    exception when insufficient_privilege then null;
+    end;
     raise notice 'TESTE|anon_purge_bloqueado|PASS';
     execute 'reset role';
 

@@ -20,10 +20,43 @@
 --
 -- A borda pública (navegador) é o `memorial-api` (Bearer de sessão opaco, ver
 -- specs/005-memorial-ptbr/plan.md §3) — o frontend não fala com o PostgREST.
--- Retenção: 7 dias (R3 §1) em `expires_at` + função `memorial_purge_expired()`.
+-- Retenção: configurável em public.memorial_config.retention_days (default 7 — R3 §1; a
+-- decisão 7 x 90 dias é 1 UPDATE), aplicada em `expires_at` + `memorial_purge_expired()`.
 -- ==============================================================================
 
 create extension if not exists pgcrypto;  -- digest()/gen_random_uuid() em Supabase
+
+-- ------------------------------------------------------------------------------
+-- 0. Retenção configurável — a decisão "7 dias (Fase 5/R3) x 90 dias intencionados"
+--    é 1 UPDATE, não DDL:  update public.memorial_config set retention_days = 90 where id = 1;
+--    (linhas já existentes não mudam sozinhas: re-backfill com
+--     update ... set expires_at = created_at + public.memorial_retention_interval();)
+-- ------------------------------------------------------------------------------
+create table if not exists public.memorial_config (
+    id              smallint primary key default 1 check (id = 1),
+    retention_days  integer not null default 7 check (retention_days between 1 and 3650),
+    updated_at      timestamptz not null default now()
+);
+insert into public.memorial_config (id, retention_days) values (1, 7)
+    on conflict (id) do nothing;
+
+create or replace function public.memorial_retention_interval()
+returns interval
+language sql
+stable
+security definer          -- lê a config mesmo para quem só pode inserir na própria sessão
+set search_path = pg_catalog, public
+as $$
+    select make_interval(days => coalesce(
+        (select retention_days from public.memorial_config where id = 1), 7));
+$$;
+
+revoke all on public.memorial_config from public, anon, authenticated;
+revoke all on function public.memorial_retention_interval() from public, anon;
+grant select, update on public.memorial_config to service_role;
+grant execute on function public.memorial_retention_interval() to service_role, authenticated;
+alter table public.memorial_config enable row level security;
+alter table public.memorial_config force  row level security;
 
 -- ------------------------------------------------------------------------------
 -- 1. Sessão de atendimento (dona de todo dado do visitante)
@@ -41,7 +74,7 @@ create table if not exists public.memorial_sessions (
     gateway_session_id  text,
     created_at          timestamptz not null default now(),
     updated_at          timestamptz not null default now(),
-    expires_at          timestamptz not null default now() + interval '7 days'
+    expires_at          timestamptz not null default now() + public.memorial_retention_interval()
 );
 create index if not exists idx_memorial_sessions_expires_at on public.memorial_sessions (expires_at);
 
@@ -54,7 +87,7 @@ create table if not exists public.memorial_messages (
     role        text not null check (role in ('user','assistant')),
     content     text not null check (char_length(content) between 1 and 8000),
     created_at  timestamptz not null default now(),
-    expires_at  timestamptz not null default now() + interval '7 days'
+    expires_at  timestamptz not null default now() + public.memorial_retention_interval()
 );
 create index if not exists idx_memorial_messages_session_created
     on public.memorial_messages (session_id, created_at);
@@ -81,7 +114,7 @@ create table if not exists public.memorial_homenagens (
     status              text not null default 'rascunho'
                         check (status in ('rascunho','concluido')),
     created_at          timestamptz not null default now(),
-    expires_at          timestamptz not null default now() + interval '7 days'
+    expires_at          timestamptz not null default now() + public.memorial_retention_interval()
 );
 create index if not exists idx_memorial_homenagens_session_created
     on public.memorial_homenagens (session_id, created_at desc);
