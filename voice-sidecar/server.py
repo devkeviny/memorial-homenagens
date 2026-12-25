@@ -24,6 +24,7 @@ Config (ambiente):
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import threading
@@ -37,6 +38,17 @@ CONCORRENCIA = int(os.environ.get("MEMORIAL_VOICE_CONCURRENCY", "2"))
 THREADS = int(os.environ.get("MEMORIAL_VOICE_THREADS", "2"))
 MAX_CHARS = int(os.environ.get("MEMORIAL_VOICE_MAX_CHARS", "1200"))
 CHAVE = os.environ.get("MEMORIAL_VOICE_API_KEY", "").strip()
+CHAVE_MIN = 32
+
+# M2 do parecer do PR #11: o campo `voice` é uma LISTA FECHADA. O ptts procura o
+# nome no catálogo (não abre arquivo — `../../etc/passwd` dá LookupError, medido),
+# mas a defesa em profundidade é não deixar o nome chegar ao motor: só entram as
+# vozes homologadas aqui. `MEMORIAL_VOICE_VOICES` pode acrescentar outras
+# (separadas por vírgula); a padrão é a Davi.
+VOZES_PERMITIDAS = tuple(
+    v.strip() for v in os.environ.get("MEMORIAL_VOICE_VOICES", "Davi").split(",") if v.strip()
+) or ("Davi",)
+_VOZES_POR_MINUSCULA = {v.lower(): v for v in VOZES_PERMITIDAS}
 
 _lock = threading.Lock()
 _tts = None
@@ -101,9 +113,10 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[memorial-voice] {self.address_string()} {fmt % args}", flush=True)
 
     def _autorizado(self) -> bool:
+        # 3 do parecer: comparação em tempo constante (hmac.compare_digest).
         if not CHAVE:
             return False
-        return self.headers.get("x-internal-key", "").strip() == CHAVE
+        return hmac.compare_digest(self.headers.get("x-internal-key", "").strip(), CHAVE)
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path != "/health":
@@ -112,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             "status": "ok",
             "modelo": MODELO,
             "voz": VOZ_PADRAO,
+            "vozes_permitidas": list(VOZES_PERMITIDAS),
             "modelo_carregado": _tts is not None,
             "concorrencia": CONCORRENCIA,
             "threads": THREADS,
@@ -132,7 +146,16 @@ class Handler(BaseHTTPRequestHandler):
             texto = corpo.get("text")
             if not isinstance(texto, str) or not texto.strip():
                 return self._json(400, {"error": "missing_text"})
-            voz = corpo.get("voice") if isinstance(corpo.get("voice"), str) else None
+            # M2: voice só pode ser uma das vozes permitidas (default = a padrão)
+            pedida = corpo.get("voice")
+            if pedida is None or (isinstance(pedida, str) and not pedida.strip()):
+                voz = None
+            elif isinstance(pedida, str):
+                voz = _VOZES_POR_MINUSCULA.get(pedida.strip().lower())
+                if voz is None:
+                    return self._json(400, {"error": "invalid_voice", "allowed": list(VOZES_PERMITIDAS)})
+            else:
+                return self._json(400, {"error": "invalid_voice", "allowed": list(VOZES_PERMITIDAS)})
             wav = sintetizar(texto, voz)
         except ValueError as error:
             return self._json(400, {"error": "bad_request", "detail": str(error)})
@@ -150,6 +173,8 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     if not CHAVE:
         raise SystemExit("MEMORIAL_VOICE_API_KEY é obrigatória (chave interna; só rede interna)")
+    if len(CHAVE) < CHAVE_MIN:
+        raise SystemExit(f"MEMORIAL_VOICE_API_KEY precisa de pelo menos {CHAVE_MIN} caracteres")
     servidor = ThreadingHTTPServer(("0.0.0.0", PORTA), Handler)
     print(f"[memorial-voice] ouvindo em :{PORTA} | modelo={MODELO} | voz={VOZ_PADRAO} | "
           f"concorrencia={CONCORRENCIA} | offline={os.environ.get('HF_HUB_OFFLINE') == '1'}", flush=True)

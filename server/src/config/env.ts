@@ -164,6 +164,11 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
   const chatVoiceName = env.MEMORIAL_CHAT_VOICE?.trim() || undefined;
   const chatVoiceFormat = env.MEMORIAL_CHAT_VOICE_FORMAT === 'wav' ? 'wav' : 'mp3';
   const chatVoiceTimeoutMs = Number(env.MEMORIAL_CHAT_VOICE_TIMEOUT_MS ?? 20000);
+  // 3 do parecer do PR #11: a chave interna do sidecar é segredo de verdade —
+  // mínimo de 32 caracteres (o sidecar também recusa subir abaixo disso).
+  if (chatVoiceEngine === 'phonon' && chatVoiceKey && chatVoiceKey.length < 32) {
+    throw new ConfigError('MEMORIAL_VOICE_API_KEY precisa de pelo menos 32 caracteres (chave interna do sidecar)');
+  }
   const chatVoiceReady = Boolean(chatVoiceUrl && chatVoiceKey && chatVoiceName && (chatVoiceEngine === 'phonon' || chatVoiceModel));
   if (chatVoiceForcedOn && !chatVoiceReady) {
     const missing = chatVoiceEngine === 'phonon'

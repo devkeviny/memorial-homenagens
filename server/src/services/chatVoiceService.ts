@@ -66,7 +66,13 @@ export function plainSpeechText(input: string): string {
     .replace(/```[a-zA-Z0-9]*[ \t]*\n/g, '')
     .replace(/```/g, '')
     .replace(/`([^`]*)`/g, '$1')
-    // negrito/itálico com ** e * e __ e _ (o chat usa **)
+    // M1 do parecer do PR #11: marcador de ênfase COLADO em palavra dos dois
+    // lados (`foo__bar__baz`, `foo**bar**baz`) separa as palavras em vez de
+    // grudá-las — "foo bar baz", não "foobarbaz". Vem antes da regra geral.
+    .replace(/([\p{L}\p{N}])\*\*([^*\n]+)\*\*([\p{L}\p{N}])/gu, '$1 $2 $3')
+    .replace(/([\p{L}\p{N}])__([^_\n]+)__([\p{L}\p{N}])/gu, '$1 $2 $3')
+    // negrito/itálico com ** e * e __ e _ (o chat usa **); `_itálico_` no meio da
+    // frase e `audio_key_123` (identificador) continuam como estão
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1$2')

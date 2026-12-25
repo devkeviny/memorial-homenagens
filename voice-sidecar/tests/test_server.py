@@ -7,7 +7,8 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-os.environ.setdefault("MEMORIAL_VOICE_API_KEY", "chave-interna-teste")
+CHAVE_TESTE = "k" * 32
+os.environ.setdefault("MEMORIAL_VOICE_API_KEY", CHAVE_TESTE)
 
 import server as sidecar  # noqa: E402  (o módulo lê o ambiente ao importar)
 
@@ -24,7 +25,7 @@ def cliente(monkeypatch):
     httpd.server_close()
 
 
-def _post(url, payload, chave="chave-interna-teste"):
+def _post(url, payload, chave=CHAVE_TESTE):
     req = urllib.request.Request(
         f"{url}/synthesize",
         data=json.dumps(payload).encode("utf-8"),
@@ -73,6 +74,59 @@ def test_texto_vazio_e_400(cliente):
     with pytest.raises(urllib.error.HTTPError) as erro:
         _post(url, {"text": "   "})
     assert erro.value.code == 400
+
+
+def test_m2_voz_fora_da_lista_e_400(cliente):
+    """M2 do parecer do PR #11: `voice` é lista fechada — nada de nome livre."""
+    url, _ = cliente
+    for proibida in ("../../etc/passwd", "/etc/passwd", "OutraVoz", "Davi; rm -rf /"):
+        with pytest.raises(urllib.error.HTTPError) as erro:
+            _post(url, {"text": "oi", "voice": proibida})
+        assert erro.value.code == 400, proibida
+        body = json.loads(erro.value.read())
+        assert body["error"] == "invalid_voice"
+        assert body["allowed"] == list(sidecar.VOZES_PERMITIDAS)
+
+
+def test_m2_voz_permitida_em_qualquer_caixa_e_default_sem_voz(cliente, monkeypatch):
+    url, _ = cliente
+    vistas: list[str | None] = []
+
+    def captura(texto, voz=None):
+        vistas.append(voz)
+        return b"RIFF" + b"\x00" * 40
+
+    monkeypatch.setattr(sidecar, "sintetizar", captura)
+    with _post(url, {"text": "oi", "voice": "Davi"}) as resp:
+        assert resp.status == 200
+    with _post(url, {"text": "oi", "voice": "davi"}) as resp:
+        assert resp.status == 200
+    with _post(url, {"text": "oi"}) as resp:
+        assert resp.status == 200
+    assert vistas == ["Davi", "Davi", None], "voz normalizada para a canônica; ausente usa a padrão"
+
+
+def test_3_chave_interna_curta_nao_sobe(monkeypatch):
+    """3 do parecer do PR #11: chave interna com menos de 32 caracteres é recusada."""
+    assert sidecar.CHAVE_MIN == 32
+    monkeypatch.setattr(sidecar, "CHAVE", "curta")
+    with pytest.raises(SystemExit) as erro:
+        sidecar.main()
+    assert "32" in str(erro.value)
+
+
+def test_3_sem_chave_nao_sobe(monkeypatch):
+    monkeypatch.setattr(sidecar, "CHAVE", "")
+    with pytest.raises(SystemExit):
+        sidecar.main()
+
+
+def test_3_comparacao_em_tempo_constante():
+    """A comparação da chave usa hmac.compare_digest (não `==`)."""
+    import inspect
+
+    fonte = inspect.getsource(sidecar.Handler._autorizado)
+    assert "hmac.compare_digest" in fonte
 
 
 def test_corpo_grande_demais_e_400(cliente):

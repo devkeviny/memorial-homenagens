@@ -8,8 +8,8 @@ repositório e NÃO é necessário em produção — o sidecar lê o cache do vo
 
 Uso:
   HF_TOKEN=... HF_HOME=/models python download_model.py
-  # confere depois, sem rede e sem token:
-  HF_HOME=/models HF_HUB_OFFLINE=1 python download_model.py --check
+  # confere depois, sem rede e sem token (o --check força o modo offline):
+  HF_HOME=/models python download_model.py --check
 """
 from __future__ import annotations
 
@@ -21,6 +21,11 @@ VOZ = os.environ.get("MEMORIAL_VOICE_VOICE", "Davi")
 
 
 def main() -> int:
+    check = "--check" in sys.argv[1:]
+    if check:
+        # 4 do parecer do PR #11: `--check` valida o volume em modo offline,
+        # sem token e sem rede (o que a produção faz).
+        os.environ["HF_HUB_OFFLINE"] = "1"
     offline = os.environ.get("HF_HUB_OFFLINE", "") == "1"
     if not offline and not os.environ.get("HF_TOKEN"):
         print("HF_TOKEN ausente: o modelo é gated. Rode com HF_TOKEN=... (só neste passo).", file=sys.stderr)
@@ -34,6 +39,8 @@ def main() -> int:
     # a voz baixa no primeiro uso; uma síntese curta garante o arquivo no volume
     dur = tts.save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_check.wav"), "Um instante.", voice=VOZ)
     print(f"voz {VOZ} ok | audio de checagem: {float(dur):.2f} s")
+    if check:
+        print("--check: volume ok em modo offline, sem token")
     print("cache em:", os.path.abspath(os.environ.get("HF_HOME", "/models")))
     return 0
 

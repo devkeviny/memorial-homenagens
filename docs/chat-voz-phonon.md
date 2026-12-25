@@ -89,8 +89,17 @@ sempre (`AUDIO_SERVICE_URL`, `AUDIO_SERVICE_API_KEY`, `MEMORIAL_CHAT_VOICE_MODEL
 | `GET /health` | `{status, modelo, voz, modelo_carregado, concorrencia, threads, offline, metricas}` — sem chave |
 | `POST /synthesize` | corpo `{text, voice}`; exige `x-internal-key`; devolve `audio/wav` (24 kHz mono 16-bit) |
 
-Erros: `401` chave ausente/errada, `400` texto vazio ou corpo grande demais,
-`500 {error:"synthesis_failed"}` quando o modelo falha.
+Erros: `401` chave ausente/errada (comparada em tempo constante, mínimo de 32
+caracteres exigido na subida do sidecar e na config do memorial-api), `400`
+texto vazio, corpo grande demais ou **voz fora da lista permitida**
+(`voice` é lista fechada — `MEMORIAL_VOICE_VOICES`, padrão `Davi`; o nome é
+normalizado para a forma canônica e qualquer outro valor volta
+`{"error":"invalid_voice","allowed":[...]}`), `500
+{error:"synthesis_failed"}` quando o modelo falha.
+
+O `ptts` procura o nome da voz no catálogo, não abre arquivo: `../../etc/passwd`
+dá `LookupError: no voice ... is registered` (medido). A whitelist é defesa em
+profundidade — e evita que um nome desconhecido dispare consulta ao catálogo.
 
 ## Falha do Phonon (o visitante nunca vê erro)
 

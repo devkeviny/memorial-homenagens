@@ -51,6 +51,19 @@ test('texto falado limpa listas, títulos, itálico, código, links e emoji de r
   assert.equal(plainSpeechText('Pode ser **assim** .'), 'Pode ser assim.');
 });
 
+test('M1 (parecer PR #11): ênfase colada em palavra dos dois lados separa em vez de grudar', () => {
+  // antes: foo__bar__baz virava "foobarbaz"
+  assert.equal(plainSpeechText('foo__bar__baz'), 'foo bar baz');
+  assert.equal(plainSpeechText('variável__valor__outro'), 'variável valor outro');
+  assert.equal(plainSpeechText('um**dois**três'), 'um dois três');
+  // o caso comum continua igual: _itálico_ no meio da frase, **negrito** no balão
+  assert.equal(plainSpeechText('Use _itálico_ no meio da frase.'), 'Use itálico no meio da frase.');
+  assert.equal(plainSpeechText('A **vinheta narrada** está pronta.'), 'A vinheta narrada está pronta.');
+  assert.equal(plainSpeechText('__Negrito__ no começo'), 'Negrito no começo');
+  // e identificador com underscore simples segue intacto (não vira "audio key 123")
+  assert.equal(plainSpeechText('O arquivo é audio_key_123'), 'O arquivo é audio_key_123');
+});
+
 test('texto falado não destrói o que não é formatação', () => {
   assert.equal(plainSpeechText('Capela do Planalto, dia 21/12, às 8h.'), 'Capela do Planalto, dia 21/12, às 8h.');
   assert.equal(plainSpeechText('O arquivo é audio_key_123'), 'O arquivo é audio_key_123', 'underscore dentro de palavra fica');
@@ -117,11 +130,23 @@ test('PhononVoice: sidecar fora do ar, 500, resposta que não é WAV ou timeout 
 });
 
 test('config: MEMORIAL_CHAT_VOICE_ENGINE escolhe o motor; phonon pede URL interna, chave e voz', () => {
+  const CHAVE = 'k'.repeat(32);
+  // 3 do parecer do PR #11: chave interna curta (segredo de verdade) falha fechado
+  assert.throws(
+    () => loadConfig({
+      NODE_ENV: 'development',
+      MEMORIAL_CHAT_VOICE_ENGINE: 'phonon',
+      MEMORIAL_VOICE_URL: 'http://memorial-voice:8077',
+      MEMORIAL_VOICE_API_KEY: 'curta',
+      MEMORIAL_CHAT_VOICE: 'Davi',
+    } as never),
+    /MEMORIAL_VOICE_API_KEY.*32/,
+  );
   const phonon = loadConfig({
     NODE_ENV: 'development',
     MEMORIAL_CHAT_VOICE_ENGINE: 'phonon',
     MEMORIAL_VOICE_URL: 'http://memorial-voice:8077',
-    MEMORIAL_VOICE_API_KEY: 'chave-interna',
+    MEMORIAL_VOICE_API_KEY: CHAVE,
     MEMORIAL_CHAT_VOICE: 'Davi',
   } as never);
   assert.equal(phonon.chatVoice.engine, 'phonon');
@@ -133,7 +158,7 @@ test('config: MEMORIAL_CHAT_VOICE_ENGINE escolhe o motor; phonon pede URL intern
     NODE_ENV: 'development',
     MEMORIAL_CHAT_VOICE_ENGINE: 'phonon',
     MEMORIAL_VOICE_URL: 'http://memorial-voice:8077',
-    MEMORIAL_VOICE_API_KEY: 'chave-interna',
+    MEMORIAL_VOICE_API_KEY: 'k'.repeat(32),
   } as never);
   assert.equal(phononSemVoz.chatVoice.enabled, false);
 
