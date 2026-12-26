@@ -8,6 +8,7 @@ import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
 import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
+import { camposComAnoDoVisitante, estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -183,6 +184,11 @@ export class AtendimentoService {
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);
     const before = this.store.getSession(sessionId)!;
     const previous = this.store.getChatProgress(sessionId, token);
+    // Evidência para o guard de datas: só o que o VISITANTE escreveu antes
+    // (A3 do parecer do PR #19) — o valor gravado nunca é prova de si mesmo.
+    const historicoVisitante = this.store.listChat(sessionId, token)
+      .filter((turn) => turn.role === 'user')
+      .map((turn) => turn.content);
     const jobs = this.store.listJobs(sessionId);
     const lastJobRow = jobs[jobs.length - 1];
     const receiptActive =
@@ -208,6 +214,9 @@ export class AtendimentoService {
       });
       const obj = readEnvelope(raw);
       const reply = obj.reply as string;
+      // O texto da resposta pode ser reescrito pelo guard de datas (N2 do
+      // PR #19) sem tocar no `reply` original do envelope.
+      let replyFinal = reply;
       let progress: Partial<CardData> = previous;
       let data: CardData | undefined;
       if (obj.state !== undefined) {
@@ -249,7 +258,18 @@ export class AtendimentoService {
         const guard = applyStateWithGuard(
           previous,
           stateWithoutMusic as Record<string, unknown>,
-          parseCorrectField(obj.correct),
+          [
+            ...parseCorrectField(obj.correct),
+            // T3.3 datas: o visitante que dá o ano depois ("o velório é dia
+            // 21/12/2026" sobre "…, 21/12") está completando a data — o campo
+            // entra como corrigido por ele (o guard de datas confere o ano).
+            ...camposComAnoDoVisitante(
+              previous,
+              stateWithoutMusic as Partial<CardData>,
+              message,
+              historicoVisitante,
+            ),
+          ],
         );
         progress = guard.progress;
         if (guard.kept.length > 0 || guard.corrected.length > 0) {
@@ -260,6 +280,15 @@ export class AtendimentoService {
             corrected: guard.corrected.length,
           });
         }
+        // Ano de velório/sepultamento só se o visitante deu: o modelo costuma
+        // completar "dia 21/12" com o ano do falecimento ao remontar o state.
+        progress = {
+          ...progress,
+          ...estadoComDatasFieis(previous, progress, message, historicoVisitante),
+        } as Partial<CardData>;
+        // O texto da resposta afirma o mesmo que o estado: sem o ano que o
+        // visitante não deu.
+        replyFinal = replyComDatasFieis(reply, progress, message, historicoVisitante);
         // Normalização determinística da voz: o modelo pode devolver a
         // preferência em linguagem natural ("solene feminina"); o contrato
         // do card exige o valor canônico. Sinônimos inequívocos são mapeados;
@@ -322,7 +351,7 @@ export class AtendimentoService {
       // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
       // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
       // segue só com o texto. Botão mal formado nunca derruba o turno.
-      return { reply, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
+      return { reply: replyFinal, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
     });
     if (agent.ok) {
       reply = agent.value.reply;

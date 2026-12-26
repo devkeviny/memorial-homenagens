@@ -1,5 +1,6 @@
 import type { AtendimentoContext, AtendimentoPort } from '../services/atendimentoService.js';
 import type { CardData } from '../types.js';
+import { DATAS_CERIMONIA_INSTRUCAO, extraiDatas } from '../services/chatDates.js';
 
 /**
  * Adapter real de atendimento (F3/T3.3): chama o gateway Hermes multiplex
@@ -68,11 +69,103 @@ function hasProgress(progress: Partial<CardData> | undefined): boolean {
   return Boolean(progress && Object.keys(progress).length > 0);
 }
 
+/**
+ * Estado que vai ao gateway — texto livre do visitante **sanitizado**
+ * (26/dez/2026, B1 do parecer do PR #19). O bloco é enviado em todo turno;
+ * sem cuidado, o próprio visitante escreve o prompt dentro dele. Aqui:
+ * - `mensagem` (homenagem, texto longo) não vai: o agente não precisa dela
+ *   para conduzir a coleta, e ela já está no histórico do gateway;
+ * - nos campos de texto, `]`/`[` (fechariam/abririam o bloco), quebras de
+ *   linha e caracteres de controle são removidos, e o valor é cortado em 120
+ *   caracteres — sem descartar a data de cerimônia, que vai para o fim do
+ *   campo cortado (N2). O local do velório continua indo — tirá-lo faria o
+ *   modelo remontar o campo sem ele.
+ */
+const CAMPOS_LIVRES = ['mensagem'] as const;
+const TEXTO_MAX = 120;
+
+function limpaTexto(valor: string): string {
+  return valor
+    .replace(/\s+/g, ' ')
+    .replace(/[[\]{}]/g, '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '')
+    .trim();
+}
+
+/**
+ * Datas de cerimônia do campo (DD/MM ou DD/MM/AAAA), na ordem em que aparecem.
+ * Usa a mesma regra de "o que é data" do guard (frações e quantidades ficam
+ * de fora), para o prompt e o banco não divergirem sobre o que é uma data.
+ */
+function datasDoCampo(valor: string): string[] {
+  return extraiDatas(valor).map((d) => `${d.dia}/${d.mes}${d.ano ? `/${d.ano}` : ''}`);
+}
+
+function sanitiza(valor: string): string {
+  const limpo = limpaTexto(valor);
+  if (limpo.length <= TEXTO_MAX) return limpo;
+  // N2 do parecer (26/dez/2026): o corte não pode descartar a data que o
+  // visitante deu — com local longo, ela ia no fim do campo e sumia do prompt;
+  // o modelo devolvia o que viu e o banco perdia a data. A data é reaposta ao
+  // fim do campo cortado, dentro do mesmo teto.
+  const datas = datasDoCampo(limpo);
+  if (datas.length === 0) return limpo.slice(0, TEXTO_MAX);
+  // N2-D (parecer r3, 26/dez/2026): só se reaplica a data que o corte deixou
+  // de mostrar. A que já está visível no corpo cortado não vai de novo — a
+  // reaplicação cega duplicava o campo ("21/12 ..., 21/12"). Reaplicar encurta
+  // o corpo (o sufixo ocupa o mesmo teto), então uma data recém-escondida
+  // também entra: o laço só solta do sufixo o que continua visível, e o
+  // conjunto só diminui — sempre termina.
+  let faltando = [...datas];
+  for (;;) {
+    const sufixo = faltando.length > 0 ? `, ${faltando.join(', ')}` : '';
+    const corte = limpo.slice(0, TEXTO_MAX - sufixo.length).trimEnd();
+    const visiveis = faltando.filter((data) => corte.includes(data));
+    if (visiveis.length === 0) return `${corte}${sufixo}`;
+    faltando = faltando.filter((data) => !visiveis.includes(data));
+  }
+}
+
+export function estadoParaGateway(progress: Partial<CardData>): Record<string, unknown> {
+  const saida: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(progress)) {
+    if ((CAMPOS_LIVRES as readonly string[]).includes(chave)) continue;
+    if (valor === undefined || valor === null) continue;
+    if (typeof valor === 'string') {
+      const limpo = sanitiza(valor);
+      if (limpo === '') continue;
+      saida[chave] = limpo;
+      continue;
+    }
+    saida[chave] = valor;
+  }
+  return saida;
+}
+
 function contextMessage(progress: Partial<CardData>): string {
   return (
     '[Retomada de atendimento: a conversa foi reiniciada no sistema. ' +
-    `Dados já coletados até aqui: ${JSON.stringify(progress)}. ` +
-    'Continue a coleta a partir desses dados, sem repetir perguntas já respondidas.]'
+    `Dados já coletados até aqui: ${JSON.stringify(estadoParaGateway(progress))}. ` +
+    'Continue a coleta a partir desses dados, sem repetir perguntas já respondidas. ' +
+    DATAS_CERIMONIA_INSTRUCAO +
+    ']'
+  );
+}
+
+/**
+ * Estado gravado, enviado em TODO turno que já tem progresso (não só na
+ * retomada). O histórico do gateway continua valendo para a conversa, mas o
+ * `state` que o modelo devolve é conferido contra este — sem ele o modelo
+ * remonta o estado de memória e "arruma" datas (ano de velório que o
+ * visitante não deu).
+ */
+function stateMessage(progress: Partial<CardData>): string {
+  return (
+    `[Estado gravado no sistema, fonte da verdade: ${JSON.stringify(estadoParaGateway(progress))}. ` +
+    'Mantenha estes valores exatamente como estão; altere um deles só se o visitante ' +
+    'corrigi-lo nesta mensagem, e acrescente só o que ele informar agora. ' +
+    DATAS_CERIMONIA_INSTRUCAO +
+    ']'
   );
 }
 
@@ -166,6 +259,8 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     const parts: string[] = [];
     if (needsContext) {
       parts.push(contextMessage(progress as Partial<CardData>));
+    } else if (hasProgress(progress)) {
+      parts.push(stateMessage(progress as Partial<CardData>));
     }
     const signature = context && sessionId
       ? JSON.stringify([context.receiptId ?? null, context.lastJob?.job_id ?? null, context.lastJob?.status ?? null, context.lastJob?.render_id ?? null])
