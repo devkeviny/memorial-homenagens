@@ -976,8 +976,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   playingId={playingMessageId === message.id ? `${message.id}` : null}
                   onPlayingChange={id => setPlayingMessageId(id ? Number(id) : null)}
                   onDuration={s => updateMessageAudio(message.id, { durationS: s })}
-                  onUnavailable={() => updateMessageAudio(message.id, { status: 'unavailable' })}
-                />
+                  />
               )}
 
               {/* Botões de resposta da mensagem (pergunta fechada): clicar envia a

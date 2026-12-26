@@ -189,3 +189,30 @@ test('rejeição persistente: token rejeitado nunca é reaproveitado mesmo com s
   assert.equal(third.calls[0].url, '/api/memorial/sessions');
   assert.equal(third.calls[1].init.headers.Authorization, 'Bearer token-novo-3');
 });
+
+/**
+ * Botão "Ouvir" travado (26/dez/2026, t_fe73412f): o download do artefato não
+ * tinha timeout. Com a rede pendurada, `fetchArtifactBytes` nunca resolvia e o
+ * `VoiceNote` ficava `disabled` até recarregar a página.
+ */
+const semStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+
+test('fetchArtifactBytes: fetch pendurado é rejeitado por timeout (code artifact_timeout) — a promise nunca fica aberta', async () => {
+  const api = new MemorialApi({ baseUrl: '/api/memorial', fetcher: () => new Promise(() => {}), storage: semStorage, artifactTimeoutMs: 40 });
+  // A sessão já existe em memória: o pendurado é o próprio GET do artefato.
+  api.session = session;
+  const inicio = Date.now();
+  await assert.rejects(
+    api.fetchArtifactBytes(ARTIFACT),
+    error => error instanceof MemorialApiError && error.code === 'artifact_timeout' && Date.now() - inicio < 1000,
+    'a promise fecha sozinha; o botão volta a ser clicável',
+  );
+});
+
+test('fetchArtifactBytes: áudio que chega a tempo não é afetado pelo timeout', async () => {
+  const fetcher = async () => new Response(new Blob([new Uint8Array(4)]), { status: 200, headers: { 'content-type': 'audio/wav' } });
+  const api = new MemorialApi({ baseUrl: '/api/memorial', fetcher, storage: semStorage, artifactTimeoutMs: 2000 });
+  api.session = session;
+  const blob = await api.fetchArtifactBytes(ARTIFACT);
+  assert.equal(blob.size, 4);
+});

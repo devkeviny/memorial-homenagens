@@ -11,9 +11,36 @@ export class MemorialApiError extends Error {
   }
 }
 
+/**
+ * Prazo para uma promise (26/dez/2026, t_fe73412f). O download de artefato
+ * não tinha timeout: com a rede pendurada a promise nunca resolvia e o botão
+ * "Ouvir" ficava `disabled` até recarregar a página. Cópia local da
+ * `withTimeout` de `chatShell.ts` — os módulos de `lib/` não importam valor
+ * entre si para os testes rodarem direto em Node.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(message);
+      error.name = 'TimeoutError';
+      reject(error);
+    }, ms);
+  });
+  return Promise.race([promise, prazo]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type FetchLike = typeof fetch;
-interface Options { baseUrl?: string; fetcher?: FetchLike; storage?: StorageLike }
+interface Options {
+  baseUrl?: string;
+  fetcher?: FetchLike;
+  storage?: StorageLike;
+  /** Prazo do download de artefato (áudio); sem ele um fetch pendurado deixa o botão "Ouvir" morto. */
+  artifactTimeoutMs?: number;
+}
 export interface Session { session_id: string; session_token: string }
 export type VoiceEngine = 'omnivoice' | 'fish';
 export interface MusicSelection {
@@ -195,6 +222,8 @@ export class MemorialApi {
   private readonly baseUrl: string;
   private readonly fetcher: FetchLike;
   private readonly storage?: StorageLike;
+  /** Prazo do download de artefato (padrão 20 s: cobre rede lenta sem deixar o botão morto). */
+  private readonly artifactTimeoutMs: number;
   private session?: Session;
   private sessionPromise?: Promise<Session>;
   /** Tokens rejeitados nesta instância (cobre o caso sem storage). */
@@ -203,6 +232,7 @@ export class MemorialApi {
   constructor(options: Options = {}) {
     this.baseUrl = (options.baseUrl ?? '/api/memorial').replace(/\/+$/, '');
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+    this.artifactTimeoutMs = options.artifactTimeoutMs ?? 20_000;
     try { this.storage = options.storage ?? (typeof window !== 'undefined' ? window.sessionStorage : undefined); } catch { /* storage desabilitado */ }
     try {
       const saved = this.storage?.getItem(STORAGE_KEY);
@@ -386,23 +416,48 @@ export class MemorialApi {
   /**
    * Baixa os bytes do áudio autenticado por Bearer. O token nunca vai na URL:
    * a rota é montada a partir do baseUrl + id canônico validado.
+   *
+   * Prazo fixo (26/dez/2026, t_fe73412f): sem ele, um GET pendurado deixava a
+   * promise aberta para sempre e o botão "Ouvir" `disabled` até recarregar a
+   * página. Estourado o prazo, a requisição é abortada e vira erro
+   * `artifact_timeout` — quem chama decide como avisar.
    */
   async fetchArtifactBytes(artifactUrl: string): Promise<Blob> {
     const artifactId = artifactIdFromUrl(artifactUrl);
     const s = await this.createSession();
-    const response = await this.fetcher(`${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}`, {
-      method: 'GET',
-      headers: { Accept: 'audio/*, application/octet-stream', Authorization: `Bearer ${s.session_token}` },
-    });
-    if (!response.ok) {
-      if (response.status === 401) this.clearSession(s);
-      throw await this.errorFrom(response);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.artifactTimeoutMs);
+    // Duas garantias de prazo, independentes: o `signal` cancela a requisição
+    // de verdade quando o fetcher o respeita; o `withTimeout` fecha a promise
+    // mesmo quando não respeita (polyfill, fetcher injetado, corpo que chega
+    // e trava). Sem a segunda, um fetch que ignora o signal deixaria o botão
+    // morto — que é exatamente o bug de produção.
+    const baixar = async (): Promise<Blob> => {
+      const response = await this.fetcher(`${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}`, {
+        method: 'GET',
+        headers: { Accept: 'audio/*, application/octet-stream', Authorization: `Bearer ${s.session_token}` },
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        if (response.status === 401) this.clearSession(s);
+        throw await this.errorFrom(response);
+      }
+      const contentType = response.headers?.get?.('content-type') ?? '';
+      if (contentType.includes('json')) throw invalidResponse(response.status);
+      const blob = await response.blob();
+      if (!blob || blob.size === 0) throw new MemorialApiError('invalid_response', response.status, 'Áudio vazio');
+      return blob;
+    };
+    try {
+      return await withTimeout(baixar(), this.artifactTimeoutMs, 'O áudio demorou demais para chegar');
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof Error && error.name === 'TimeoutError')) {
+        throw new MemorialApiError('artifact_timeout', 0, 'O áudio demorou demais para chegar');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    const contentType = response.headers?.get?.('content-type') ?? '';
-    if (contentType.includes('json')) throw invalidResponse(response.status);
-    const blob = await response.blob();
-    if (!blob || blob.size === 0) throw new MemorialApiError('invalid_response', response.status, 'Áudio vazio');
-    return blob;
   }
 
   private parseJob(value: unknown): MemorialJob {

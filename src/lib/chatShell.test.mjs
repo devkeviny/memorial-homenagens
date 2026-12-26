@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { reduceAmplitude, amplitudeFromAudioBuffer, analyzeAudio, audioDuration, computeWaveform, CHAT_PALETTE, VOICE_NOTE } from './chatShell.ts';
+import { reduceAmplitude, amplitudeFromAudioBuffer, analyzeAudio, audioDuration, computeWaveform, withTimeout, CHAT_PALETTE, VOICE_NOTE } from './chatShell.ts';
 
 /**
  * Casca do chat (26/dez/2026, prints do Kevinny): paleta do site e nota de voz
@@ -145,3 +145,31 @@ test('A1 do parecer do PR #16: "Tentar novamente" ≥ 4,5:1 como a pessoa vê, n
 });
 
 const hex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
+
+/**
+ * Botão "Ouvir" travado (26/dez/2026, prova em produção depois do PR #21 —
+ * t_fe73412f): enquanto o áudio mais recente era buscado, o botão ficava
+ * `disabled` e NÃO voltava até recarregar a página.
+ *
+ * Causa: o download do artefato não tinha timeout em nenhum ponto do caminho
+ * (`fetchArtifactBytes` → `createSession` → `fetch`), e o `VoiceNote` só
+ * limpava o `disabled` no `finally`. Requisição pendurada = botão morto.
+ */
+test('withTimeout: a promise que nunca resolve é rejeitada dentro do prazo — o botão nunca fica pendurado', async () => {
+  const nunca = new Promise(() => {});
+  const inicio = Date.now();
+  await assert.rejects(withTimeout(nunca, 50, 'sem resposta'));
+  assert.ok(Date.now() - inicio < 400, 'rejeita perto do prazo, não espera a rede');
+});
+
+test('withTimeout: a promise que resolve a tempo devolve o valor intacto', async () => {
+  assert.equal(await withTimeout(Promise.resolve('ok'), 1000, 'x'), 'ok');
+  await assert.rejects(withTimeout(Promise.reject(new Error('rede')), 1000, 'x'), /rede/);
+});
+
+test('withTimeout: o erro de timeout é um TimeoutError identificável', async () => {
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 20, 'o audio demorou'),
+    error => error instanceof Error && error.name === 'TimeoutError' && /audio demorou/.test(error.message),
+  );
+});

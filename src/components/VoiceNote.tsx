@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause, Mic } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { CHAT_PALETTE, VOICE_NOTE, analyzeAudio } from '../lib/chatShell';
+import { CHAT_PALETTE, VOICE_NOTE, analyzeAudio, estadoDoBotaoDeVoz, motivoDoAudio } from '../lib/chatShell';
 import { CHAT_RECORDING_LABEL, formatAudioSeconds } from '../lib/whatsappChat';
 
 /**
@@ -10,8 +10,9 @@ import { CHAT_RECORDING_LABEL, formatAudioSeconds } from '../lib/whatsappChat';
  * áudio (não barras decorativas). O texto é uma mensagem; a voz é a seguinte.
  *
  * O áudio não toca sozinho: a pessoa aperta. Enquanto o servidor gera, a
- * bolha mostra "gravando áudio…" e vira nota quando fica pronta. Se a fala
- * falhar, a bolha some e o texto da mensagem anterior continua lá.
+ * bolha mostra "gravando áudio…" e vira nota quando fica pronta. Se o áudio
+ * falhar depois de pronto, a bolha DIZ o motivo e o botão vira "Tentar de
+ * novo" — nunca some e nunca fica morto (26/dez/2026, t_fe73412f).
  */
 
 export type VoiceNoteState = {
@@ -30,34 +31,61 @@ type Props = {
   playingId: string | null;
   onPlayingChange: (id: string | null) => void;
   onDuration?: (seconds: number) => void;
-  /** Chamado quando a nota não pode tocar (o chat avisa honestamente). */
-  onUnavailable: (motivo: string) => void;
+  /**
+   * @deprecated Desde 26/dez/2026 (t_fe73412f) a falha do áudio é tratada DENTRO
+   * da nota (motivo + "Tentar de novo"); chamar isto fazia o chat marcar a
+   * nota como `unavailable` e a bolha sumir. Mantido para compatibilidade de
+   * contrato; o componente não chama mais.
+   */
+  onUnavailable?: (motivo: string) => void;
   id: string;
 };
 
 /** Alturas fixas usadas até a waveform real chegar (e se a decodificação falhar). */
 const FALLBACK = new Array(VOICE_NOTE.barras).fill(0).map((_, i) => 0.25 + 0.55 * Math.abs(Math.sin(i * 0.9 + 0.4)));
 
-export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDuration, onUnavailable, id }: Props) {
+export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDuration, id }: Props) {
   const tocando = playingId === id;
   const reduz = useReducedMotion() ?? false;
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
   const bytesCache = useRef<Blob | null>(null);
+  /** Download em andamento: waveform e clique compartilham a MESMA promise (um GET por nota). */
+  const downloadRef = useRef<Promise<Blob> | null>(null);
   const [progresso, setProgresso] = useState(0); // 0..1
   const [duracao, setDuracao] = useState<number | null>(state.durationS ?? null);
   const [waveform, setWaveform] = useState<number[] | null>(null);
   const [carregando, setCarregando] = useState(false);
+  const [falha, setFalha] = useState<string | null>(null);
+  /** A waveform é tentada UMA vez por url (falha de download não vira loop de GET). */
+  const waveformTentadaRef = useRef<string | null>(null);
+
+  /** Baixa os bytes UMA vez por nota; quem chega depois entra na mesma promise. */
+  const baixar = useCallback((): Promise<Blob> => {
+    if (bytesCache.current) return Promise.resolve(bytesCache.current);
+    if (!state.url) return Promise.reject(new Error('sem url'));
+    if (!downloadRef.current) {
+      const pedido = fetchBytes(state.url).then(
+        (bytes) => { bytesCache.current = bytes; return bytes; },
+        (error: unknown) => { downloadRef.current = null; throw error; },
+      );
+      downloadRef.current = pedido;
+    }
+    return downloadRef.current;
+  }, [fetchBytes, state.url]);
 
   // baixa e decodifica a waveform UMA vez, quando a nota fica pronta
   useEffect(() => {
     if (state.status !== 'ready' || !state.url || waveform) return;
+    // Já tentada para esta url e não decodificou: não refaz a cada render
+    // (o download pode ter falhado; insistir aqui viraria loop de GETs).
+    if (waveformTentadaRef.current === state.url) return;
+    waveformTentadaRef.current = state.url;
     let cancelado = false;
     void (async () => {
       try {
-        const bytes = await fetchBytes(state.url!);
+        const bytes = await baixar();
         if (cancelado) return;
-        bytesCache.current = bytes;
         const buffer = await bytes.arrayBuffer();
         // UMA decodificação para amplitude e duração (B1 do parecer do PR #16).
         const analise = await analyzeAudio(buffer, VOICE_NOTE.barras);
@@ -73,7 +101,7 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
       }
     })();
     return () => { cancelado = true; };
-  }, [state.status, state.url, waveform, fetchBytes]);
+  }, [state.status, state.url, waveform, baixar, duracao, onDuration]);
 
   useEffect(() => () => {
     // unmount: libera o objeto de áudio e para o som
@@ -88,12 +116,9 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
       return;
     }
     setCarregando(true);
+    setFalha(null);
     try {
-      let bytes = bytesCache.current;
-      if (!bytes) {
-        bytes = await fetchBytes(state.url!);
-        bytesCache.current = bytes;
-      }
+      const bytes = await baixar();
       if (!audioRef.current) {
         const url = URL.createObjectURL(bytes);
         urlRef.current = url;
@@ -106,7 +131,7 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
           setProgresso(elemento.duration ? elemento.currentTime / elemento.duration : 0);
         };
         elemento.onended = () => { onPlayingChange(null); setProgresso(0); };
-        elemento.onerror = () => onUnavailable('não foi possível tocar a voz');
+        elemento.onerror = () => { setFalha('não foi possível tocar a voz'); };
         elemento.onloadedmetadata = () => {
           if (Number.isFinite(elemento.duration)) { setDuracao(elemento.duration); onDuration?.(elemento.duration); }
         };
@@ -114,11 +139,25 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
       }
       await audioRef.current.play();
       onPlayingChange(id);
-    } catch {
-      onUnavailable('não foi possível tocar a voz');
+    } catch (error) {
+      // Botão vivo: o motivo aparece e "Tentar de novo" refaz o download. A
+      // bolha continua `ready` — `onUnavailable` NÃO é chamado aqui, porque o
+      // chat marcaria a nota como `unavailable` e ela sumiria (era o que
+      // acontecia: o visitante perdia o áudio sem saber por quê).
+      setFalha(motivoDoAudio(error));
     } finally {
       setCarregando(false);
     }
+  };
+
+  /** Nova tentativa: limpa o player antigo e o cache, e puxa de novo. */
+  const tentarDeNovo = () => {
+    audioRef.current?.pause();
+    audioRef.current = null;
+    if (urlRef.current) { URL.revokeObjectURL(urlRef.current); urlRef.current = null; }
+    bytesCache.current = null;
+    downloadRef.current = null;
+    void alternar();
   };
 
   // --- estados da bolha -----------------------------------------------------
@@ -130,10 +169,19 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
       </div>
     );
   }
-  if (state.status === 'unavailable') return null;
+  if (state.status === 'unavailable') {
+    // Sem fala gerada no servidor (voz desligada, limite, expirada): não há
+    // nota de voz para esta mensagem e o texto do agente segue ali. Não é
+    // erro de exibição — é uma resposta só-texto. Botão morto só existiria
+    // com status `ready`; esse caso é tratado em `alternar` (abaixo).
+    return null;
+  }
 
   const barras = waveform ?? FALLBACK;
   const tocada = Math.round(progresso * barras.length);
+  // Decisão pura (testável sem DOM): `disabled` só durante o download; com
+  // falha, botão vivo + "Tentar de novo" + motivo no lugar da waveform.
+  const botao = estadoDoBotaoDeVoz({ tocando, carregando, falha, duracaoS: duracao, progresso, formatar: formatAudioSeconds });
 
   return (
     <div
@@ -141,13 +189,15 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
       data-voice-note="ready"
       data-waveform-source={waveform ? 'audio' : 'fallback'}
       data-progress={progresso.toFixed(3)}
+      data-voice-falha={falha ? 'true' : undefined}
     >
       <button
         type="button"
-        onClick={() => { void alternar(); }}
-        aria-label={tocando ? 'Pausar a nota de voz' : 'Ouvir a nota de voz'}
+        onClick={() => { void (falha ? tentarDeNovo() : alternar()); }}
+        aria-label={botao.ariaLabel}
         aria-pressed={tocando}
-        disabled={carregando}
+        disabled={botao.disabled}
+        aria-busy={carregando}
         data-voice-play
         className={`relative isolate w-11 h-11 -ml-1 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} ${CHAT_PALETTE.foco}`}
       >
@@ -158,20 +208,26 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
         {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
       </button>
       <div className="flex flex-col gap-1 min-w-0 flex-1">
-        <span className="flex items-center gap-[2px] h-[22px]" aria-hidden="true" data-audio-waveform={tocando ? 'playing' : 'idle'}>
-          {barras.map((altura, i) => (
-            <motion.span
-              key={i}
-              className="w-[3px] rounded-full"
-              style={{ height: `${VOICE_NOTE.alturaMin + altura * VOICE_NOTE.alturaMax}px` }}
-              initial={false}
-              animate={{ backgroundColor: i < tocada ? 'var(--accent-wine)' : 'var(--text-muted)' }}
-              transition={reduz ? { duration: 0 } : { duration: 0.12 }}
-            />
-          ))}
-        </span>
+        {falha ? (
+          // Falha honesta: o motivo em vez da waveform, e o mesmo botão vira
+          // "Tentar de novo" — nada de botão morto nem de bolha sumindo.
+          <span className="text-[13px] text-secondary" role="status" data-voice-falha-motivo>{falha}</span>
+        ) : (
+          <span className="flex items-center gap-[2px] h-[22px]" aria-hidden="true" data-audio-waveform={tocando ? 'playing' : 'idle'}>
+            {barras.map((altura, i) => (
+              <motion.span
+                key={i}
+                className="w-[3px] rounded-full"
+                style={{ height: `${VOICE_NOTE.alturaMin + altura * VOICE_NOTE.alturaMax}px` }}
+                initial={false}
+                animate={{ backgroundColor: i < tocada ? 'var(--accent-wine)' : 'var(--text-muted)' }}
+                transition={reduz ? { duration: 0 } : { duration: 0.12 }}
+              />
+            ))}
+          </span>
+        )}
         <div className="flex items-center justify-between text-[12px] text-secondary tabular-nums">
-          <span data-voice-current>{tocando ? formatAudioSeconds(progresso * (duracao ?? 0)) : (duracao ? formatAudioSeconds(duracao) : 'Ouvir')}</span>
+          <span data-voice-current>{botao.rotape}</span>
           <span className="flex items-center gap-1"><Mic className="w-3 h-3" aria-hidden="true" />nota de voz</span>
         </div>
         {/* Seek de verdade (teclado/leitor de tela); visualmente o progresso é a waveform pintada. */}
