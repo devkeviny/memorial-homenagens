@@ -152,20 +152,81 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   assert.ok(chat.includes('const choiceLock = useRef(false);'), 'trava síncrona do clique');
   assert.match(chat, /if \(busy \|\| choiceLock\.current\) return;\s*\n\s*choiceLock\.current = true;/, 'primeiro toque fecha a porta');
   assert.match(chat, /finally \{ setBusy\(false\); choiceLock\.current = false; \}/, 'trava reabre ao fim do turno');
-  // C2: anel de foco visível (só teclado) nos botões de escolha e na entrada
-  assert.ok(chat.includes('focus-visible:ring-2 focus-visible:ring-[#075e54]'), 'anel de foco nos botões');
+  // C2 (26/dez/2026): anel de foco visível (só teclado) com token do site
   const posBotao = chat.indexOf('data-choice={choice.id}');
   const botao = chat.slice(posBotao - 1200, posBotao);
-  assert.ok(botao.includes('focus-visible:outline-none') && botao.includes('focus-visible:ring-offset-2'), 'botão de escolha tem anel + offset');
-  assert.ok(chat.includes('dark:focus-visible:ring-[#7ee8c8]'), 'anel no escuro com contraste');
-  assert.match(chat, /aria-label="Mensagem"[\s\S]{0,400}focus-visible:ring-2 focus-visible:ring-\[#075e54\]/, 'campo de entrada tem anel de foco');
+  assert.ok(botao.includes('CHAT_PALETTE.foco'), 'botão de escolha aplica o anel de foco do site');
+  assert.match(chat, /aria-label="Mensagem"[\s\S]{0,400}CHAT_PALETTE\.foco/, 'campo de entrada aplica o anel de foco do site');
+  const shell = await read('lib/chatShell.ts');
+  assert.ok(shell.includes('focus-visible:ring-2') && shell.includes('focus-visible:ring-offset-2'), 'o anel do site tem ring e offset');
 
-  // bola de áudio: waveform com framer-motion e respeito a prefers-reduced-motion
-  assert.ok(chat.includes('data-audio-waveform='), 'waveform no balão da fala');
-  assert.ok(chat.includes('WAVEFORM_BARS.map('), 'barras da waveform');
-  assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
-  assert.match(chat, /animate=\{tocando && !reduzirMovimento/, 'sem animação quando o visitante pede menos movimento');
+  // nota de voz: componente próprio, waveform REAL do áudio (não barras fixas), reduced-motion
+  const voice = await read('components/VoiceNote.tsx');
+  assert.ok(chat.includes('<VoiceNote'), 'a fala do agente é uma nota de voz em bolha própria');
+  assert.ok(voice.includes('analyzeAudio('), 'waveform e duração tiradas da amplitude real do áudio, numa única decodificação');
+  assert.ok(voice.includes('data-waveform-source='), 'expõe se a waveform veio do áudio');
+  assert.ok(voice.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
+  assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento respeitado na tela');
   assert.match(chat, /initial=\{reduzirMovimento \? false : \{ opacity: 0, y: 10, scale: 0\.98 \}\}/, 'entrada do balão animada (desligável)');
+  // aviso do sistema centrado e sem animação letra a letra
+  assert.ok(chat.includes('function SystemNotice('), 'aviso do sistema centralizado');
+  assert.equal(/<BlurText|import BlurText/.test(chat), false, 'sem BlurText renderizado no chat (letras soltas)');
+  // falha de envio: bolha fica com "Tentar novamente"
+  assert.ok(chat.includes('data-retry') && chat.includes('retryMessage('), 'estado de erro com reenvio');
+  // A1 (parecer do PR #16): o link fica DENTRO da bolha do visitante, cujo fundo é
+  // `--btn-action-bg` (invertido em relação ao site). Vermelho de `erro` dava
+  // 2,89:1 (dark) e 2,76:1 (light). Aqui vale a cor do texto da própria bolha.
+  const shellPaleta = await read('lib/chatShell.ts');
+  const erroNaBolha = /erroNaBolha: '([^']+)'/.exec(shellPaleta)?.[1] ?? '';
+  assert.ok(chat.includes('CHAT_PALETTE.erroNaBolha'), 'link "Tentar novamente" usa a cor do texto da bolha');
+  assert.ok(erroNaBolha.includes('text-[var(--btn-action-text)]'), 'cor = --btn-action-text (19,9 / 17,72 medidos)');
+  assert.ok(erroNaBolha.includes('underline'), 'lê como link');
+  assert.equal(/red-\d/.test(erroNaBolha), false, 'nenhum vermelho dentro da bolha');
+  const trechoRetry = chat.slice(chat.indexOf('data-retry') - 220, chat.indexOf('data-retry'));
+  assert.equal(trechoRetry.includes('CHAT_PALETTE.erro}'), false, 'o link não usa mais CHAT_PALETTE.erro (vermelho)');
+  // B3 (parecer do PR #16): alvo de toque do "Ouvir" >= 44x44.
+  assert.match(voice, /data-voice-play[\s\S]{0,160}className=\{`relative isolate w-11 h-11 /, 'botão "Ouvir" com alvo de 44×44 px (w-11 h-11)');
+  assert.equal(/w-10 h-10/.test(voice), false, 'alvo de 40×40 saiu');
+  // O desenho da bolha não muda: o círculo pintado continua com 40 px dentro do alvo de 44.
+  assert.match(voice, /<span aria-hidden="true" className="absolute inset-\[2px\] rounded-full bg-surface-elevated -z-10" \/>/, 'círculo desenhado de 40 px preservado dentro do alvo');
+  // R1/B4 (parecer do PR #16, rodada 2): o `-z-10` do span só é pintado acima do fundo da
+  // bolha se o botão criar contexto de empilhamento. Sem `isolate` (isolation: isolate) o
+  // disco caía atrás da bolha e ficava 0/16 no anel r=18 (dark e light); com `isolate`, 16/16.
+  assert.match(voice, /data-voice-play[\s\S]{0,160}className=\{`relative isolate w-11 h-11 /, 'botão cria contexto de empilhamento (isolate) para o disco de 40 px ser pintado');
+  const botaoOuvir = /<button[\s\S]*?data-voice-play[\s\S]*?>/m.exec(voice)?.[0] ?? '';
+  assert.ok(botaoOuvir.length > 0, 'botão "Ouvir" localizado para a checagem de empilhamento');
+  assert.match(botaoOuvir, /isolate/, 'botão "Ouvir" com `isolate` (o `-z-10` do círculo depende disso para pintar)');
+  // B2 (parecer do PR #16): variável morta removida.
+  assert.equal(chat.includes('vozPendente'), false, 'vozPendente (calculada e nunca usada) removida');
+  // B1 (parecer do PR #16): uma única decodificação por nota.
+  assert.equal(/audioDuration\(|computeWaveform\(/.test(voice), false, 'VoiceNote não decodifica o áudio duas vezes');
+  // O1 (parecer do PR #16, decisão do Kevinny 26/dez/2026): fonte do WhatsApp (Roboto)
+  // no chat; o site continua com a fonte dele.
+  const css = await read('index.css');
+  const chatFont = /export const CHAT_FONT = '([^']+)'/.exec(shell)?.[1];
+  assert.equal(chatFont, 'font-chat', 'CHAT_FONT aponta para a utilidade da fonte do chat');
+  assert.match(css, /@font-face \{[^}]*font-family: 'Roboto'[^}]*\}/, 'Roboto declarada com @font-face');
+  assert.match(css, /@font-face \{[^}]*font-display: swap/, 'font-display: swap (texto aparece antes da fonte)');
+  assert.match(css, /src: url\('\/fonts\/roboto-latin-var\.woff2'\)/, 'fonte AUTOHOSPEDADA em public/fonts (sem Google Fonts para o chat)');
+  assert.doesNotMatch(css, /@font-face \{[^}]*src: url\('https?:/, 'nenhuma @font-face remota');
+  assert.match(css, /@utility font-chat \{\s*font-family: 'Roboto'/, 'utilidade font-chat usa Roboto');
+  // Pesos que o chat usa (normal/semibold/bold) ficam dentro da faixa do arquivo variável.
+  assert.match(css, /font-weight: 400 700;/, 'um único arquivo variável cobre 400–700 (normal, medium, bold)');
+  // O contêiner RAIZ da tela (que envolve cabeçalho, lista e barra de digitação)
+  // carrega a fonte; não só a lista de mensagens.
+  assert.ok(chat.includes('overflow-hidden ${CHAT_FONT}`}>'), 'contêiner raiz do chat usa CHAT_FONT (tela toda)');
+  assert.equal(/overflow-hidden font-sans`/.test(chat), false, 'o contêiner raiz do chat não usa mais a fonte do site');
+  // Fora do chat, o site continua com Plus Jakarta Sans / Inter.
+  const siteCss = css.slice(css.indexOf('@layer base'));
+  assert.match(siteCss, /--font-sans: 'Plus Jakarta Sans', 'Inter'/, 'fonte do site preservada fora do chat');
+  const fontsDir = path.resolve(srcRoot, '..', 'public', 'fonts');
+  const fontFiles = (await readdir(fontsDir)).filter((f) => f.endsWith('.woff2'));
+  assert.deepEqual(fontFiles, ['roboto-latin-var.woff2'], 'um único arquivo de fonte (latin, variável)');
+  assert.ok((await readdir(fontsDir)).includes('Roboto-LICENSE.txt'), 'licença da fonte junto dos arquivos');
+  // paleta: nenhum hexadecimal do WhatsApp sobrou no chat
+  for (const hex of ['#0b141a', '#202c33', '#005c4b', '#d9fdd3', '#efeae2', '#00a884', '#075e54']) {
+    assert.equal(chat.includes(hex), false, `cor do WhatsApp (${hex}) saiu do chat`);
+  }
 });
 
 test('P0-6 reload/voltar no meio da conversa: transcrição volta e há aviso de retomada', async () => {

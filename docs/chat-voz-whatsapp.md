@@ -55,6 +55,43 @@ Quando estoura cota ou fila, a fala é recusada na hora com
 responde **429** com `Retry-After: 30`. A conversa continua **200** com o texto
 do agente — o limite é da fala, não do atendimento.
 
+## Casca visual: comportamento de WhatsApp, cores e fonte do site (26/dez/2026)
+
+"Estilo WhatsApp" é **comportamento** (bolhas, hora, nota de voz, "digitando…",
+"Tentar novamente"), nunca paleta. O PR #9 (`6be42d0`) tinha trocado as cores do
+chat por hexadecimais do WhatsApp (`#0b141a`, `#202c33`, `#005c4b`, `#d9fdd3`,
+`#00a884`…) e a fonte por `Segoe UI/Helvetica`; voltamos aos tokens do site
+(`src/index.css`): fundo `bg-canvas`, bolha do agente `bg-surface` + hairline,
+bolha do visitante `var(--btn-action-bg)`, acento pontual `--accent-wine`,
+fonte `font-sans` (Plus Jakarta Sans). Tudo nomeado em `src/lib/chatShell.ts`
+(`CHAT_PALETTE`), com teste que proíbe hexadecimal do WhatsApp no chat.
+
+- **Nota de voz** (`src/components/VoiceNote.tsx`): bolha própria, depois do
+  texto. Waveform de 36 barras tirada da **amplitude real** do áudio
+  (`analyzeAudio`, via `AudioContext.decodeAudioData`, até 4096 amostras — não
+  trava com áudio longo; uma única decodificação serve para a waveform e para a
+  duração); duração real antes de tocar; progresso pinta a
+  waveform; seek por leitor de tela. Enquanto gera: "gravando áudio…". Se a fala
+  falhar (`unavailable`), a bolha some e **o texto fica**.
+- **"digitando…"** só enquanto o agente responde. Ordem: digitando → texto →
+  nota "gravando áudio…" → nota pronta.
+- **Aviso do sistema** (`SystemNotice`): centrado, texto inteiro, sem animação
+  letra a letra (o `BlurText` saiu do chat).
+- **Falha de envio**: a bolha do visitante fica, com "Tentar novamente" que
+  reenvia a mesma mensagem. O balão **não** é esmaecido (A1 do parecer do PR
+  #16): a bolha do visitante é branca/grafite, invertida em relação ao site, e a
+  70% de opacidade o link ficava em 5,33:1 (dark) e 4,26:1 (light). A falha é
+  marcada pelo ícone `!` + link sublinhado na cor de texto da própria bolha
+  (`CHAT_PALETTE.erroNaBolha` = `--btn-action-text`): 19,9:1 / 17,72:1.
+  O botão "Ouvir" da nota de voz tem alvo de toque de 44×44 px (B3), com o
+  círculo desenhado de 40 px — a bolha não muda de tamanho. O botão leva
+  `isolate` (isolation: isolate): é o contexto de empilhamento que faz o
+  círculo (`-z-10`) ser pintado **acima** do fundo da bolha; sem ele o disco
+  some e sobra só o triângulo solto (R1/B4 do parecer do PR #16, medido por
+  pixel: 0/16 → 16/16 no anel r=18, dark e light).
+- **Microfone**: o do ditado do navegador (só transcreve para o campo) ficou
+  **escondido** até o PR do áudio do visitante.
+
 ## Botões de resposta e exemplos (25/dez/2026)
 
 O contrato do agente ganhou dois campos **opcionais**:
