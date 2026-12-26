@@ -5,7 +5,7 @@ import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatal
 import { CHAT_GREETING } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
-import { EnvelopeFormatError, failureKind } from './agentEnvelope.js';
+import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
 import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
 
@@ -82,10 +82,6 @@ export interface AtendimentoServiceOptions {
   /** Log estruturado (nunca recebe conteúdo da conversa). */
   logger?: (entry: SafeLogEntry) => void;
 }
-
-// `correct` (26/dez/2026): campos que o visitante pediu para corrigir neste
-// turno. Opcional; sem ele, campo já preenchido não muda (guarda de progresso).
-const ENVELOPE_KEYS = ['reply', 'state', 'choices', 'example', 'correct'];
 
 /** Valida o topo do envelope (chaves e `reply`); `state` é validado à parte. */
 function readEnvelope(raw: unknown): Record<string, unknown> {

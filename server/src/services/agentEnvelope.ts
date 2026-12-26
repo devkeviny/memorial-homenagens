@@ -2,7 +2,7 @@
  * Leitura tolerante da resposta do agente `memorial-atendimento`.
  *
  * Contrato (specs/005-memorial-ptbr/atendimento.md §3): o agente responde com
- * UM objeto JSON `{ "reply": "...", "state": {…}, "choices": […], "example": "…" }`.
+ * UM objeto JSON `{ "reply": "...", "state": {…}, "choices": […], "example": "…", "correct": […] }`.
  *
  * Na prática (25/dez/2026, rodada 21:14Z) o modelo às vezes devolve:
  * - **raciocínio vazado**: texto antes e/ou depois do objeto;
@@ -13,8 +13,16 @@
  * aceito. A validação fina de `state` (tipos, card) segue no AtendimentoService.
  */
 
-/** Chaves permitidas no topo do envelope do agente. */
-export const ENVELOPE_KEYS: readonly string[] = ['reply', 'state', 'choices', 'example'];
+/**
+ * Chaves permitidas no topo do envelope do agente. ÚNICA lista do servidor:
+ * a porta estrita (aqui, via `isContractShaped`) e o AtendimentoService leem
+ * da mesma constante. Com duas listas, `correct` entrou só numa delas e todo
+ * envelope com correção virava `campo_invalido` em produção (B1 do PR #20).
+ *
+ * `choices`, `example` e `correct` são opcionais e tolerantes: a chave é
+ * aceita aqui, o valor é validado (e ignorado se malformado) por quem usa.
+ */
+export const ENVELOPE_KEYS: readonly string[] = ['reply', 'state', 'choices', 'example', 'correct'];
 
 /** Chaves permitidas dentro de `state` (contrato do card; `musica` é ignorada depois). */
 export const STATE_KEYS: readonly string[] = [

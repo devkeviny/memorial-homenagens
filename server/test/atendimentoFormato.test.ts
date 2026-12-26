@@ -225,6 +225,18 @@ test('formato (unidade): extrator cobre bloco markdown, chave solta no raciocín
   assert.equal(extractAgentEnvelope('só texto'), undefined);
   // JSON que não é o contrato.
   assert.equal(extractAgentEnvelope(JSON.stringify({ ok: true }))!.format, 'campo_invalido');
+  // `correct` é chave do contrato (B1 do PR #20): aceito, inclusive malformado
+  // — quem decide o que fazer com o valor é a guarda de progresso.
+  for (const correct of [['cidade'], [], 'cidade', 42, null, ['inexistente']]) {
+    assert.deepEqual(
+      extractAgentEnvelope(JSON.stringify({ ...VALID, correct })),
+      { envelope: { ...VALID, correct }, format: 'ok' },
+      `correct=${JSON.stringify(correct)}`,
+    );
+  }
+  assert.equal(isContractShaped({ reply: 'x', correct: ['cidade'] }), true);
+  // Campo que não é do contrato continua rejeitado.
+  assert.equal(isContractShaped({ reply: 'x', corrigir: ['cidade'] }), false);
 });
 
 test('formato: `state` fora do contrato ganha repetição no adapter e, se persistir, vira acolhimento', async (t) => {

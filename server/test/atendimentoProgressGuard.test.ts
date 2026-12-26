@@ -4,6 +4,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { AtendimentoService, CHAT_RETRY_ASK } from '../src/services/atendimentoService.js';
 import { applyStateWithGuard, parseCorrectField } from '../src/services/chatProgressGuard.js';
+import { extractAgentEnvelope } from '../src/services/agentEnvelope.js';
 import { ProfileAtendimentoAdapter } from '../src/adapters/profileAtendimento.js';
 import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { MemoryVoiceCatalog } from '../src/catalog/voiceCatalog.js';
@@ -58,6 +59,116 @@ function completion(res: ServerResponse, content: string): void {
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }));
 }
+
+/**
+ * Daqui para baixo (B1 do parecer do PR #20) o caminho é o de produção:
+ * gateway falso → `ProfileAtendimentoAdapter` real (porta estrita de
+ * `agentEnvelope.ts`) → `AtendimentoService`. O mock de `AtendimentoPort`
+ * pula o adapter e por isso não viu o `correct` ser rejeitado.
+ */
+async function startScriptedGateway(script: string[]) {
+  const queue = [...script];
+  return startMockGateway((res) => completion(res, queue.shift() ?? script[script.length - 1]!));
+}
+
+type GatewayHarness = Awaited<ReturnType<typeof startMockGateway>>;
+
+function realService(h: GatewayHarness, store: SqliteSessionStore): AtendimentoService {
+  const adapter = new ProfileAtendimentoAdapter({
+    baseUrl: h.baseUrl,
+    apiKey: TEST_KEY,
+    retryDelayMs: 1,
+    logger: (entry) => h.logs.push(entry),
+  });
+  return new AtendimentoService(store, adapter, undefined, { logger: (entry) => h.logs.push(entry) });
+}
+
+const ANOTOU_SALVADOR = JSON.stringify({ reply: 'Anotei Salvador.', state: { cidade: 'Salvador' } });
+
+test('correct (porta real): `correct: ["cidade"]` pelo adapter real corrige o campo e não cai no acolhimento', async (t) => {
+  const h = await startScriptedGateway([
+    ANOTOU_SALVADOR,
+    JSON.stringify({ reply: 'Corrigi para Rio de Janeiro.', state: { cidade: 'Rio de Janeiro' }, correct: ['cidade'] }),
+  ]);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+  const { session, session_token } = store.createSession();
+
+  await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+  const mark = h.logs.length;
+  const res = await service.chat(session.session_id, session_token, 'Na verdade a cidade é Rio de Janeiro');
+
+  assert.equal(res.reply, 'Corrigi para Rio de Janeiro.');
+  assert.equal(res.state?.cidade, 'Rio de Janeiro');
+  assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Rio de Janeiro');
+  assert.equal(h.count(), 2, 'uma chamada por turno: `correct` não é campo_invalido');
+  assert.deepEqual(h.logs.slice(mark), [
+    { event: 'atendimento.progress_guard', phase: 'chat', fields: 0, corrected: 1 },
+  ]);
+});
+
+test('correct (porta real): `correct: []` é contrato válido; sem sinal de correção o valor antigo prevalece', async (t) => {
+  const h = await startScriptedGateway([
+    ANOTOU_SALVADOR,
+    JSON.stringify({ reply: 'Anotei a capela.', state: { cidade: 'Fortaleza', velorio: 'Capela Central' }, correct: [] }),
+  ]);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+  const { session, session_token } = store.createSession();
+
+  await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+  const mark = h.logs.length;
+  const res = await service.chat(session.session_id, session_token, 'O velório será na Capela Central');
+
+  assert.equal(res.reply, 'Anotei a capela.');
+  assert.equal(res.state?.cidade, 'Salvador');
+  assert.equal(res.state?.velorio, 'Capela Central');
+  assert.equal(h.count(), 2);
+  assert.deepEqual(h.logs.slice(mark), [
+    { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+  ]);
+});
+
+test('correct (porta real): `correct` malformado não derruba o turno — reply do agente segue e o valor antigo prevalece', async (t) => {
+  const casos: Array<[string, unknown]> = [
+    ['string', 'cidade'],
+    ['número', 42],
+    ['lista vazia', []],
+    ['campo inexistente', ['inexistente']],
+    ['nulo', null],
+    ['objeto', { cidade: true }],
+  ];
+  const respostas: string[] = [];
+  for (const [, raw] of casos) {
+    respostas.push(ANOTOU_SALVADOR, JSON.stringify({ reply: 'Corrigi a cidade.', state: { cidade: 'Fortaleza' }, correct: raw }));
+  }
+  const h = await startScriptedGateway(respostas);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+
+  for (const [index, [nome]] of casos.entries()) {
+    const { session, session_token } = store.createSession();
+    await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+    const mark = h.logs.length;
+    const calls = h.count();
+    const res = await service.chat(session.session_id, session_token, 'Na verdade a cidade é Fortaleza');
+
+    assert.equal(extractAgentEnvelope(respostas[index * 2 + 1]!)?.format, 'ok', `${nome}: contrato nas duas portas`);
+    assert.equal(res.reply, 'Corrigi a cidade.', `${nome}: o reply do agente segue (sem acolhimento)`);
+    assert.equal(res.state?.cidade, 'Salvador', `${nome}: valor antigo prevalece`);
+    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador', nome);
+    assert.equal(h.count(), calls + 1, `${nome}: uma chamada só, sem repetição`);
+    assert.deepEqual(h.logs.slice(mark), [
+      { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+    ], `${nome}: só a guarda é registrada, sem envelope nem fallback`);
+  }
+});
 
 test('guarda: cidade salva (Salvador) não é sobrescrita por Rio de Janeiro da segunda tentativa; antigo prevalece e registra no log', async (t) => {
   const store = new SqliteSessionStore(':memory:');

@@ -54,15 +54,14 @@ function igual(a: unknown, b: unknown): boolean {
 /**
  * Aplica o `state` do agente sobre o progresso salvo com a guarda.
  * - campo **vazio/ausente** no salvo → aceita o valor do agente;
- * - campo **já preenchido** → só aceita se estiver em `correct` (e aí o valor
- *   tem de ser válido pelo `accept`, senão o antigo fica);
+ * - campo **já preenchido** → só aceita se estiver em `correct` (o valor já
+ *   foi validado antes, no AtendimentoService);
  * - campo preenchido com o **mesmo** valor → não é mudança, não é registrado.
  */
 export function applyStateWithGuard(
   previous: Partial<CardData>,
   state: Record<string, unknown>,
   correct: readonly ProgressField[],
-  accept: (key: ProgressField, value: unknown) => boolean = () => true,
 ): ProgressGuardResult {
   const progress: Record<string, unknown> = { ...previous };
   const kept: ProgressField[] = [];
@@ -79,7 +78,7 @@ export function applyStateWithGuard(
       continue;
     }
     if (igual(antigo, value)) continue;
-    if (pedido.has(field) && accept(field, value)) {
+    if (pedido.has(field)) {
       progress[field] = value;
       corrected.push(field);
       continue;
