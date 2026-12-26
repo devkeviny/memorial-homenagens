@@ -149,9 +149,11 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
         aria-pressed={tocando}
         disabled={carregando}
         data-voice-play
-        className={`relative w-11 h-11 -ml-1 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} ${CHAT_PALETTE.foco}`}
+        className={`relative isolate w-11 h-11 -ml-1 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} ${CHAT_PALETTE.foco}`}
       >
-        {/* Alvo de toque de 44 px; o círculo desenhado segue com 40 px (desenho da bolha inalterado). */}
+        {/* Alvo de toque de 44 px; o círculo desenhado segue com 40 px (desenho da bolha inalterado).
+            `isolate` (isolation: isolate) é obrigatório: sem contexto de empilhamento o `-z-10` do
+            span cairia atrás do fundo da bolha e o disco não seria pintado (R1/B4 do parecer do PR #16). */}
         <span aria-hidden="true" className="absolute inset-[2px] rounded-full bg-surface-elevated -z-10" />
         {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
       </button>

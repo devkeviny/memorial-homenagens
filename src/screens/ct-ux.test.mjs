@@ -185,10 +185,17 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   const trechoRetry = chat.slice(chat.indexOf('data-retry') - 220, chat.indexOf('data-retry'));
   assert.equal(trechoRetry.includes('CHAT_PALETTE.erro}'), false, 'o link não usa mais CHAT_PALETTE.erro (vermelho)');
   // B3 (parecer do PR #16): alvo de toque do "Ouvir" >= 44x44.
-  assert.match(voice, /data-voice-play[\s\S]{0,160}className=\{`relative w-11 h-11 /, 'botão "Ouvir" com alvo de 44×44 px (w-11 h-11)');
+  assert.match(voice, /data-voice-play[\s\S]{0,160}className=\{`relative isolate w-11 h-11 /, 'botão "Ouvir" com alvo de 44×44 px (w-11 h-11)');
   assert.equal(/w-10 h-10/.test(voice), false, 'alvo de 40×40 saiu');
   // O desenho da bolha não muda: o círculo pintado continua com 40 px dentro do alvo de 44.
   assert.match(voice, /<span aria-hidden="true" className="absolute inset-\[2px\] rounded-full bg-surface-elevated -z-10" \/>/, 'círculo desenhado de 40 px preservado dentro do alvo');
+  // R1/B4 (parecer do PR #16, rodada 2): o `-z-10` do span só é pintado acima do fundo da
+  // bolha se o botão criar contexto de empilhamento. Sem `isolate` (isolation: isolate) o
+  // disco caía atrás da bolha e ficava 0/16 no anel r=18 (dark e light); com `isolate`, 16/16.
+  assert.match(voice, /data-voice-play[\s\S]{0,160}className=\{`relative isolate w-11 h-11 /, 'botão cria contexto de empilhamento (isolate) para o disco de 40 px ser pintado');
+  const botaoOuvir = /<button[\s\S]*?data-voice-play[\s\S]*?>/m.exec(voice)?.[0] ?? '';
+  assert.ok(botaoOuvir.length > 0, 'botão "Ouvir" localizado para a checagem de empilhamento');
+  assert.match(botaoOuvir, /isolate/, 'botão "Ouvir" com `isolate` (o `-z-10` do círculo depende disso para pintar)');
   // B2 (parecer do PR #16): variável morta removida.
   assert.equal(chat.includes('vozPendente'), false, 'vozPendente (calculada e nunca usada) removida');
   // B1 (parecer do PR #16): uma única decodificação por nota.

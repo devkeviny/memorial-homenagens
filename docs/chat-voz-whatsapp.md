@@ -84,7 +84,11 @@ fonte `font-sans` (Plus Jakarta Sans). Tudo nomeado em `src/lib/chatShell.ts`
   marcada pelo ícone `!` + link sublinhado na cor de texto da própria bolha
   (`CHAT_PALETTE.erroNaBolha` = `--btn-action-text`): 19,9:1 / 17,72:1.
   O botão "Ouvir" da nota de voz tem alvo de toque de 44×44 px (B3), com o
-  círculo desenhado de 40 px — a bolha não muda de tamanho.
+  círculo desenhado de 40 px — a bolha não muda de tamanho. O botão leva
+  `isolate` (isolation: isolate): é o contexto de empilhamento que faz o
+  círculo (`-z-10`) ser pintado **acima** do fundo da bolha; sem ele o disco
+  some e sobra só o triângulo solto (R1/B4 do parecer do PR #16, medido por
+  pixel: 0/16 → 16/16 no anel r=18, dark e light).
 - **Microfone**: o do ditado do navegador (só transcreve para o campo) ficou
   **escondido** até o PR do áudio do visitante.
 
