@@ -303,6 +303,8 @@ test('T3.3 datas: o servidor não deixa o modelo completar o ano de data que o v
   assert.equal((r1 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12');
   const r2 = await service.chat(session.session_id, session_token, 'Sepultamento no Cemitério São Pedro, dia 22/12');
   // O estado gravado (sem o ano inventado) é o que volta para o agente no turno seguinte.
+  // B1 (26/dez/2026): o local continua indo (sem ele o modelo remontaria o campo
+ // sem o local), mas o texto vai sanitizado — sem `]`/`[` nem quebra de linha.
   assert.match(mock.requests[1]!.body.messages[0].content, /Estado gravado no sistema[^]*"velorio":"Igreja Nossa Senhora Aparecida, 21\/12"/);
   assert.deepEqual((r2 as any).state, {
     velorio: 'Igreja Nossa Senhora Aparecida, 21/12',

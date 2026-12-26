@@ -184,6 +184,11 @@ export class AtendimentoService {
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);
     const before = this.store.getSession(sessionId)!;
     const previous = this.store.getChatProgress(sessionId, token);
+    // Evidência para o guard de datas: só o que o VISITANTE escreveu antes
+    // (A3 do parecer do PR #19) — o valor gravado nunca é prova de si mesmo.
+    const historicoVisitante = this.store.listChat(sessionId, token)
+      .filter((turn) => turn.role === 'user')
+      .map((turn) => turn.content);
     const jobs = this.store.listJobs(sessionId);
     const lastJobRow = jobs[jobs.length - 1];
     const receiptActive =
@@ -268,11 +273,11 @@ export class AtendimentoService {
         // completar "dia 21/12" com o ano do falecimento ao remontar o state.
         progress = {
           ...progress,
-          ...estadoComDatasFieis(previous, progress, message),
+          ...estadoComDatasFieis(previous, progress, message, historicoVisitante),
         } as Partial<CardData>;
         // O texto da resposta afirma o mesmo que o estado: sem o ano que o
         // visitante não deu.
-        replyFinal = replyComDatasFieis(reply, progress, message);
+        replyFinal = replyComDatasFieis(reply, progress, message, historicoVisitante);
         // Normalização determinística da voz: o modelo pode devolver a
         // preferência em linguagem natural ("solene feminina"); o contrato
         // do card exige o valor canônico. Sinônimos inequívocos são mapeados;

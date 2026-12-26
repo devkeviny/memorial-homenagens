@@ -69,10 +69,49 @@ function hasProgress(progress: Partial<CardData> | undefined): boolean {
   return Boolean(progress && Object.keys(progress).length > 0);
 }
 
+/**
+ * Estado que vai ao gateway — texto livre do visitante **sanitizado**
+ * (26/dez/2026, B1 do parecer do PR #19). O bloco é enviado em todo turno;
+ * sem cuidado, o próprio visitante escreve o prompt dentro dele. Aqui:
+ * - `mensagem` (homenagem, texto longo) não vai: o agente não precisa dela
+ *   para conduzir a coleta, e ela já está no histórico do gateway;
+ * - nos campos de texto, `]`/`[` (fechariam/abririam o bloco), quebras de
+ *   linha e caracteres de controle são removidos, e o valor é cortado em 120
+ *   caracteres. O local do velório continua indo — tirá-lo faria o modelo
+ *   remontar o campo sem ele.
+ */
+const CAMPOS_LIVRES = ['mensagem'] as const;
+const TEXTO_MAX = 120;
+
+function sanitiza(valor: string): string {
+  return valor
+    .replace(/\s+/g, ' ')
+    .replace(/[[\]{}]/g, '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '')
+    .trim()
+    .slice(0, TEXTO_MAX);
+}
+
+export function estadoParaGateway(progress: Partial<CardData>): Record<string, unknown> {
+  const saida: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(progress)) {
+    if ((CAMPOS_LIVRES as readonly string[]).includes(chave)) continue;
+    if (valor === undefined || valor === null) continue;
+    if (typeof valor === 'string') {
+      const limpo = sanitiza(valor);
+      if (limpo === '') continue;
+      saida[chave] = limpo;
+      continue;
+    }
+    saida[chave] = valor;
+  }
+  return saida;
+}
+
 function contextMessage(progress: Partial<CardData>): string {
   return (
     '[Retomada de atendimento: a conversa foi reiniciada no sistema. ' +
-    `Dados já coletados até aqui: ${JSON.stringify(progress)}. ` +
+    `Dados já coletados até aqui: ${JSON.stringify(estadoParaGateway(progress))}. ` +
     'Continue a coleta a partir desses dados, sem repetir perguntas já respondidas. ' +
     DATAS_CERIMONIA_INSTRUCAO +
     ']'
@@ -88,7 +127,7 @@ function contextMessage(progress: Partial<CardData>): string {
  */
 function stateMessage(progress: Partial<CardData>): string {
   return (
-    `[Estado gravado no sistema, fonte da verdade: ${JSON.stringify(progress)}. ` +
+    `[Estado gravado no sistema, fonte da verdade: ${JSON.stringify(estadoParaGateway(progress))}. ` +
     'Mantenha estes valores exatamente como estão; altere um deles só se o visitante ' +
     'corrigi-lo nesta mensagem, e acrescente só o que ele informar agora. ' +
     DATAS_CERIMONIA_INSTRUCAO +
