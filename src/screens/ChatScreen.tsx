@@ -22,7 +22,7 @@ import {
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import {
   CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, formatChatTime,
-  isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readReplyAudio,
+  isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readCorrectNotice, readReplyAudio,
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
@@ -218,6 +218,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   /** Exemplo discreto da pergunta atual (nunca é enviado) — 25/dez/2026. */
   const [example, setExample] = useState<string | undefined>(undefined);
+  /**
+   * Correção descartada (26/dez/2026): o servidor avisou que a correção pedida
+   * NÃO entrou. Vai como nota discreta abaixo da resposta — nunca dentro do
+   * balão do agente, para o visitante não ler "Corrigi" como fato.
+   */
+  const [correctNotice, setCorrectNotice] = useState<string | null>(null);
   /** prefers-reduced-motion: sem animação de bola de áudio nem de entrada. */
   const reduzirMovimento = useReducedMotion() ?? false;
   const [imageHint, setImageHint] = useState(false);
@@ -516,6 +522,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
       setExample(readAgentExample((result as { example?: unknown }).example));
     }
+    // Nota discreta quando a correção pedida não pôde ser aplicada (o `reply`
+    // do agente pode dizer "Corrigi"). Sem aviso no envelope → sem nota.
+    setCorrectNotice(readCorrectNotice(result) ?? null);
   };
 
   const sendText = (raw: string) => {
@@ -524,6 +533,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     const userMessageId = append('user', text);
     setInput('');
     setExample(undefined);
+    setCorrectNotice(null);
     void run(async () => {
       try {
         await deliver(text, userMessageId);
@@ -997,6 +1007,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             </motion.div>
           );
         })}
+
+        {/* Correção descartada: nota discreta colada na resposta do agente que
+            diz "Corrigi" — o visitante lê as duas juntas e sabe que nada mudou. */}
+        {correctNotice && <SystemNotice kind="info" text={correctNotice} />}
 
         {/*
           E2 do parecer do PR #9 + N1 do parecer r2: a ação da imagem vive FORA

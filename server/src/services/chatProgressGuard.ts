@@ -30,14 +30,52 @@ export interface ProgressGuardResult {
   readonly corrected: readonly ProgressField[];
 }
 
-/** Lista de campos de `correct`: só nomes da lista fechada; o resto é ignorado. */
-export function parseCorrectField(raw: unknown): readonly ProgressField[] {
-  if (!Array.isArray(raw)) return [];
+/**
+ * Por que um sinal de correção caiu fora — rótulos fechados, nunca o valor:
+ * `nao_lista` (o `correct` veio e não é lista) ou `nome_desconhecido` (lista
+ * com entrada fora da lista fechada de campos).
+ */
+export type CorrectDropReason = 'nao_lista' | 'nome_desconhecido';
+
+export interface CorrectSignal {
+  /** Campos que passaram na validação (lista fechada, sem repetição). */
+  readonly fields: readonly ProgressField[];
+  /** Houve sinal de correção que não passou na validação (total ou parcial). */
+  readonly dropped: boolean;
+  readonly reason?: CorrectDropReason;
+}
+
+/**
+ * Lê o `correct` do envelope separando o que vale do que cai fora (26/dez/2026,
+ * ressalva do parecer do PR #20).
+ *
+ * Antes o descarte era silencioso: o agente mandava `correct` malformado, o
+ * valor antigo continuava valendo e o `reply` dizia "Corrigi". Agora quem
+ * chama fica sabendo que algo caiu (`dropped`) e por quê (`reason`) — para
+ * registrar sem o valor e avisar o visitante.
+ *
+ * - ausente (`undefined`) → sem sinal de correção: `{ fields: [], dropped: false }`;
+ * - presente e fora do contrato (string, número, objeto, `null`) → `nao_lista`;
+ * - lista com qualquer entrada fora da lista fechada → `nome_desconhecido`
+ *   (as entradas válidas continuam valendo);
+ * - lista vazia → contrato válido, nada a corrigir e nada descartado.
+ */
+export function parseCorrectSignal(raw: unknown): CorrectSignal {
+  if (raw === undefined) return { fields: [], dropped: false };
+  if (!Array.isArray(raw)) return { fields: [], dropped: true, reason: 'nao_lista' };
   const out = new Set<ProgressField>();
+  let dropped = false;
   for (const item of raw) {
     if (typeof item === 'string' && (PROGRESS_FIELDS as readonly string[]).includes(item)) out.add(item as ProgressField);
+    else dropped = true;
   }
-  return [...out];
+  const fields = [...out];
+  return dropped ? { fields, dropped: true, reason: 'nome_desconhecido' } : { fields, dropped: false };
+}
+
+/** Só os campos válidos de `correct` (lista fechada); o resto é ignorado. */
+export function parseCorrectField(raw: unknown): readonly ProgressField[] {
+  return parseCorrectSignal(raw).fields;
 }
 
 function preenchido(value: unknown): boolean {

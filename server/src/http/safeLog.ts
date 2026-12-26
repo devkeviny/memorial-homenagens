@@ -20,6 +20,8 @@ export interface SafeLogEntry {
   /** `atendimento.progress_guard`: quantos campos mantidos (antigo prevaleceu) e quantos corrigidos a pedido. */
   readonly fields?: number;
   readonly corrected?: number;
+  /** `atendimento.correct_dropped`: por que o sinal de correção caiu fora (rótulo fechado, nunca o valor). */
+  readonly reason?: string;
 }
 
 export type SafeLogFormat = 'ok' | 'raciocinio_vazado' | 'json_duplicado' | 'sem_json' | 'campo_invalido';
@@ -28,6 +30,8 @@ export type SafeLogFailureKind = SafeLogFormat | 'gateway';
 const LOG_FORMATS: readonly string[] = ['ok', 'raciocinio_vazado', 'json_duplicado', 'sem_json', 'campo_invalido'];
 const LOG_PHASES: readonly string[] = ['opening', 'chat'];
 const LOG_FAILURE_KINDS: readonly string[] = [...LOG_FORMATS, 'gateway'];
+/** Motivos de descarte do `correct` (espelha CorrectDropReason de chatProgressGuard.ts). */
+const LOG_CORRECT_DROP_REASONS: readonly string[] = ['nao_lista', 'nome_desconhecido'];
 
 /**
  * Logger estrito: aceita apenas metadados previamente enumerados.
@@ -57,6 +61,8 @@ export function createSafeLogger(sink: (line: string) => void = console.log) {
       // Contagens de campos (0–32), nunca nomes de pessoas nem valores.
       ...(Number.isInteger(entry.fields) && entry.fields! >= 0 && entry.fields! <= 32 ? { fields: entry.fields } : {}),
       ...(Number.isInteger(entry.corrected) && entry.corrected! >= 0 && entry.corrected! <= 32 ? { corrected: entry.corrected } : {}),
+      // Só o rótulo fechado do motivo: o `correct` malformado pode trazer dado pessoal.
+      ...(LOG_CORRECT_DROP_REASONS.includes(entry.reason as string) ? { reason: entry.reason } : {}),
     };
     sink(JSON.stringify(safe));
   };

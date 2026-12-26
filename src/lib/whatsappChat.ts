@@ -93,6 +93,21 @@ export interface ChatChoice {
   label: string;
 }
 
+/**
+ * Aviso de correção descartada (26/dez/2026, ressalva do parecer do PR #20):
+ * o servidor manda `correct_notice` em CAMPO SEPARADO do `reply` do agente
+ * (que pode dizer "Corrigi" enquanto nada mudou). O chat mostra como nota
+ * discreta. Mesma tolerância do exemplo: texto puro, curto, sem HTML.
+ */
+export function readCorrectNotice(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const notice = (value as Record<string, unknown>).correct_notice;
+  if (typeof notice !== 'string') return null;
+  const limpo = notice.replace(/\s+/g, ' ').trim();
+  if (!limpo || limpo.length > 240 || /[<>]/.test(limpo)) return null;
+  return limpo;
+}
+
 /** Valida a resposta do servidor sem confiar no formato. */
 export function readReplyAudio(value: unknown): ReplyAudioView | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

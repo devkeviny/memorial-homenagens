@@ -11,6 +11,7 @@ import {
   isTerminalAudioStatus,
   readAgentExample,
   readChatChoices,
+  readCorrectNotice,
   readReplyAudio,
 } from './whatsappChat.ts';
 
@@ -64,6 +65,18 @@ test('indicadores e pilha de fontes do WhatsApp', () => {
   assert.ok(WHATSAPP_FONT_STACK.includes('Segoe UI'));
   assert.ok(WHATSAPP_FONT_STACK.includes('Helvetica'));
   assert.ok(WHATSAPP_FONT_STACK.includes('Roboto'));
+});
+
+test('correct_notice: aceita o aviso em campo separado (texto puro, curto, sem HTML) e descarta o resto', () => {
+  const aviso = 'Não consegui aplicar a correção que você pediu — os dados anteriores continuam valendo. Pode dizer de novo o que você quer alterar?';
+  assert.equal(readCorrectNotice({ correct_notice: aviso }), aviso);
+  assert.equal(readCorrectNotice({ correct_notice: aviso, reply: 'Corrigi.' }), aviso, 'o aviso não depende do reply do agente');
+  assert.equal(readCorrectNotice({ correct_notice: '   ' }), null);
+  assert.equal(readCorrectNotice({ correct_notice: '<b>Corrigido</b>' }), null, 'nunca HTML');
+  assert.equal(readCorrectNotice({ correct_notice: 'x'.repeat(400) }), null, 'tamanho limitado');
+  assert.equal(readCorrectNotice({ correct_notice: 42 }), null);
+  assert.equal(readCorrectNotice({}), null);
+  assert.equal(readCorrectNotice(null), null);
 });
 
 test('reply_audio: aceita pending/ready/unavailable e só URL canônica de artefato', () => {

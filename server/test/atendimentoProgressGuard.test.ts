@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { AtendimentoService, CHAT_RETRY_ASK } from '../src/services/atendimentoService.js';
+import { AtendimentoService, CHAT_RETRY_ASK, CORRECT_DROPPED_NOTICE } from '../src/services/atendimentoService.js';
 import { applyStateWithGuard, parseCorrectField } from '../src/services/chatProgressGuard.js';
 import { extractAgentEnvelope } from '../src/services/agentEnvelope.js';
 import { ProfileAtendimentoAdapter } from '../src/adapters/profileAtendimento.js';
@@ -104,7 +104,72 @@ test('correct (porta real): `correct: ["cidade"]` pelo adapter real corrige o ca
   assert.equal(res.state?.cidade, 'Rio de Janeiro');
   assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Rio de Janeiro');
   assert.equal(h.count(), 2, 'uma chamada por turno: `correct` não é campo_invalido');
+  assert.equal(res.correct_notice, undefined, 'correção aplicada: nenhum aviso de descarte');
   assert.deepEqual(h.logs.slice(mark), [
+    { event: 'atendimento.progress_guard', phase: 'chat', fields: 0, corrected: 1 },
+  ]);
+});
+
+test('correct (porta real): malformado é descartado com `correct_dropped` no log (sem o valor) e aviso em campo separado', async (t) => {
+  const casos: Array<[string, unknown, 'nao_lista' | 'nome_desconhecido']> = [
+    ['string', 'cidade', 'nao_lista'],
+    ['número', 42, 'nao_lista'],
+    ['objeto', { cidade: true }, 'nao_lista'],
+    ['nulo', null, 'nao_lista'],
+    ['campo inexistente', ['inexistente'], 'nome_desconhecido'],
+  ];
+  const respostas: string[] = [];
+  for (const [, raw] of casos) {
+    respostas.push(ANOTOU_SALVADOR, JSON.stringify({ reply: 'Corrigi a cidade.', state: { cidade: 'Fortaleza' }, correct: raw }));
+  }
+  const h = await startScriptedGateway(respostas);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+
+  for (const [index, [nome, , razao]] of casos.entries()) {
+    const { session, session_token } = store.createSession();
+    await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+    const mark = h.logs.length;
+    const res = await service.chat(session.session_id, session_token, 'Na verdade a cidade é Fortaleza');
+
+    // O visitante NUNCA fica com "Corrigi" sem saber que nada mudou: o aviso
+    // vai em campo separado, o `reply` do agente segue e o valor antigo vale.
+    assert.equal(res.reply, 'Corrigi a cidade.', `${nome}: o reply do agente segue (sem acolhimento)`);
+    assert.equal(res.correct_notice, CORRECT_DROPPED_NOTICE, `${nome}: aviso em campo separado`);
+    assert.equal(res.state?.cidade, 'Salvador', `${nome}: valor antigo prevalece`);
+    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador', nome);
+    assert.deepEqual(h.logs.slice(mark), [
+      { event: 'atendimento.correct_dropped', phase: 'chat', reason: razao },
+      { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+    ], `${nome}: descarte registrado com rótulo fechado, sem o valor do campo`);
+    const registro = JSON.stringify(h.logs.slice(mark));
+    assert.equal(registro.includes('Fortaleza'), false, `${nome}: o valor do campo não vai para o log`);
+    assert.equal(registro.includes('Salvador'), false, `${nome}: nem o valor antigo`);
+    assert.equal(registro.includes('inexistente'), false, `${nome}: nem o nome inválido mandado pelo agente`);
+  }
+});
+
+test('correct (porta real): correção parcial válida (`cidade` + nome inválido) aplica o campo e só registra o descarte', async (t) => {
+  const h = await startScriptedGateway([
+    ANOTOU_SALVADOR,
+    JSON.stringify({ reply: 'Corrigi a cidade.', state: { cidade: 'Rio de Janeiro' }, correct: ['cidade', 'musica'] }),
+  ]);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+  const { session, session_token } = store.createSession();
+
+  await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+  const mark = h.logs.length;
+  const res = await service.chat(session.session_id, session_token, 'Na verdade a cidade é Rio de Janeiro');
+
+  assert.equal(res.state?.cidade, 'Rio de Janeiro', 'a correção pedida de fato entrou');
+  assert.equal(res.correct_notice, undefined, 'nada ficou por aplicar: sem aviso de descarte');
+  assert.deepEqual(h.logs.slice(mark), [
+    { event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nome_desconhecido' },
     { event: 'atendimento.progress_guard', phase: 'chat', fields: 0, corrected: 1 },
   ]);
 });
@@ -133,14 +198,17 @@ test('correct (porta real): `correct: []` é contrato válido; sem sinal de corr
   ]);
 });
 
-test('correct (porta real): `correct` malformado não derruba o turno — reply do agente segue e o valor antigo prevalece', async (t) => {
-  const casos: Array<[string, unknown]> = [
-    ['string', 'cidade'],
-    ['número', 42],
-    ['lista vazia', []],
-    ['campo inexistente', ['inexistente']],
-    ['nulo', null],
-    ['objeto', { cidade: true }],
+test('correct (porta real): `correct` malformado não derruba o turno — reply do agente segue, valor antigo prevalece e o descarte não passa em silêncio', async (t) => {
+  // `[]` é contrato válido (lista vazia = nenhuma correção): não há sinal
+  // descartado, logo não há `correct_dropped` nem aviso. Todo o resto é sinal
+  // que cai fora: registro no log e nota para o visitante.
+  const casos: Array<[string, unknown, ('nao_lista' | 'nome_desconhecido') | null]> = [
+    ['string', 'cidade', 'nao_lista'],
+    ['número', 42, 'nao_lista'],
+    ['lista vazia', [], null],
+    ['campo inexistente', ['inexistente'], 'nome_desconhecido'],
+    ['nulo', null, 'nao_lista'],
+    ['objeto', { cidade: true }, 'nao_lista'],
   ];
   const respostas: string[] = [];
   for (const [, raw] of casos) {
@@ -152,7 +220,7 @@ test('correct (porta real): `correct` malformado não derruba o turno — reply 
   t.after(() => store.close());
   const service = realService(h, store);
 
-  for (const [index, [nome]] of casos.entries()) {
+  for (const [index, [nome, , razao]] of casos.entries()) {
     const { session, session_token } = store.createSession();
     await service.chat(session.session_id, session_token, 'A cidade é Salvador');
     const mark = h.logs.length;
@@ -164,9 +232,15 @@ test('correct (porta real): `correct` malformado não derruba o turno — reply 
     assert.equal(res.state?.cidade, 'Salvador', `${nome}: valor antigo prevalece`);
     assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador', nome);
     assert.equal(h.count(), calls + 1, `${nome}: uma chamada só, sem repetição`);
+    assert.equal(
+      res.correct_notice,
+      razao ? CORRECT_DROPPED_NOTICE : undefined,
+      `${nome}: ${razao ? 'aviso de descarte em campo separado' : 'lista vazia é contrato válido — sem aviso'}`,
+    );
     assert.deepEqual(h.logs.slice(mark), [
+      ...(razao ? [{ event: 'atendimento.correct_dropped', phase: 'chat', reason: razao }] : []),
       { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
-    ], `${nome}: só a guarda é registrada, sem envelope nem fallback`);
+    ], `${nome}: guarda registrada (e o descarte, quando há), sem envelope nem fallback`);
   }
 });
 

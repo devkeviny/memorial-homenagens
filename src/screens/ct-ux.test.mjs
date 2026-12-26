@@ -105,6 +105,27 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   assert.match(chat, /const chooseOnMessage = \(messageId: number, choice: ChatChoice\) => \{[\s\S]{0,220}sendText\(choice\.label\)/, 'C3: clique envia o rótulo');
 });
 
+test('correção descartada (PR #20, rodada 2): o aviso vem em campo separado e vira nota discreta, nunca o texto do agente', async () => {
+  const chat = await read('screens/ChatScreen.tsx');
+  const shell = await read('lib/chatShell.ts');
+  // O servidor manda o aviso em `correct_notice`, fora do `reply` do agente.
+  assert.ok(chat.includes('readCorrectNotice('), 'o aviso é lido do campo separado `correct_notice`');
+  assert.equal(/append\('assistant',\s*[^)]*correct_notice/.test(chat), false, 'o aviso nunca entra no texto do balão do agente');
+  // Nota discreta: centrada, sem o peso visual de um erro, mas anunciada ao leitor de tela.
+  assert.ok(chat.includes('<SystemNotice kind="info" text={correctNotice} />'), 'nota discreta como aviso de sistema (kind info)');
+  assert.match(chat, /role=\{kind === 'error' \? 'alert' : 'status'\}/, 'a nota é anunciada (role status), sem peso de alerta');
+  assert.ok(chat.includes('data-system-notice={kind}'), 'a nota carrega o marcador do aviso de sistema');
+  assert.ok(chat.includes('role="status"'), 'avisos do sistema têm role status');
+  assert.ok(shell.includes('aviso:'), 'paleta do site para a nota');
+  // A nota aparece UMA vez, logo abaixo da resposta do agente, e some quando a
+  // próxima mensagem é enviada.
+  assert.match(chat, /const \[correctNotice, setCorrectNotice\] = useState<string \| null>\(null\);/, 'estado da nota');
+  assert.match(chat, /setCorrectNotice\(readCorrectNotice\(result\) \?\? null\);/, 'a nota vem da resposta do turno (campo `correct_notice` validado pela função)');
+  assert.match(chat, /if \(view\.reply\) \{[\s\S]{0,900}setCorrectNotice/, 'a nota é setada depois que o balão do agente é exibido');
+  assert.ok(chat.includes('setCorrectNotice(null)'), 'a nota some quando a próxima mensagem é enviada');
+  assert.ok(chat.includes('import \{ renderSolemnArtAsync \}'), 'sanidade: imports da tela');
+});
+
 test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {
   const chat = await read('screens/ChatScreen.tsx');
   const attempts = Number((chat.match(/const REPLY_AUDIO_MAX_ATTEMPTS = (\d+)/) ?? [])[1]);
