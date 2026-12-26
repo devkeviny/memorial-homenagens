@@ -134,15 +134,17 @@ test('correct (porta real): malformado é descartado com `correct_dropped` no lo
     const mark = h.logs.length;
     const res = await service.chat(session.session_id, session_token, 'Na verdade a cidade é Fortaleza');
 
-    // O visitante NUNCA fica com "Corrigi" sem saber que nada mudou: o aviso
-    // vai em campo separado, o `reply` do agente segue e o valor antigo vale.
+    // 26/dez/2026 (t_fe73412f): com `correct` malformado, a correção FALADA
+    // pelo visitante continua valendo — erro de formato do agente não recusa
+    // um pedido legítimo. O descarte segue no log (sem o valor); o aviso de
+    // "nada mudou" não aparece porque a correção entrou.
     assert.equal(res.reply, 'Corrigi a cidade.', `${nome}: o reply do agente segue (sem acolhimento)`);
-    assert.equal(res.correct_notice, CORRECT_DROPPED_NOTICE, `${nome}: aviso em campo separado`);
-    assert.equal(res.state?.cidade, 'Salvador', `${nome}: valor antigo prevalece`);
-    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador', nome);
+    assert.equal(res.correct_notice, undefined, `${nome}: correção pedida aplicada — sem aviso`);
+    assert.equal(res.state?.cidade, 'Fortaleza', `${nome}: valor novo entra (pedido do visitante)`);
+    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Fortaleza', nome);
     assert.deepEqual(h.logs.slice(mark), [
       { event: 'atendimento.correct_dropped', phase: 'chat', reason: razao },
-      { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+      { event: 'atendimento.progress_guard', phase: 'chat', fields: 0, corrected: 1 },
     ], `${nome}: descarte registrado com rótulo fechado, sem o valor do campo`);
     const registro = JSON.stringify(h.logs.slice(mark));
     assert.equal(registro.includes('Fortaleza'), false, `${nome}: o valor do campo não vai para o log`);
@@ -198,7 +200,7 @@ test('correct (porta real): `correct: []` é contrato válido; sem sinal de corr
   ]);
 });
 
-test('correct (porta real): `correct` malformado não derruba o turno — reply do agente segue, valor antigo prevalece e o descarte não passa em silêncio', async (t) => {
+test('correct (porta real): `correct` malformado não derruba o turno — reply do agente segue, o descarte não passa em silêncio e a correção falada entra', async (t) => {
   // `[]` é contrato válido (lista vazia = nenhuma correção): não há sinal
   // descartado, logo não há `correct_dropped` nem aviso. Todo o resto é sinal
   // que cai fora: registro no log e nota para o visitante.
@@ -229,19 +231,49 @@ test('correct (porta real): `correct` malformado não derruba o turno — reply 
 
     assert.equal(extractAgentEnvelope(respostas[index * 2 + 1]!)?.format, 'ok', `${nome}: contrato nas duas portas`);
     assert.equal(res.reply, 'Corrigi a cidade.', `${nome}: o reply do agente segue (sem acolhimento)`);
-    assert.equal(res.state?.cidade, 'Salvador', `${nome}: valor antigo prevalece`);
-    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador', nome);
+    // Correção falada: o visitante disse "Fortaleza", o valor entra mesmo com
+    // o sinal malformado (26/dez/2026, t_fe73412f).
+    assert.equal(res.state?.cidade, 'Fortaleza', `${nome}: valor novo entra (pedido do visitante)`);
+    assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Fortaleza', nome);
     assert.equal(h.count(), calls + 1, `${nome}: uma chamada só, sem repetição`);
     assert.equal(
       res.correct_notice,
-      razao ? CORRECT_DROPPED_NOTICE : undefined,
-      `${nome}: ${razao ? 'aviso de descarte em campo separado' : 'lista vazia é contrato válido — sem aviso'}`,
+      undefined,
+      `${nome}: correção pedida aplicada — sem aviso de descarte`,
     );
     assert.deepEqual(h.logs.slice(mark), [
       ...(razao ? [{ event: 'atendimento.correct_dropped', phase: 'chat', reason: razao }] : []),
-      { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+      { event: 'atendimento.progress_guard', phase: 'chat', fields: 0, corrected: 1 },
     ], `${nome}: guarda registrada (e o descarte, quando há), sem envelope nem fallback`);
   }
+});
+
+test('correct (porta real): sinal malformado E valor novo ausente da fala — valor antigo prevalece e o aviso de descarte aparece', async (t) => {
+  // Cobertura do PR #21 continua valendo onde ela nasceu: o agente troca a
+  // cidade sem que o visitante tenha pedido. A inferência da correção falada
+  // (26/dez/2026) só aceita valor que o VISITANTE disse neste turno.
+  const h = await startScriptedGateway([
+    ANOTOU_SALVADOR,
+    JSON.stringify({ reply: 'Corrigi a cidade.', state: { cidade: 'Fortaleza' }, correct: 'cidade' }),
+  ]);
+  t.after(() => h.close());
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const service = realService(h, store);
+  const { session, session_token } = store.createSession();
+
+  await service.chat(session.session_id, session_token, 'A cidade é Salvador');
+  const mark = h.logs.length;
+  const res = await service.chat(session.session_id, session_token, 'O velório será na Capela Central');
+
+  assert.equal(res.reply, 'Corrigi a cidade.', 'reply do agente segue');
+  assert.equal(res.state?.cidade, 'Salvador', 'valor antigo prevalece: o visitante não pediu Fortaleza');
+  assert.equal(store.getChatProgress(session.session_id, session_token).cidade, 'Salvador');
+  assert.equal(res.correct_notice, CORRECT_DROPPED_NOTICE, 'aviso em campo separado');
+  assert.deepEqual(h.logs.slice(mark), [
+    { event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nao_lista' },
+    { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
+  ]);
 });
 
 test('guarda: cidade salva (Salvador) não é sobrescrita por Rio de Janeiro da segunda tentativa; antigo prevalece e registra no log', async (t) => {

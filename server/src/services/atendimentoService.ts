@@ -14,7 +14,7 @@ import { CHAT_GREETING } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
-import { applyStateWithGuard, parseCorrectSignal } from './chatProgressGuard.js';
+import { applyStateWithGuard, camposCorrigidosNaFala, parseCorrectSignal } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
 import { camposComAnoDoVisitante, estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
 
@@ -265,8 +265,11 @@ export class AtendimentoService {
       if (correctSignal.dropped) {
         this.logger({ event: 'atendimento.correct_dropped', phase: 'chat', reason: correctSignal.reason });
       }
-      const correctNotice =
-        correctSignal.dropped && correctSignal.fields.length === 0 ? CORRECT_DROPPED_NOTICE : undefined;
+      // O aviso de "não consegui aplicar" só faz sentido quando NADA da
+      // correção pedida entrou. É decidido depois da guarda (abaixo), porque a
+      // correção pode ter entrado pela fala do visitante mesmo com o sinal
+      // malformado — e aí o aviso seria falso.
+      let correctNotice: string | undefined;
       if (obj.state !== undefined) {
         if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new EnvelopeFormatError('state');
         const state = obj.state as Record<string, unknown>;
@@ -300,9 +303,15 @@ export class AtendimentoService {
         const { musica: _ignoredMusica, ...stateWithoutMusic } = state as Record<string, unknown>;
         void _ignoredMusica;
         // Guarda de progresso (parecer do PR #17, ajuste 1): campo já preenchido
-        // só muda se o agente sinalizou correção pedida pelo visitante
-        // (`correct`). Sem o sinal, o valor antigo prevalece e fica no log — só
-        // a contagem de campos, nunca o valor nem a conversa.
+        // só muda se houve correção pedida pelo visitante. O pedido pode vir
+        // por três caminhos, que se somam:
+        //   1. `correct` do agente (sinal explícito do envelope);
+        //   2. ano de velório/sepultamento dado depois (T3.3);
+        //   3. correção FALADA (26/dez/2026): o agente propôs valor novo e o
+        //      visitante o disse nesta mensagem — em produção o `correct`
+        //      nunca vinha, e o visitante lia "corrigi" com o valor antigo.
+        // Sem nenhum deles, o valor antigo prevalece e fica no log — só a
+        // contagem de campos, nunca o valor nem a conversa.
         const guard = applyStateWithGuard(
           previous,
           stateWithoutMusic as Record<string, unknown>,
@@ -317,6 +326,10 @@ export class AtendimentoService {
               message,
               historicoVisitante,
             ),
+            // Com `correct` malformado, o pedido que está na fala do visitante
+            // continua valendo: erro de formato do agente não pode virar
+            // recusa de uma correção legítima (ver teste abaixo).
+            ...camposCorrigidosNaFala(previous, stateWithoutMusic as Record<string, unknown>, message),
           ],
         );
         progress = guard.progress;
@@ -327,6 +340,11 @@ export class AtendimentoService {
             fields: guard.kept.length,
             corrected: guard.corrected.length,
           });
+        }
+        // Aviso só quando o sinal caiu inteiro E nenhum campo entrou (nem
+        // pelo sinal válido, nem pelo ano do T3.3, nem pela fala do visitante).
+        if (correctSignal.dropped && correctSignal.fields.length === 0 && guard.corrected.length === 0) {
+          correctNotice = CORRECT_DROPPED_NOTICE;
         }
         // Ano de velório/sepultamento só se o visitante deu: o modelo costuma
         // completar "dia 21/12" com o ano do falecimento ao remontar o state.
@@ -395,6 +413,10 @@ export class AtendimentoService {
             if (!(error instanceof ApiError) || error.code !== 'invalid_data') throw error;
           }
         }
+      } else if (correctSignal.dropped && correctSignal.fields.length === 0) {
+        // Envelope sem `state`: não há guarda, então o sinal caído é tudo que
+        // se sabe — o aviso segue (ressalva do PR #20).
+        correctNotice = CORRECT_DROPPED_NOTICE;
       }
       // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
       // inválidos (quantidade, tamanho, HTML), são descartados e a resposta

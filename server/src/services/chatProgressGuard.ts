@@ -78,6 +78,151 @@ export function parseCorrectField(raw: unknown): readonly ProgressField[] {
   return parseCorrectSignal(raw).fields;
 }
 
+/**
+ * Correção FALADA pelo visitante (26/dez/2026, achado da prova em produção
+ * depois do PR #21).
+ *
+ * O sinal `correct` depende do agente — e em produção ele nunca veio: o
+ * contrato do perfil não o documenta e o visitante leu "Fica registrado: de
+ * **Campinas**" com `Sorocaba` no card. Quem pediu a correção foi o
+ * VISITANTE; a mensagem dele é a prova. Regra: o `state` do agente propõe
+ * valor NOVO para um campo já preenchido, e a mensagem do visitante contém
+ * esse valor novo. O valor antigo citado só barra quando AFIRMADO ("morou em
+ * Sorocaba"); negado ("não é Sorocaba, é Campinas") é a própria correção.
+ *
+ * Só campos cujo valor o visitante escreve por extenso: `mensagem` fica de
+ * fora (texto longo que o agente reformula) e voz não é texto do visitante.
+ * Em `velorio`/`sepultamento` a regra convive com o guard de datas, que só
+ * decide o ANO — trocar o dia ou o local é correção como outra qualquer.
+ */
+const FALADOS_PELO_VISITANTE = [
+  'nome', 'cidade', 'nascimento', 'falecimento', 'velorio', 'sepultamento',
+] as const;
+
+function citado(texto: string, valor: string): boolean {
+  const normalizado = (s: string) => s.normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
+  const alvo = normalizado(valor);
+  if (!alvo) return false;
+  return normalizado(texto).includes(alvo);
+}
+
+/** "15 de março de 1940", "15/03/1940", "15-03-1940" → o mesmo dia. */
+const DATA_EXTENSO_RE =
+  /\b(\d{1,2})\s+(?:de\s+)?(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b(?:\s+(?:de\s+)?(\d{4}))?/gi;
+const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+/** Dia por extenso ("quinze de março", "vinte e um de janeiro", "primeiro de maio"). */
+const DIAS_EXTENSO: Readonly<Record<string, number>> = {
+  primeiro: 1, um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10,
+  onze: 11, doze: 12, treze: 13, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18,
+  dezenove: 19, vinte: 20, 'vinte e um': 21, 'vinte e dois': 22, 'vinte e tres': 23, 'vinte e quatro': 24,
+  'vinte e cinco': 25, 'vinte e seis': 26, 'vinte e sete': 27, 'vinte e oito': 28, 'vinte e nove': 29,
+  trinta: 30, 'trinta e um': 31,
+};
+const DIA_EXTENSO_RE = new RegExp(
+  `\\b(${Object.keys(DIAS_EXTENSO).sort((a, b) => b.length - a.length).join('|')})\\s+de\\s+(${MESES.join('|')})\\b(?:\\s+de\\s+(\\d{4}))?`,
+  'gi',
+);
+
+/** Remove acentos para comparar com as listas sem acento. */
+function semAcento(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ç/g, 'c');
+}
+
+/** Ano com 2 dígitos lido de "15/03/40" vira século atual, como no guard de datas. */
+function comAno(dia: number, mes: number, ano?: string): string {
+  if (!ano) return `${dia}/${mes}`;
+  return `${dia}/${mes}/${ano.length === 2 ? `20${ano}` : ano}`;
+}
+
+/** Datas (dia/mês[/ano]) que o texto cita, em qualquer grafia. */
+function datasCitadas(texto: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of texto.normalize('NFC').matchAll(/\b(\d{1,2})\s*[\/-]\s*(\d{1,2})(?:\s*[\/-]\s*(\d{2,4}))?/g)) {
+    out.add(comAno(Number(m[1]), Number(m[2]), m[3]));
+  }
+  const minusculo = semAcento(texto.normalize('NFC').toLowerCase());
+  for (const m of minusculo.matchAll(DATA_EXTENSO_RE)) {
+    const mes = MESES.indexOf(m[2]) + 1;
+    if (mes === 0) continue;
+    out.add(comAno(Number(m[1]), mes, m[3]));
+  }
+  for (const m of minusculo.matchAll(DIA_EXTENSO_RE)) {
+    const dia = DIAS_EXTENSO[m[1]];
+    const mes = MESES.indexOf(m[2]) + 1;
+    if (!dia || mes === 0) continue;
+    out.add(comAno(dia, mes, m[3]));
+  }
+  return out;
+}
+
+/** O texto cita a data `valor` (DD/MM/AAAA gravado) — por extenso ou em dígitos? */
+function dataCitada(texto: string, valor: string): boolean {
+  const alvo = datasCitadas(valor).values().next().value;
+  if (alvo === undefined) return false;
+  return datasCitadas(texto).has(alvo);
+}
+
+/**
+ * Campos cujo valor NOVO o agente propôs e o visitante de fato disse neste
+ * turno (correção falada). Compara com a mensagem do visitante, nunca com o
+ * valor gravado — o banco não é prova de si mesmo.
+ */
+export function camposCorrigidosNaFala(
+  anterior: Partial<CardData>,
+  proposto: Record<string, unknown>,
+  mensagem: string,
+): ProgressField[] {
+  const out: ProgressField[] = [];
+  for (const field of FALADOS_PELO_VISITANTE) {
+    const antigo = (anterior as Record<string, unknown>)[field];
+    const novo = proposto[field];
+    if (typeof antigo !== 'string' || typeof novo !== 'string') continue;
+    if (antigo.trim() === '' || novo.trim() === '') continue;
+    if (igual(antigo, novo)) continue;
+    // O valor novo tem de estar na fala do visitante. O antigo pode aparecer
+    // desde que NEGADO ("não é Sorocaba, é Campinas"): aí é correção, não
+    // conferência. Antigo afirmado sem negação ("morou em Sorocaba") barra.
+    if (!mencionado(mensagem, novo)) continue;
+    if (antigoAfirmando(mensagem, antigo)) continue;
+    out.push(field);
+  }
+  return out;
+}
+
+/**
+ * "não é X", "não era X", "em vez de X", "esquece X", "na verdade", "corrig…":
+ * marca de correção/negação antes do valor, na mesma oração.
+ */
+const MARCA_CORRECAO_RE =
+  /\b(n[aã]o|nunca|em\s+vez\s+de|esque[cç]a\w*|erramos|corrig\w*|retific\w*|troq\w*|na\s+verdade|na\s+real|melhor|quis\s+dizer|queria\s+dizer)\b/i;
+
+/**
+ * O texto cita o valor antigo AFIRMANDO-o: aparece numa oração sem marca de
+ * correção/negação antes dele. Citado junto da marca ("não é Sorocaba, é
+ * Campinas") é negação — não barra a correção.
+ */
+function antigoAfirmando(mensagem: string, antigo: string): boolean {
+  const texto = mensagem.normalize('NFC').toLocaleLowerCase('pt-BR');
+  const alvo = antigo.normalize('NFC').toLocaleLowerCase('pt-BR').trim();
+  if (!alvo) return false;
+  for (const oracao of texto.split(/[.!?;\n]/)) {
+    let from = 0;
+    for (;;) {
+      const i = oracao.indexOf(alvo, from);
+      if (i < 0) break;
+      if (!MARCA_CORRECAO_RE.test(oracao.slice(0, i))) return true;
+      from = i + alvo.length;
+    }
+  }
+  return false;
+}
+
+/** O texto do visitante menciona o valor gravado do campo (texto ou data). */
+function mencionado(mensagem: string, valor: string): boolean {
+  return citado(mensagem, valor) || dataCitada(mensagem, valor);
+}
+
 function preenchido(value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value === 'string') return value.trim() !== '';
