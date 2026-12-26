@@ -11,7 +11,20 @@ export interface SafeLogEntry {
   readonly artifacts_removed?: number;
   readonly files_removed?: number;
   readonly orphans_removed?: number;
+  /** Eventos `atendimento.*`: classificação da resposta do agente. */
+  readonly format?: string;
+  readonly phase?: string;
+  readonly failure_kind?: string;
+  readonly attempt?: number;
+  readonly recovered?: boolean;
 }
+
+export type SafeLogFormat = 'ok' | 'raciocinio_vazado' | 'json_duplicado' | 'sem_json' | 'campo_invalido';
+export type SafeLogPhase = 'opening' | 'chat';
+export type SafeLogFailureKind = SafeLogFormat | 'gateway';
+const LOG_FORMATS: readonly string[] = ['ok', 'raciocinio_vazado', 'json_duplicado', 'sem_json', 'campo_invalido'];
+const LOG_PHASES: readonly string[] = ['opening', 'chat'];
+const LOG_FAILURE_KINDS: readonly string[] = [...LOG_FORMATS, 'gateway'];
 
 /**
  * Logger estrito: aceita apenas metadados previamente enumerados.
@@ -32,6 +45,12 @@ export function createSafeLogger(sink: (line: string) => void = console.log) {
       ...(typeof entry.artifacts_removed === 'number' ? { artifacts_removed: entry.artifacts_removed } : {}),
       ...(typeof entry.files_removed === 'number' ? { files_removed: entry.files_removed } : {}),
       ...(typeof entry.orphans_removed === 'number' ? { orphans_removed: entry.orphans_removed } : {}),
+      // Só valores de listas fechadas: nunca texto livre vindo do modelo.
+      ...(LOG_FORMATS.includes(entry.format as string) ? { format: entry.format } : {}),
+      ...(LOG_PHASES.includes(entry.phase as string) ? { phase: entry.phase } : {}),
+      ...(LOG_FAILURE_KINDS.includes(entry.failure_kind as string) ? { failure_kind: entry.failure_kind } : {}),
+      ...(typeof entry.attempt === 'number' && Number.isInteger(entry.attempt) && entry.attempt >= 1 && entry.attempt <= 2 ? { attempt: entry.attempt } : {}),
+      ...(typeof entry.recovered === 'boolean' ? { recovered: entry.recovered } : {}),
     };
     sink(JSON.stringify(safe));
   };

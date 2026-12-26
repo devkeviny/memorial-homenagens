@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { SqliteSessionStore } from '../src/store/sqliteStore.js';
-import { AtendimentoService } from '../src/services/atendimentoService.js';
+import { AtendimentoService, CHAT_RETRY_ASK } from '../src/services/atendimentoService.js';
 import {
   ProfileAtendimentoAdapter,
   AtendimentoGatewayError,
@@ -104,7 +104,7 @@ test('T3.3 adapter: caminho feliz mapeia sessão, auth e corpo OpenAI', async (t
   assert.equal(adapter.takeSessionReset('sess-1'), false);
 });
 
-test('T3.3 serviço: envelope completo monta card; campo extra = 502 sem gravar', async (t) => {
+test('T3.3 serviço: envelope completo monta card; campo extra = recusado → acolhimento sem gravar card', async (t) => {
   let mode: 'ok' | 'extra' = 'ok';
   const mock = await startMockGateway((_req, res) => {
     if (mode === 'ok') completion(res, { reply: 'Resumo pronto', state: fullData });
@@ -119,13 +119,18 @@ test('T3.3 serviço: envelope completo monta card; campo extra = 502 sem gravar'
   const result = await service.chat(session.session_id, session_token, 'quero homenagear minha mãe');
   assert.equal(result.reply, 'Resumo pronto');
   assert.deepEqual(result.confirmation_card?.data, fullData);
+  // Campo extra nunca é aceito (nem com retry: o adapter tenta 2x). O
+  // visitante recebe acolhimento; a sessão não ganha card nem versão.
+  const logs: any[] = [];
+  const logged = new AtendimentoService(store, adapter, undefined, { logger: (e) => logs.push(e) });
   mode = 'extra';
-  await assert.rejects(
-    service.chat(session.session_id, session_token, 'muda algo'),
-    (e: unknown) => e instanceof ApiError && e.httpStatus === 502,
-  );
-  assert.equal(store.listChat(session.session_id, session_token).length, 2);
+  const held = await logged.chat(session.session_id, session_token, 'muda algo');
+  assert.equal(held.reply, CHAT_RETRY_ASK);
+  assert.equal(held.data_version, result.data_version);
+  assert.deepEqual(held.confirmation_card?.data_hash, result.confirmation_card?.data_hash);
+  assert.equal(store.listChat(session.session_id, session_token).length, 4);
   assert.equal(store.listJobs(session.session_id).length, 0);
+  assert.deepEqual(logs, [{ event: 'atendimento.fallback', phase: 'chat', failure_kind: 'campo_invalido', attempt: 2 }]);
 });
 
 test('T3.3 serviço: voz em linguagem natural normaliza; dado inválido salva turno sem card', async (t) => {
@@ -219,8 +224,12 @@ test('T3.3 erros: 401 sem retry; 5xx com 1 retry; timeout com 1 retry; conteúdo
   await assert.rejects(adapter.respond('oi', { sessionId: 's1' }), AtendimentoGatewayError);
   assert.equal(mock.requests.length, 5);
   mode = 'badjson';
-  await assert.rejects(adapter.respond('oi', { sessionId: 's1' }), AtendimentoGatewayError);
-  assert.equal(mock.requests.length, 6);
+  // Conteúdo não-JSON agora tem uma repetição antes de falhar.
+  await assert.rejects(
+    adapter.respond('oi', { sessionId: 's1' }),
+    (e: unknown) => e instanceof AtendimentoGatewayError && e.kind === 'sem_json' && e.attempt === 2,
+  );
+  assert.equal(mock.requests.length, 7);
 });
 
 test('contexto operacional: entrega, mudança, falha e reset sem progresso', async (t) => {
