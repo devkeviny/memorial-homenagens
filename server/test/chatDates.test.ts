@@ -188,6 +188,70 @@ test('B1: o estado enviado ao gateway leva o texto livre do visitante sanitizado
   assert.equal(out.voice_revision, 1);
 });
 
+test('N2: o corte do campo enviado ao gateway não descarta a data da cerimônia', () => {
+  // Local longo (caso real do parecer r2): antes do corte cego, o prompt levava
+  // "…atrás da capela ecu" e o modelo devolvia sem a data — o banco perdia o
+  // dia/mês que o visitante deu.
+  const local = 'Salão nobre do Cemitério Parque da Paz, quadra 12, lote 345, ala norte, em frente ao lago, portão 7, atrás da capela ecumênica — velório dia 21/12';
+  const out = estadoParaGateway({ velorio: local });
+  assert.equal(String(out.velorio).includes('21/12'), true, 'a data tem de ir para o prompt');
+  // O local também vai (o modelo precisa dele para não remontar o campo vazio).
+  assert.equal(String(out.velorio).startsWith('Salão nobre do Cemitério Parque da Paz'), true);
+  // O campo continua com teto, para o estado inteiro não inchar.
+  assert.equal(String(out.velorio).length <= 120, true);
+});
+
+test('N1: o ano do falecimento dito como contexto NÃO atesta o velório — nem em turno anterior, nem com vírgula/"e"', () => {
+  const novo = { ...FALE, velorio: 'Igreja, 21/12/2026' };
+  // Fluxo mais comum do produto: o visitante conta a morte num turno ("meu pai
+  // faleceu em 2026") e só depois informa o velório. O modelo completa com o
+  // ano do falecimento — o guard não pode chancelar.
+  const historico = ['meu pai faleceu em 2026'];
+  assert.equal(estadoComDatasFieis(FALE, novo, 'velório na Igreja dia 21/12', historico).velorio, 'Igreja, 21/12');
+  assert.equal(replyComDatasFieis('O velório será na Igreja em 21/12/2026.', FALE, 'velório na Igreja dia 21/12', historico), 'O velório será na Igreja em 21/12.');
+  // Mesmo sem falecimento gravado no estado (H1d).
+  assert.equal(estadoComDatasFieis({}, novo, 'velório na Igreja dia 21/12', historico).velorio, 'Igreja, 21/12');
+  // Idade + ano: também é contexto.
+  assert.equal(estadoComDatasFieis(FALE, novo, 'velório na Igreja dia 21/12', ['ela tinha 85 anos e faleceu em 2026']).velorio, 'Igreja, 21/12');
+  // Por extenso (ditado por voz): "2026" em dígitos aparece depois de "faleceu dia … de" — contexto.
+  assert.equal(estadoComDatasFieis(FALE, novo, 'velório na Igreja dia 21/12', ['faleceu dia vinte de dezembro de 2026']).velorio, 'Igreja, 21/12');
+  // Mesmo turno, com vírgula e com "e": o controle da r1 só cobria ";".
+  assert.equal(estadoComDatasFieis(FALE, novo, 'faleceu em 2026, velório na Igreja dia 21/12').velorio, 'Igreja, 21/12');
+  assert.equal(estadoComDatasFieis(FALE, novo, 'faleceu em 2026 e o velório é na Igreja dia 21/12').velorio, 'Igreja, 21/12');
+  // Controle: sem o ano no histórico, continua sem ano.
+  assert.equal(estadoComDatasFieis(FALE, novo, 'velório na Igreja dia 21/12', ['meu pai faleceu ontem']).velorio, 'Igreja, 21/12');
+});
+
+test('N1 (fluxo real): visitante conta a morte no turno 1 e dá o velório no turno 2', async (t) => {
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const { session, session_token } = store.createSession();
+  const turnos = [
+    { reply: 'Sinto muito.', state: { falecimento: '20/12/2026' } },
+    { reply: 'O velório será na Igreja em 21/12/2026.', state: { velorio: 'Igreja, 21/12/2026' } },
+  ];
+  let i = 0;
+  const servico = new AtendimentoService(store, { respond: async () => turnos[i++] });
+  await servico.chat(session.session_id, session_token, 'meu pai faleceu em 2026');
+  const r2 = await servico.chat(session.session_id, session_token, 'velório na Igreja dia 21/12');
+  assert.equal(r2.state?.velorio, 'Igreja, 21/12');
+  assert.equal(store.getChatProgress(session.session_id, session_token).velorio, 'Igreja, 21/12');
+  assert.equal(r2.reply, 'O velório será na Igreja em 21/12.');
+});
+
+test('N1 (resposta curta): "2026" só atesta se ninguém citou o ano como contexto antes', () => {
+  const novo = { ...FALE, velorio: 'Igreja, 21/12/2026' };
+  // Histórico limpo: é mesmo a resposta ao "qual o ano?".
+  assert.equal(estadoComDatasFieis(FALE, novo, '2026', ['velório na Igreja dia 21/12']).velorio, 'Igreja, 21/12/2026');
+  assert.equal(estadoComDatasFieis(FALE, novo, 'em 2026', ['velório na Igreja dia 21/12']).velorio, 'Igreja, 21/12/2026');
+  // O visitante contou a morte com o ano: "2026" curto não desfaz o contexto.
+  assert.equal(estadoComDatasFieis(FALE, novo, '2026', ['meu pai faleceu em 2026', 'velório na Igreja dia 21/12']).velorio, 'Igreja, 21/12');
+  // Para o ano valer depois de contar a morte com o ano, o visitante precisa dizê-lo
+  // junto da cerimônia — não como resposta curta.
+  assert.equal(estadoComDatasFieis(FALE, novo, 'o velório é em 2026', ['meu pai faleceu em 2026', 'velório na Igreja dia 21/12']).velorio, 'Igreja, 21/12/2026');
+  assert.equal(estadoComDatasFieis(FALE, novo, 'dia 21/12, em 2026', ['meu pai faleceu em 2026']).velorio, 'Igreja, 21/12/2026');
+});
+
 test('C: regex de data valida dia e mês e não casa frações/quantidades', () => {
   assert.deepEqual(extraiDatas('10/12 pessoas'), []);
   assert.deepEqual(extraiDatas('1/2 litro'), []);

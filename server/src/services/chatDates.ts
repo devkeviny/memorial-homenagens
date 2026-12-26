@@ -88,45 +88,54 @@ function anosDasDatasPessoais(estado: Estado): Set<string> {
   return anos;
 }
 
+/** Evento pessoal na cláusula: o ano que vem depois é dele, não da cerimônia. */
+const EVENTO_PESSOAL_RE =
+  /\b(falec\w*|nasc\w*|morr\w*|morte|viveu|viveram|complet\w*|tinha\s+\d+\s+anos?)\b/i;
+/** A frase fala da cerimônia: "o velório é em 2026" é o ano dela. */
+const CERIMONIA_RE = /vel[óo]ri|sepultament|enterro|cerim[ôo]nia/i;
+
 /**
- * Anos que o visitante deu para este turno, soltos e em dígitos.
+ * Como o visitante mencionou o ano `ano`, em todas as mensagens (atual e
+ * anteriores). Ele costuma contar a morte ("meu pai faleceu em 2026") num
+ * turno e dar o velório noutro: o ano dito assim é **contexto**, e contexto
+ * nenhum atesta a cerimônia. Por isso a decisão não pode ser por frase (`,`
+ * e " e " não separam frases) nem olhar só a mensagem atual. Cada ocorrência
+ * do ano cai numa classe (N1 do parecer, 26/dez/2026):
+ * - **contexto**: a cláusula (separada por `,` ou " e ") traz evento pessoal
+ *   ("faleceu em 2026", "tinha 85 anos e faleceu em 2026",
+ *   "faleceu dia vinte de dezembro de 2026");
+ * - **com a cerimônia**: a frase traz `DD/MM` ("dia 21/12, em 2026") ou nomeia
+ *   velório/sepultamento ("o velório é em 2026");
+ * - **solto**: sem data e sem cerimônia ("2026", "em 2026") — resposta curta.
  *
- * Um ano igual ao de nascimento/falecimento conta **só** quando ele não vem
- * junto daquela data pessoal na mesma frase — "faleceu em 2026; velório dia
- * 21/12" não atesta 2026 para o velório, mas "2026", "em 2026", "dia 21/12,
- * em 2026" e "o velório é em 2026" atestam. Por extenso nunca atesta.
+ * Dito junto da cerimônia, atesta — mesmo que o visitante tenha contado a
+ * morte com o ano antes. Solto ("2026", "em 2026") atesta só enquanto o ano
+ * nunca tiver aparecido como contexto: aí não dá para saber se ele responde
+ * sobre a cerimônia ou está repetindo o ano da morte.
  */
-function anosDadosPeloVisitante(mensagem: string, anosPessoais: ReadonlySet<string>): Set<string> {
-  const dados = new Set<string>();
-  const mensagemExtraiDatas = extraiDatas(mensagem);
-  // Frases separadas por ; . ! ? e nova linha (a vírgula fica dentro da frase).
-  for (const frase of mensagem.split(/[;.!?\n]/)) {
-    // Datas COMPLETAS (DD/MM/AAAA) desta frase: são as que podem ser uma data
-    // pessoal citada ("faleceu em 20/12/2026"). "21/12" sozinho não é.
-    const datasDaFrase = extraiDatas(frase);
-    const anosDeDatasCompletas = new Set(
-      datasDaFrase.map((d) => d.ano).filter((a): a is string => a !== undefined),
-    );
-    const semDatas = frase.replace(DATA_RE, ' ');
-    for (const m of semDatas.matchAll(ANO_SOLTO_RE)) {
-      const ano = m[0];
-      if (anosPessoais.has(ano)) {
-        // Ano igual ao de uma data pessoal só atesta quando a MESMA frase traz
-        // uma data de calendário (a da cerimônia: "dia 21/12, em 2026") que NÃO
-        // seja uma data completa com esse ano ("faleceu em 20/12/2026").
-        // "faleceu em 2026; velório dia 21/12" tem o ano numa frase e a data
-        // em outra: não atesta. Resposta curta "2026" atesta (caso A1).
-        const fraseComAnoPessoalCompleto = anosDeDatasCompletas.has(ano);
-        if (fraseComAnoPessoalCompleto) continue;
-        // Frase com o ano pessoal solto e SEM data nenhuma: é contexto
-        // ("faleceu em 2026") ou resposta curta ("2026"). Só é resposta curta
-        // quando a mensagem inteira não tem a data da cerimônia em outra frase.
-        if (datasDaFrase.length === 0 && mensagemExtraiDatas.length > 0) continue;
+function classificacaoDoAno(
+  mensagens: readonly string[],
+  ano: string,
+): { contexto: boolean; comCerimonia: boolean; solto: boolean } {
+  const classe = { contexto: false, comCerimonia: false, solto: false };
+  for (const mensagem of mensagens) {
+    for (const frase of mensagem.split(/[;.!?\n]/)) {
+      const semDatas = frase.replace(DATA_RE, ' ');
+      for (const m of semDatas.matchAll(ANO_SOLTO_RE)) {
+        if (m[0] !== ano) continue;
+        const antes = semDatas.slice(0, m.index);
+        const clausula = antes.split(/,|\s+e\s+/).pop() ?? '';
+        if (EVENTO_PESSOAL_RE.test(clausula)) {
+          classe.contexto = true;
+        } else if (extraiDatas(frase).length > 0 || CERIMONIA_RE.test(frase)) {
+          classe.comCerimonia = true;
+        } else {
+          classe.solto = true;
+        }
       }
-      dados.add(ano);
     }
   }
-  return dados;
+  return classe;
 }
 
 /**
@@ -147,13 +156,17 @@ export function evidenciaDeMensagens(mensagens: readonly string[], estado: Estad
 
 /** Ano `a` foi dado pelo visitante para a data `dia/mes`? */
 function anoAtestado(evidencia: EvidenciaAno, dia: string, mes: string, ano: string): boolean {
+  // Data completa escrita pelo visitante: é a prova direta.
   for (const mensagem of evidencia.mensagens) {
     if (extraiDatas(mensagem).some((x) => x.dia === dia && x.mes === mes && x.ano === ano)) return true;
   }
-  for (const mensagem of evidencia.mensagens) {
-    if (anosDadosPeloVisitante(mensagem, evidencia.anosPessoais).has(ano)) return true;
-  }
-  return false;
+  const classe = classificacaoDoAno(evidencia.mensagens, ano);
+  // Dito junto da cerimônia ("dia 21/12, em 2026", "o velório é em 2026"),
+  // atesta — mesmo que o visitante tenha contado a morte com o ano antes.
+  // Solto ("2026", "em 2026"), só enquanto o ano nunca apareceu como contexto
+  // de evento pessoal ("faleceu em 2026"): aí não dá para saber de qual dos dois
+  // ele está falando, e o ano da morte não atesta a cerimônia.
+  return classe.comCerimonia || (classe.solto && !classe.contexto);
 }
 
 /**

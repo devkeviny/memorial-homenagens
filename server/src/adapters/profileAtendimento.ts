@@ -1,6 +1,6 @@
 import type { AtendimentoContext, AtendimentoPort } from '../services/atendimentoService.js';
 import type { CardData } from '../types.js';
-import { DATAS_CERIMONIA_INSTRUCAO } from '../services/chatDates.js';
+import { DATAS_CERIMONIA_INSTRUCAO, extraiDatas } from '../services/chatDates.js';
 
 /**
  * Adapter real de atendimento (F3/T3.3): chama o gateway Hermes multiplex
@@ -77,19 +77,42 @@ function hasProgress(progress: Partial<CardData> | undefined): boolean {
  *   para conduzir a coleta, e ela já está no histórico do gateway;
  * - nos campos de texto, `]`/`[` (fechariam/abririam o bloco), quebras de
  *   linha e caracteres de controle são removidos, e o valor é cortado em 120
- *   caracteres. O local do velório continua indo — tirá-lo faria o modelo
- *   remontar o campo sem ele.
+ *   caracteres — sem descartar a data de cerimônia, que vai para o fim do
+ *   campo cortado (N2). O local do velório continua indo — tirá-lo faria o
+ *   modelo remontar o campo sem ele.
  */
 const CAMPOS_LIVRES = ['mensagem'] as const;
 const TEXTO_MAX = 120;
 
-function sanitiza(valor: string): string {
+function limpaTexto(valor: string): string {
   return valor
     .replace(/\s+/g, ' ')
     .replace(/[[\]{}]/g, '')
     .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '')
-    .trim()
-    .slice(0, TEXTO_MAX);
+    .trim();
+}
+
+/**
+ * Datas de cerimônia do campo (DD/MM ou DD/MM/AAAA), na ordem em que aparecem.
+ * Usa a mesma regra de "o que é data" do guard (frações e quantidades ficam
+ * de fora), para o prompt e o banco não divergirem sobre o que é uma data.
+ */
+function datasDoCampo(valor: string): string[] {
+  return extraiDatas(valor).map((d) => `${d.dia}/${d.mes}${d.ano ? `/${d.ano}` : ''}`);
+}
+
+function sanitiza(valor: string): string {
+  const limpo = limpaTexto(valor);
+  if (limpo.length <= TEXTO_MAX) return limpo;
+  // N2 do parecer (26/dez/2026): o corte não pode descartar a data que o
+  // visitante deu — com local longo, ela ia no fim do campo e sumia do prompt;
+  // o modelo devolvia o que viu e o banco perdia a data. A data é reaposta ao
+  // fim do campo cortado, dentro do mesmo teto.
+  const datas = datasDoCampo(limpo);
+  if (datas.length === 0) return limpo.slice(0, TEXTO_MAX);
+  const sufixo = `, ${datas.join(', ')}`;
+  const corte = limpo.slice(0, TEXTO_MAX - sufixo.length).trimEnd();
+  return `${corte}${sufixo}`;
 }
 
 export function estadoParaGateway(progress: Partial<CardData>): Record<string, unknown> {
