@@ -213,10 +213,17 @@ do Memorial de Homenagens…") a separação é menor, mas na mesma direção: *
 
 Em todas elas o `dist_cos` do espectro médio fica em **7e-07 a 5e-05** — no
 espectro médio os três áudios são quase indistinguíveis; a diferença só aparece
-frame a frame, e se concentra na palavra (na abertura nº 1, os quadros de maior
-divergência H×O caem em **2,62–3,02 s**, onde está "Homenagens"). Na frase curta
-o `dist_cos` de H×O (5e-06) fica até abaixo do de H×R (1e-05): sozinho, esse
-número não separa nada — é a contraprova, não a régua.
+frame a frame. Ela **começa na palavra e se propaga pela fala seguinte**, não se
+concentra na palavra. Na abertura nº 1, "Homenagens" fica em **~0,7–1,9 s** (fim
+da primeira frase falada, 0,12–1,86 s); dali em diante a divergência H×O toma
+**15,7%** em 0–1,9 s e **77,9%** em **2,68–10,5 s** — o texto seguinte ("Estou aqui
+para caminhar… Postagens do site."), depois de uma pausa real em 2,02–2,66 s. Os
+quadros de maior divergência (2,62–3,02 s) ficam nessa fronteira: é onde a
+pronúncia desalinhou e a forma com H recomeça a frase seguinte com outro
+ritmo/timbre, não onde a palavra está. Depois de 10,5 s a divergência some (H×O =
+0,000 de 10,64 a 17,52 s). Na frase curta o `dist_cos` de H×O (5e-06) fica até
+abaixo do de H×R (1e-05): sozinho, esse número não separa nada — é a
+contraprova, não a régua.
 
 Por isso **não** se normaliza o H mudo em geral (seria trocar o som de palavras
 que já saem certas) e a troca pontual de `homenagens → omenagens` na fala
