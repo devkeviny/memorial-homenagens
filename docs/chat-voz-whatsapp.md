@@ -155,6 +155,10 @@ O sinal de correção vem do agente, que é quem leu a mensagem — campo opcion
 - O campo bloqueado continua no `state` da resposta com o valor antigo, para o
   visitante ver o que segue válido.
 - A correção feita pelo card (`PATCH /sessions/:id/data`) **não passa** por aqui.
+- **Data de velório/sepultamento (PR #19)**: quando o visitante dá o ano que
+  faltava para uma data já gravada ("o velório é dia 21/12/2026" sobre
+  "…, 21/12"), o guard de datas confere o ano e o campo entra como corrigido
+  pelo visitante — não precisa de `correct` do agente (T3.3).
 
 ## Abertura e ação da imagem (E2)
 
