@@ -201,6 +201,27 @@ test('N2: o corte do campo enviado ao gateway não descarta a data da cerimônia
   assert.equal(String(out.velorio).length <= 120, true);
 });
 
+test('N2-D: a data que já está visível no corte não é reaplicada (nada de data duplicada)', () => {
+  // Data dentro dos primeiros 120 e texto longo depois (N2-D do parecer r3):
+  // a data já sobrevive ao corte, então reaplicá-la no fim a duplicava.
+  const inicio = '21/12 na Igreja Nossa Senhora Aparecida, ' + 'x'.repeat(200);
+  const out = estadoParaGateway({ velorio: inicio });
+  const campo = String(out.velorio);
+  assert.equal(campo.split('21/12').length - 1, 1, `data repetida no campo: ${campo}`);
+  assert.equal(campo.startsWith('21/12 na Igreja Nossa Senhora Aparecida'), true);
+  assert.equal(campo.length <= 120, true);
+  // Data no meio, já dentro do corte: também não duplica.
+  const meio = 'Igreja de São Francisco, ' + 'y'.repeat(80) + ', dia 21/12, ' + 'z'.repeat(120);
+  const campoMeio = String(estadoParaGateway({ velorio: meio }).velorio);
+  assert.equal(campoMeio.split('21/12').length - 1, 1, `data repetida no campo: ${campoMeio}`);
+  assert.equal(campoMeio.includes('zzz'), false);
+  // Data rachada pelo corte (21/1 + 2) continua sendo recolocada uma vez só.
+  const rachada = 'Igreja Nossa Senhora Aparecida do Bairro, ' + 'w'.repeat(60) + ', dia 21/12';
+  const campoRachada = String(estadoParaGateway({ velorio: rachada }).velorio);
+  assert.equal(campoRachada.split('21/12').length - 1, 1, `data rachada: ${campoRachada}`);
+  assert.equal(campoRachada.endsWith('21/12'), true);
+});
+
 test('N1: o ano do falecimento dito como contexto NÃO atesta o velório — nem em turno anterior, nem com vírgula/"e"', () => {
   const novo = { ...FALE, velorio: 'Igreja, 21/12/2026' };
   // Fluxo mais comum do produto: o visitante conta a morte num turno ("meu pai

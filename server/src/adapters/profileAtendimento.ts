@@ -110,9 +110,20 @@ function sanitiza(valor: string): string {
   // fim do campo cortado, dentro do mesmo teto.
   const datas = datasDoCampo(limpo);
   if (datas.length === 0) return limpo.slice(0, TEXTO_MAX);
-  const sufixo = `, ${datas.join(', ')}`;
-  const corte = limpo.slice(0, TEXTO_MAX - sufixo.length).trimEnd();
-  return `${corte}${sufixo}`;
+  // N2-D (parecer r3, 26/dez/2026): só se reaplica a data que o corte deixou
+  // de mostrar. A que já está visível no corpo cortado não vai de novo — a
+  // reaplicação cega duplicava o campo ("21/12 ..., 21/12"). Reaplicar encurta
+  // o corpo (o sufixo ocupa o mesmo teto), então uma data recém-escondida
+  // também entra: o laço só solta do sufixo o que continua visível, e o
+  // conjunto só diminui — sempre termina.
+  let faltando = [...datas];
+  for (;;) {
+    const sufixo = faltando.length > 0 ? `, ${faltando.join(', ')}` : '';
+    const corte = limpo.slice(0, TEXTO_MAX - sufixo.length).trimEnd();
+    const visiveis = faltando.filter((data) => corte.includes(data));
+    if (visiveis.length === 0) return `${corte}${sufixo}`;
+    faltando = faltando.filter((data) => !visiveis.includes(data));
+  }
 }
 
 export function estadoParaGateway(progress: Partial<CardData>): Record<string, unknown> {
