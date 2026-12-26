@@ -4,6 +4,7 @@ import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { AtendimentoService } from '../src/services/atendimentoService.js';
 import { estadoParaGateway } from '../src/adapters/profileAtendimento.js';
 import {
+  camposComAnoDoVisitante,
   dataCerimoniaFiel,
   estadoComDatasFieis,
   extraiDatas,
@@ -271,6 +272,43 @@ test('N1 (resposta curta): "2026" só atesta se ninguém citou o ano como contex
   // junto da cerimônia — não como resposta curta.
   assert.equal(estadoComDatasFieis(FALE, novo, 'o velório é em 2026', ['meu pai faleceu em 2026', 'velório na Igreja dia 21/12']).velorio, 'Igreja, 21/12/2026');
   assert.equal(estadoComDatasFieis(FALE, novo, 'dia 21/12, em 2026', ['meu pai faleceu em 2026']).velorio, 'Igreja, 21/12/2026');
+});
+
+test('T3.3 (composição #17/#20): ano que o visitante dá num turno posterior entra no campo já preenchido', async (t) => {
+  const store = new SqliteSessionStore(':memory:');
+  t.after(() => store.close());
+  const { session, session_token } = store.createSession();
+  const session_id = session.session_id;
+  // Turno 1: o modelo remonta a data COM o ano do falecimento; o guard de datas
+  // tira (o visitante não deu). Turno 2: o visitante dá o ano — o campo já
+  // preenchido precisa mudar; a guarda de progresso da #17/#20 só deixaria com
+  // `correct`, mas aqui o pedido é do visitante (o guard de datas confere).
+  const turnos = [
+    'Velório na Igreja Nossa Senhora Aparecida, dia 21/12',
+    'o velório é dia 21/12/2026',
+  ];
+  let i = 0;
+  const servico = new AtendimentoService(store, {
+    respond: async () => ({ reply: 'Anotei.', state: { velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' } }),
+  });
+  const r1 = await servico.chat(session_id, session_token, turnos[i++]!);
+  assert.equal(r1.state?.velorio, 'Igreja Nossa Senhora Aparecida, 21/12');
+  const r2 = await servico.chat(session_id, session_token, turnos[i++]!);
+  assert.equal(r2.state?.velorio, 'Igreja Nossa Senhora Aparecida, 21/12/2026');
+  assert.equal(store.getChatProgress(session_id, session_token).velorio, 'Igreja Nossa Senhora Aparecida, 21/12/2026');
+});
+
+test('camposComAnoDoVisitante: só o ano atestado, no mesmo texto, conta como correção do visitante', () => {
+  const antigo = { velorio: 'Igreja Nossa Senhora Aparecida, 21/12' };
+  const novo = { velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' };
+  assert.deepEqual(camposComAnoDoVisitante(antigo, novo, 'o velório é dia 21/12/2026'), ['velorio']);
+  // Sem o ano dado pelo visitante, não é correção: a guarda mantém o valor antigo.
+  assert.deepEqual(camposComAnoDoVisitante(antigo, novo, 'meu pai faleceu em 2026; velório na Igreja dia 21/12'), []);
+  // Texto diferente (mudou o local) não passa pela regra do ano.
+  assert.deepEqual(
+    camposComAnoDoVisitante(antigo, { velorio: 'Capela Central, 21/12/2026' }, 'o velório é dia 21/12/2026'),
+    [],
+  );
 });
 
 test('C: regex de data valida dia e mês e não casa frações/quantidades', () => {

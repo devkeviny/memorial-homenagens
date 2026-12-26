@@ -199,6 +199,42 @@ export function dataCerimoniaFiel(
   });
 }
 
+/** Texto com o ano das datas removido — para comparar só a parte sem ano. */
+function semAnoDasDatas(texto: string): string {
+  return texto.replace(DATA_RE, (todo, dia: string, mes: string, ano?: string) => (ano === undefined ? todo : `${dia}/${mes}`));
+}
+
+/**
+ * Campos de cerimônia em que o modelo só ACRESCENTOU o ano que o visitante deu
+ * num turno posterior (T3.3: "…, 21/12" → "…, 21/12/2026" com o visitante
+ * dizendo "o velório é dia 21/12/2026").
+ *
+ * A guarda de progresso da #17/#20 mantém campo já preenchido sem `correct`;
+ * aqui o pedido é do visitante e o guard de datas confere o ano — o campo
+ * conta como corrigido por ele (entra no `correct` da guarda). A regra é
+ * estreita: só o ano pode ter mudado (o texto sem ano tem de ser o mesmo do
+ * valor gravado) e o ano tem de ser atestado pelo que o visitante escreveu.
+ */
+export function camposComAnoDoVisitante(
+  anterior: Estado,
+  proposto: Estado,
+  mensagem: string,
+  historicoVisitante: readonly string[] = [],
+): CerimoniaField[] {
+  const ignorar = anosDasDatasPessoais({ ...anterior, ...proposto });
+  const out: CerimoniaField[] = [];
+  for (const campo of CERIMONIA_FIELDS) {
+    const antigo = anterior[campo];
+    const novo = proposto[campo];
+    if (typeof antigo !== 'string' || typeof novo !== 'string') continue;
+    if (antigo.trim() === novo.trim()) continue;
+    if (semAnoDasDatas(novo).trim() !== antigo.trim()) continue;
+    if (dataCerimoniaFiel(undefined, novo, mensagem, ignorar, historicoVisitante) !== novo) continue;
+    out.push(campo);
+  }
+  return out;
+}
+
 /** Aplica a fidelidade aos campos de cerimônia, devolvendo só esses campos. */
 export function estadoComDatasFieis(
   anterior: Estado,

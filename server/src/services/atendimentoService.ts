@@ -8,7 +8,7 @@ import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
 import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
-import { estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
+import { camposComAnoDoVisitante, estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
@@ -258,7 +258,18 @@ export class AtendimentoService {
         const guard = applyStateWithGuard(
           previous,
           stateWithoutMusic as Record<string, unknown>,
-          parseCorrectField(obj.correct),
+          [
+            ...parseCorrectField(obj.correct),
+            // T3.3 datas: o visitante que dá o ano depois ("o velório é dia
+            // 21/12/2026" sobre "…, 21/12") está completando a data — o campo
+            // entra como corrigido por ele (o guard de datas confere o ano).
+            ...camposComAnoDoVisitante(
+              previous,
+              stateWithoutMusic as Partial<CardData>,
+              message,
+              historicoVisitante,
+            ),
+          ],
         );
         progress = guard.progress;
         if (guard.kept.length > 0 || guard.corrected.length > 0) {
