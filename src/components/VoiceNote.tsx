@@ -148,8 +148,11 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
         aria-label={tocando ? 'Pausar a nota de voz' : 'Ouvir a nota de voz'}
         aria-pressed={tocando}
         disabled={carregando}
-        className={`w-11 h-11 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} bg-surface-elevated disabled:opacity-60 ${CHAT_PALETTE.foco}`}
+        data-voice-play
+        className={`relative w-11 h-11 -ml-1 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} ${CHAT_PALETTE.foco}`}
       >
+        {/* Alvo de toque de 44 px; o círculo desenhado segue com 40 px (desenho da bolha inalterado). */}
+        <span aria-hidden="true" className="absolute inset-[2px] rounded-full bg-surface-elevated -z-10" />
         {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
       </button>
       <div className="flex flex-col gap-1 min-w-0 flex-1">

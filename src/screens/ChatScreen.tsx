@@ -929,9 +929,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} px-1`}
+              data-failed={message.failed ? 'true' : undefined}
               data-message-id={message.id}
             >
-              <div className={`relative max-w-[85%] sm:max-w-[75%] px-3 py-2 ${isUser ? BUBBLE_USER : BUBBLE_ASSISTANT} ${message.failed ? 'opacity-70' : ''}`}>
+              <div className={`relative max-w-[85%] sm:max-w-[75%] px-3 py-2 ${isUser ? BUBBLE_USER : BUBBLE_ASSISTANT}`}>
                 <div className="text-[15px] leading-[1.38] whitespace-pre-wrap break-words">
                   {parseBold(message.text).map((segment, part) => (
                     segment.bold

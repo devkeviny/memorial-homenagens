@@ -111,3 +111,37 @@ test('audioDuration e computeWaveform continuam existindo como wrappers de analy
     globalThis.window = original;
   }
 });
+
+test('A1 do parecer do PR #16: "Tentar novamente" ≥ 4,5:1 como a pessoa vê, no dark e no light', () => {
+  const chat = readFileSync(new URL('../screens/ChatScreen.tsx', import.meta.url), 'utf8');
+  const css = read('../index.css');
+  const lum = ([r, g, b]) => {
+    const f = v => { const n = v / 255; return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const contraste = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+  const tokens = bloco => Object.fromEntries([...bloco.matchAll(/(--[a-z-]+)\s*:\s*(#[0-9A-Fa-f]{6})\s*;/g)].map(m => [m[1], m[2]]));
+  const blocoDark = css.slice(css.indexOf(':root {'), css.indexOf('html.light'));
+  const blocoLight = css.slice(css.indexOf('html.light'), css.indexOf('}\n}', css.indexOf('html.light')) + 2);
+  const dark = tokens(blocoDark);
+  const light = { ...dark, ...tokens(blocoLight) };
+
+  // O balão que falhou NÃO pode ser esmaecido: com opacity-70 o link caía para
+  // 5,33:1 (dark) e 4,26:1 (light) — abaixo de 4,5:1 no tema claro.
+  assert.equal(/message\.failed \? 'opacity-70'/.test(chat), false, 'balão com falha não aplica opacity-70');
+  const linhaDoBalao = chat.split('\n').find(l => l.includes('BUBBLE_USER : BUBBLE_ASSISTANT}')) ?? '';
+  assert.equal(/opacity-\d/.test(linhaDoBalao), false, 'o balão em si não tem classe de opacidade');
+
+  // A cor declarada é a do texto da própria bolha (invertida em relação ao site).
+  assert.match(CHAT_PALETTE.erroNaBolha, /text-\[var\(--btn-action-text\)\]/);
+  assert.match(CHAT_PALETTE.visitante, /bg-\[var\(--btn-action-bg\)\]/);
+
+  for (const [tema, vars] of [['dark', dark], ['light', light]]) {
+    const texto = hex(vars['--btn-action-text']);
+    const fundo = hex(vars['--btn-action-bg']);
+    const cr = contraste(texto, fundo);
+    assert.ok(cr >= 4.5, `${tema}: contraste de "Tentar novamente" = ${cr.toFixed(2)}:1 (< 4,5:1)`);
+  }
+});
+
+const hex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));

@@ -68,8 +68,9 @@ fonte `font-sans` (Plus Jakarta Sans). Tudo nomeado em `src/lib/chatShell.ts`
 
 - **Nota de voz** (`src/components/VoiceNote.tsx`): bolha própria, depois do
   texto. Waveform de 36 barras tirada da **amplitude real** do áudio
-  (`computeWaveform`, via `AudioContext.decodeAudioData`, até 4096 amostras — não
-  trava com áudio longo); duração real antes de tocar; progresso pinta a
+  (`analyzeAudio`, via `AudioContext.decodeAudioData`, até 4096 amostras — não
+  trava com áudio longo; uma única decodificação serve para a waveform e para a
+  duração); duração real antes de tocar; progresso pinta a
   waveform; seek por leitor de tela. Enquanto gera: "gravando áudio…". Se a fala
   falhar (`unavailable`), a bolha some e **o texto fica**.
 - **"digitando…"** só enquanto o agente responde. Ordem: digitando → texto →
@@ -77,7 +78,13 @@ fonte `font-sans` (Plus Jakarta Sans). Tudo nomeado em `src/lib/chatShell.ts`
 - **Aviso do sistema** (`SystemNotice`): centrado, texto inteiro, sem animação
   letra a letra (o `BlurText` saiu do chat).
 - **Falha de envio**: a bolha do visitante fica, com "Tentar novamente" que
-  reenvia a mesma mensagem.
+  reenvia a mesma mensagem. O balão **não** é esmaecido (A1 do parecer do PR
+  #16): a bolha do visitante é branca/grafite, invertida em relação ao site, e a
+  70% de opacidade o link ficava em 5,33:1 (dark) e 4,26:1 (light). A falha é
+  marcada pelo ícone `!` + link sublinhado na cor de texto da própria bolha
+  (`CHAT_PALETTE.erroNaBolha` = `--btn-action-text`): 19,9:1 / 17,72:1.
+  O botão "Ouvir" da nota de voz tem alvo de toque de 44×44 px (B3), com o
+  círculo desenhado de 40 px — a bolha não muda de tamanho.
 - **Microfone**: o do ditado do navegador (só transcreve para o campo) ficou
   **escondido** até o PR do áudio do visitante.
 
