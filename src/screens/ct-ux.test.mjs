@@ -163,7 +163,7 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   // nota de voz: componente próprio, waveform REAL do áudio (não barras fixas), reduced-motion
   const voice = await read('components/VoiceNote.tsx');
   assert.ok(chat.includes('<VoiceNote'), 'a fala do agente é uma nota de voz em bolha própria');
-  assert.ok(voice.includes('computeWaveform('), 'waveform tirada da amplitude real do áudio');
+  assert.ok(voice.includes('analyzeAudio('), 'waveform e duração tiradas da amplitude real do áudio, numa única decodificação');
   assert.ok(voice.includes('data-waveform-source='), 'expõe se a waveform veio do áudio');
   assert.ok(voice.includes('useReducedMotion()'), 'reduzir movimento é respeitado');
   assert.ok(chat.includes('useReducedMotion()'), 'reduzir movimento respeitado na tela');
@@ -173,6 +173,24 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   assert.equal(/<BlurText|import BlurText/.test(chat), false, 'sem BlurText renderizado no chat (letras soltas)');
   // falha de envio: bolha fica com "Tentar novamente"
   assert.ok(chat.includes('data-retry') && chat.includes('retryMessage('), 'estado de erro com reenvio');
+  // A1 (parecer do PR #16): o link fica DENTRO da bolha do visitante, cujo fundo é
+  // `--btn-action-bg` (invertido em relação ao site). Vermelho de `erro` dava
+  // 2,89:1 (dark) e 2,76:1 (light). Aqui vale a cor do texto da própria bolha.
+  const shellPaleta = await read('lib/chatShell.ts');
+  const erroNaBolha = /erroNaBolha: '([^']+)'/.exec(shellPaleta)?.[1] ?? '';
+  assert.ok(chat.includes('CHAT_PALETTE.erroNaBolha'), 'link "Tentar novamente" usa a cor do texto da bolha');
+  assert.ok(erroNaBolha.includes('text-[var(--btn-action-text)]'), 'cor = --btn-action-text (19,9 / 17,72 medidos)');
+  assert.ok(erroNaBolha.includes('underline'), 'lê como link');
+  assert.equal(/red-\d/.test(erroNaBolha), false, 'nenhum vermelho dentro da bolha');
+  const trechoRetry = chat.slice(chat.indexOf('data-retry') - 220, chat.indexOf('data-retry'));
+  assert.equal(trechoRetry.includes('CHAT_PALETTE.erro}'), false, 'o link não usa mais CHAT_PALETTE.erro (vermelho)');
+  // B3 (parecer do PR #16): alvo de toque do "Ouvir" >= 44x44.
+  assert.match(voice, /className=\{`w-11 h-11 /, 'botão "Ouvir" com alvo de 44x44 (w-11 h-11)');
+  assert.equal(/w-10 h-10/.test(voice), false, 'alvo de 40x40 saiu');
+  // B2 (parecer do PR #16): variável morta removida.
+  assert.equal(chat.includes('vozPendente'), false, 'vozPendente (calculada e nunca usada) removida');
+  // B1 (parecer do PR #16): uma única decodificação por nota.
+  assert.equal(/audioDuration\(|computeWaveform\(/.test(voice), false, 'VoiceNote não decodifica o áudio duas vezes');
   // paleta: nenhum hexadecimal do WhatsApp sobrou no chat
   for (const hex of ['#0b141a', '#202c33', '#005c4b', '#d9fdd3', '#efeae2', '#00a884', '#075e54']) {
     assert.equal(chat.includes(hex), false, `cor do WhatsApp (${hex}) saiu do chat`);

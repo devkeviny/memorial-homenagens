@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Play, Pause, Mic } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { CHAT_PALETTE, VOICE_NOTE, computeWaveform, audioDuration } from '../lib/chatShell';
+import { CHAT_PALETTE, VOICE_NOTE, analyzeAudio } from '../lib/chatShell';
 import { CHAT_RECORDING_LABEL, formatAudioSeconds } from '../lib/whatsappChat';
 
 /**
@@ -59,14 +59,14 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
         if (cancelado) return;
         bytesCache.current = bytes;
         const buffer = await bytes.arrayBuffer();
-        const barras = await computeWaveform(buffer, VOICE_NOTE.barras);
-        if (!cancelado && barras) setWaveform(barras);
+        // UMA decodificação para amplitude e duração (B1 do parecer do PR #16).
+        const analise = await analyzeAudio(buffer, VOICE_NOTE.barras);
+        if (cancelado) return;
+        if (analise.amplitude) setWaveform(analise.amplitude);
         // duração real sem precisar tocar (a nota nasce com o tempo certo)
-        if (!cancelado && duracao === null) {
-          try {
-            const s = await audioDuration(buffer);
-            if (s !== null && Number.isFinite(s) && s > 0) { setDuracao(s); onDuration?.(s); }
-          } catch { /* fica "Ouvir" até o player carregar */ }
+        if (duracao === null && analise.duracao !== null) {
+          setDuracao(analise.duracao);
+          onDuration?.(analise.duracao);
         }
       } catch {
         /* a nota continua tocando sem waveform; nada de erro para o visitante */
@@ -148,7 +148,7 @@ export function VoiceNote({ state, fetchBytes, playingId, onPlayingChange, onDur
         aria-label={tocando ? 'Pausar a nota de voz' : 'Ouvir a nota de voz'}
         aria-pressed={tocando}
         disabled={carregando}
-        className={`w-10 h-10 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} bg-surface-elevated disabled:opacity-60 ${CHAT_PALETTE.foco}`}
+        className={`w-11 h-11 flex items-center justify-center rounded-full shrink-0 ${CHAT_PALETTE.acento} bg-surface-elevated disabled:opacity-60 ${CHAT_PALETTE.foco}`}
       >
         {tocando ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
       </button>

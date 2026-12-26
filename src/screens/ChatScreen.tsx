@@ -896,8 +896,6 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const approvedList = voices ? approvedVoices(voices.voices) : [];
   const dictating = dictation.phase === 'listening' || dictation.phase === 'requesting';
-  /** Há fala do agente ainda sendo gerada: a nota de voz mostra "gravando áudio…". */
-  const vozPendente = messages.some(m => m.audio?.status === 'pending');
   const confirmBlocked = busy || version === null || !card || !canConfirmVoice(voiceMode);
 
   return (
@@ -948,7 +946,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                     <button
                       type="button"
                       onClick={() => retryMessage(message)}
-                      className={`text-[12px] font-semibold underline underline-offset-2 ${CHAT_PALETTE.erro}`}
+                      className={`text-[12px] ${CHAT_PALETTE.erroNaBolha}`}
                       data-retry
                     >
                       <AlertCircle className="w-3.5 h-3.5" /> Tentar novamente

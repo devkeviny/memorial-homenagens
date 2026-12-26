@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { reduceAmplitude, amplitudeFromAudioBuffer, CHAT_PALETTE, VOICE_NOTE } from './chatShell.ts';
+import { reduceAmplitude, amplitudeFromAudioBuffer, analyzeAudio, audioDuration, computeWaveform, CHAT_PALETTE, VOICE_NOTE } from './chatShell.ts';
 
 /**
  * Casca do chat (26/dez/2026, prints do Kevinny): paleta do site e nota de voz
@@ -54,4 +54,60 @@ test('amplitudeFromAudioBuffer: pico por janela do canal 0, limitado a 4096 amos
   const perto = (a, b) => Math.abs(a - b) < 1e-6;
   assert.ok(perto(amp[0], 0.5), `1ª janela ~0.5 (veio ${amp[0]})`);
   assert.ok(perto(amp[amp.length - 1], 0.1), `última janela ~0.1 (veio ${amp[amp.length - 1]})`);
+});
+
+test('analyzeAudio decodifica o áudio UMA vez e devolve amplitude e duração (B1 do parecer do PR #16)', async () => {
+  // AudioContext falso: conta as decodificações — tem de ser exatamente 1.
+  let decodificacoes = 0;
+  let fechado = 0;
+  class AudioContextFalso {
+    async decodeAudioData() {
+      decodificacoes += 1;
+      const tamanho = 1600;
+      return {
+        duration: 0.1, // 1600 amostras a 16 kHz
+        getChannelData: () => { const c = new Float32Array(tamanho); c.fill(0.25); return c; },
+      };
+    }
+    async close() { fechado += 1; }
+  }
+  const original = globalThis.window;
+  globalThis.window = { AudioContext: AudioContextFalso };
+  try {
+    const r = await analyzeAudio(new ArrayBuffer(8), 18);
+    assert.equal(decodificacoes, 1, 'uma única decodificação por nota');
+    assert.equal(fechado, 1, 'contexto fechado (sem vazamento)');
+    assert.equal(r.duracao, 0.1);
+    assert.equal(r.amplitude.length, 18);
+    assert.ok(r.amplitude.every((v) => v === 1), 'pico normalizado para 1 (áudio constante)');
+  } finally {
+    globalThis.window = original;
+  }
+  // Sem AudioContext: nada quebra, devolve null nos dois.
+  globalThis.window = {};
+  try {
+    assert.deepEqual(await analyzeAudio(new ArrayBuffer(8), 18), { amplitude: null, duracao: null });
+  } finally {
+    globalThis.window = original;
+  }
+});
+
+test('audioDuration e computeWaveform continuam existindo como wrappers de analyzeAudio', async () => {
+  let decodificacoes = 0;
+  class AudioContextFalso {
+    async decodeAudioData() {
+      decodificacoes += 1;
+      return { duration: 2, getChannelData: () => new Float32Array(800).fill(0.5) };
+    }
+    async close() {}
+  }
+  const original = globalThis.window;
+  globalThis.window = { AudioContext: AudioContextFalso };
+  try {
+    assert.equal(await audioDuration(new ArrayBuffer(8)), 2);
+    assert.equal((await computeWaveform(new ArrayBuffer(8), 9)).length, 9);
+    assert.equal(decodificacoes, 2, 'cada wrapper decodifica uma vez (sem duplicar dentro de um)');
+  } finally {
+    globalThis.window = original;
+  }
 });

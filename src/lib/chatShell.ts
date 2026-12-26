@@ -21,6 +21,14 @@ export const CHAT_PALETTE = {
   aviso: 'bg-surface-elevated text-secondary border border-hairline',
   /** Erro de envio. */
   erro: 'text-red-700 dark:text-red-400',
+  /**
+   * Link "Tentar novamente" DENTRO da bolha do visitante (A1 do parecer do
+   * PR #16). A bolha usa `--btn-action-bg` — invertida em relação ao fundo
+   * do site — então o vermelho de `erro` fica em 2,89:1 (dark) e 2,76:1
+   * (light). Aqui vale a cor do texto da própria bolha (`--btn-action-text`,
+   * 19,9 / 17,72) com `underline` para ler como link.
+   */
+  erroNaBolha: 'text-[var(--btn-action-text)] underline underline-offset-2 font-semibold',
   /** Acento pontual (ícone, foco): vinho do site. */
   acento: 'text-accent-wine',
   /** Anel de foco (C2 do PR #14): cor de acento do site, com contraste nos dois temas. */
@@ -91,20 +99,32 @@ export function amplitudeFromAudioBuffer(buffer: AudioBuffer): Float32Array {
   return out;
 }
 
-/** Duração em segundos de um áudio decodificado; `null` se não decodificar. */
-export async function audioDuration(bytes: ArrayBuffer): Promise<number | null> {
+/**
+ * Decodifica o áudio UMA vez e devolve amplitude e duração juntas (B1 do
+ * parecer do PR #16: `computeWaveform` e `audioDuration` baixavam e
+ * decodificavam o mesmo arquivo duas vezes por nota). `null` nos dois campos
+ * quando o navegador não consegue decodificar — nada quebra.
+ */
+export async function analyzeAudio(bytes: ArrayBuffer, barras: number): Promise<{ amplitude: number[] | null; duracao: number | null }> {
   const Ctor = typeof window !== 'undefined' ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
-  if (!Ctor) return null;
+  if (!Ctor) return { amplitude: null, duracao: null };
   try {
     const ctx = new Ctor();
     try {
-      return (await ctx.decodeAudioData(bytes.slice(0))).duration;
+      const buffer = await ctx.decodeAudioData(bytes.slice(0));
+      const duracao = Number.isFinite(buffer.duration) && buffer.duration > 0 ? buffer.duration : null;
+      return { amplitude: reduceAmplitude(amplitudeFromAudioBuffer(buffer), barras), duracao };
     } finally {
       void ctx.close();
     }
   } catch {
-    return null;
+    return { amplitude: null, duracao: null };
   }
+}
+
+/** Duração em segundos de um áudio decodificado; `null` se não decodificar. */
+export async function audioDuration(bytes: ArrayBuffer): Promise<number | null> {
+  return (await analyzeAudio(bytes, 1)).duracao;
 }
 
 /**
@@ -113,17 +133,5 @@ export async function audioDuration(bytes: ArrayBuffer): Promise<number | null> 
  * AudioContext) — o balão cai nas barras fixas e nada quebra.
  */
 export async function computeWaveform(bytes: ArrayBuffer, barras: number): Promise<number[] | null> {
-  const Ctor = typeof window !== 'undefined' ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext : undefined;
-  if (!Ctor) return null;
-  try {
-    const ctx = new Ctor();
-    try {
-      const buffer = await ctx.decodeAudioData(bytes.slice(0));
-      return reduceAmplitude(amplitudeFromAudioBuffer(buffer), barras);
-    } finally {
-      void ctx.close();
-    }
-  } catch {
-    return null;
-  }
+  return (await analyzeAudio(bytes, barras)).amplitude;
 }
