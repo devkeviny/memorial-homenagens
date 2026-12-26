@@ -88,6 +88,37 @@ O contrato do agente ganhou dois campos **opcionais**:
 - Na abertura (`/chat/greeting`) valem os `choices` do agente quando válidos; sem
   eles, entram os atalhos fixos `CHAT_CHOICES`.
 
+### Guarda do progresso e `correct` (26/dez/2026)
+
+**Campo já preenchido não muda sozinho.** O `state` do envelope é aplicado sobre
+o progresso salvo com uma guarda: campo vazio recebe o valor do agente; campo
+já preenchido **só muda se o visitante pediu a correção nesse turno**. Sem isso,
+uma segunda tentativa do agente poderia trocar `cidade: Salvador` por `Rio de
+Janeiro` depois de o visitante já ter respondido (caso reproduzido pelo revisor
+no PR #17).
+
+O sinal de correção vem do agente, que é quem leu a mensagem — campo opcional
+**`correct`**, lista com os nomes dos campos corrigidos:
+
+```json
+{ "reply": "Corrigido: Rio de Janeiro.",
+  "state": { "cidade": "Rio de Janeiro" },
+  "correct": ["cidade"] }
+```
+
+- Sem `correct`, o valor antigo prevalece e o servidor registra
+  `atendimento.progress_guard` com a **contagem** de campos mantidos
+  (`fields`) e corrigidos (`corrected`) — nunca o valor nem a conversa.
+- Nome fora da lista fechada de campos é ignorado; `correct` malformado
+  (`"cidade"`, `42`, `[]`, `["inexistente"]`) **não derruba o turno**: o
+  `reply` do agente segue, a correção não entra e o valor antigo prevalece
+  (mesma regra de `choices`). A lista de chaves do envelope é **uma só**
+  (`ENVELOPE_KEYS` em `agentEnvelope.ts`), lida pela porta estrita do adapter
+  e pelo serviço — para as duas portas não voltarem a divergir.
+- O campo bloqueado continua no `state` da resposta com o valor antigo, para o
+  visitante ver o que segue válido.
+- A correção feita pelo card (`PATCH /sessions/:id/data`) **não passa** por aqui.
+
 ## Abertura e ação da imagem (E2)
 
 A abertura (`POST /api/memorial/chat/greeting`) agora é **do agente**: o

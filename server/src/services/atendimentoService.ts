@@ -5,12 +5,15 @@ import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatal
 import { CHAT_GREETING } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
-import { EnvelopeFormatError, failureKind } from './agentEnvelope.js';
+import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
+import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
 
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
   sessionId: string;
+  /** Abertura (agente fala primeiro) ou turno (visitante escreveu). Só para log. */
+  phase?: 'opening' | 'chat';
   /** Progresso já coletado e persistido (fonte da verdade do memorial-api). */
   progress?: Partial<CardData>;
   /** Recibo da confirmação ativa (Fase 4): habilita a ferramenta gerar_vinheta. */
@@ -68,17 +71,17 @@ export function openingKickoff(sessionId: string): string {
  * Acolhimento quando a resposta do agente não pôde ser lida nem com uma
  * repetição (25/dez/2026). Um visitante de luto nunca recebe "502 mudo": a
  * conversa segue, o progresso coletado fica intacto e ele é convidado a repetir.
+ * O texto serve para voz e para texto: não presume que o visitante falou
+ * ("ouvir"/"escrever") — ele pode ter digitado.
  */
 export const CHAT_RETRY_ASK =
-  'Desculpe, não consegui ouvir direito agora. Pode me escrever de novo, por favor? ' +
-  'Estou aqui com você.';
+  'Desculpe, tive uma dificuldade agora e não consegui bem o que você disse. ' +
+  'Pode me repetir, por favor? Estou aqui com você.';
 
 export interface AtendimentoServiceOptions {
   /** Log estruturado (nunca recebe conteúdo da conversa). */
   logger?: (entry: SafeLogEntry) => void;
 }
-
-const ENVELOPE_KEYS = ['reply', 'state', 'choices', 'example'];
 
 /** Valida o topo do envelope (chaves e `reply`); `state` é validado à parte. */
 function readEnvelope(raw: unknown): Record<string, unknown> {
@@ -149,7 +152,7 @@ export class AtendimentoService {
     let choices: AgentChoice[] | undefined;
     let example: string | undefined;
     const agent = await this.askAgent('opening', async () => {
-      const raw = await this.port.respond(openingKickoff(sessionId), { sessionId });
+      const raw = await this.port.respond(openingKickoff(sessionId), { sessionId, phase: 'opening' });
       const obj = readEnvelope(raw);
       return {
         reply: String(obj.reply).trim(),
@@ -196,6 +199,7 @@ export class AtendimentoService {
     const agent = await this.askAgent('chat', async () => {
       const raw = await this.port.respond(message, {
         sessionId,
+        phase: 'chat',
         progress: previous,
         receiptId: receiptActive,
         lastJob: lastJobRow
@@ -238,7 +242,24 @@ export class AtendimentoService {
         // derrubar o turno por isso perderia a conversa (lição da F3).
         const { musica: _ignoredMusica, ...stateWithoutMusic } = state as Record<string, unknown>;
         void _ignoredMusica;
-        progress = { ...previous, ...stateWithoutMusic } as Partial<CardData>;
+        // Guarda de progresso (parecer do PR #17, ajuste 1): campo já preenchido
+        // só muda se o agente sinalizou correção pedida pelo visitante
+        // (`correct`). Sem o sinal, o valor antigo prevalece e fica no log — só
+        // a contagem de campos, nunca o valor nem a conversa.
+        const guard = applyStateWithGuard(
+          previous,
+          stateWithoutMusic as Record<string, unknown>,
+          parseCorrectField(obj.correct),
+        );
+        progress = guard.progress;
+        if (guard.kept.length > 0 || guard.corrected.length > 0) {
+          this.logger({
+            event: 'atendimento.progress_guard',
+            phase: 'chat',
+            fields: guard.kept.length,
+            corrected: guard.corrected.length,
+          });
+        }
         // Normalização determinística da voz: o modelo pode devolver a
         // preferência em linguagem natural ("solene feminina"); o contrato
         // do card exige o valor canônico. Sinônimos inequívocos são mapeados;
