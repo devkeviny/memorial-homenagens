@@ -176,7 +176,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     parts.push(message);
     const messages = [{ role: 'user', content: parts.join('\n\n') }];
 
-    const { envelope, returnedSessionId, sessionRecreated } = await this.callGateway(messages, sessionId, hermesId);
+    const { envelope, returnedSessionId, sessionRecreated } = await this.callGateway(messages, sessionId, hermesId, context?.phase);
 
     if (sessionId) {
       if (needsContext) this.contextPending.delete(sessionId);
@@ -204,6 +204,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     messages: Array<{ role: string; content: string }>,
     sessionId: string | undefined,
     hermesId: string | undefined,
+    phase?: 'opening' | 'chat',
   ): Promise<{ envelope: unknown; returnedSessionId?: string; sessionRecreated: boolean }> {
     const url = `${this.baseUrl}/p/${encodeURIComponent(this.profile)}/v1/chat/completions`;
     const headers: Record<string, string> = {
@@ -263,7 +264,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
         } catch {
           throw new AtendimentoGatewayError('sem_json', attempt);
         }
-        return { envelope: this.parseEnvelope(payload, attempt), returnedSessionId, sessionRecreated };
+        return { envelope: this.parseEnvelope(payload, attempt, phase), returnedSessionId, sessionRecreated };
       } catch (error) {
         lastError = error instanceof AtendimentoGatewayError
           ? error
@@ -274,7 +275,9 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     throw lastError;
   }
 
-  private parseEnvelope(payload: unknown, attempt: number): unknown {
+  private parseEnvelope(payload: unknown, attempt: number, phase?: 'opening' | 'chat'): unknown {
+    // `phase` (26/dez/2026): o service diz se é abertura ou turno — permite medir
+    // "quantas aberturas foram recuperadas" sem olhar o conteúdo.
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new AtendimentoGatewayError('sem_json');
     }
@@ -295,19 +298,19 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     // duplicado não derrubam mais o turno — fica o último objeto do contrato.
     const extracted = extractAgentEnvelope(content);
     if (!extracted) {
-      this.logger({ event: 'atendimento.envelope', format: 'sem_json', attempt, recovered: false });
+      this.logger({ event: 'atendimento.envelope', phase: phase ?? 'chat', format: 'sem_json', attempt, recovered: false });
       throw new AtendimentoGatewayError('sem_json', attempt);
     }
     // Objeto legível mas fora do contrato (sem `reply`, campo extra) NÃO é
     // aceito. A validação fina de `state` (tipos, card) é do AtendimentoService.
     if (extracted.format === 'campo_invalido') {
-      this.logger({ event: 'atendimento.envelope', format: 'campo_invalido', attempt, recovered: false });
+      this.logger({ event: 'atendimento.envelope', phase: phase ?? 'chat', format: 'campo_invalido', attempt, recovered: false });
       throw new AtendimentoGatewayError('campo_invalido', attempt);
     }
     // Resposta no formato certo é silenciosa; falha de formato RECUPERADA fica
     // visível para medir a frequência sem esperar o turno cair no fallback.
     if (extracted.format !== 'ok') {
-      this.logger({ event: 'atendimento.envelope', format: extracted.format, attempt, recovered: true });
+      this.logger({ event: 'atendimento.envelope', phase: phase ?? 'chat', format: extracted.format, attempt, recovered: true });
     }
     return extracted.envelope;
   }

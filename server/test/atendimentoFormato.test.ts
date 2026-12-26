@@ -89,8 +89,8 @@ test('formato: raciocínio vazado e JSON duplicado são lidos como o contrato (�
   assert.equal(h.count(), 2);
   // Um evento por resposta, com o tipo de falha tolerada (sem retry).
   assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', format: 'json_duplicado', attempt: 1, recovered: true },
-    { event: 'atendimento.envelope', format: 'raciocinio_vazado', attempt: 1, recovered: true },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'json_duplicado', attempt: 1, recovered: true },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'raciocinio_vazado', attempt: 1, recovered: true },
   ]);
 });
 
@@ -108,8 +108,8 @@ test('formato: objeto fora do contrato (campo extra) não é aceito nem dentro d
   // Falha de formato ganha uma repetição antes de desistir.
   assert.equal(h.count(), 2);
   assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', format: 'campo_invalido', attempt: 1, recovered: false },
-    { event: 'atendimento.envelope', format: 'campo_invalido', attempt: 2, recovered: false },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'campo_invalido', attempt: 1, recovered: false },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'campo_invalido', attempt: 2, recovered: false },
   ]);
 });
 
@@ -121,7 +121,7 @@ test('formato: segunda chamada devolve o contrato e a falha de formato fica tran
   assert.deepEqual(await adapter.respond('oi', { sessionId: 's1' }), VALID);
   assert.equal(h.count(), 2);
   assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', format: 'sem_json', attempt: 1, recovered: false },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'sem_json', attempt: 1, recovered: false },
   ]);
 });
 
@@ -153,8 +153,8 @@ test('formato: turno no meio da conversa recebe acolhimento em vez de 502; progr
   assert.deepEqual(JSON.parse(JSON.stringify(store.getChatProgress(session.session_id, session_token))), previous);
   // Log do servidor com o motivo.
   assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', format: 'sem_json', attempt: 1, recovered: false },
-    { event: 'atendimento.envelope', format: 'sem_json', attempt: 2, recovered: false },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'sem_json', attempt: 1, recovered: false },
+    { event: 'atendimento.envelope', phase: 'chat', format: 'sem_json', attempt: 2, recovered: false },
     { event: 'atendimento.fallback', phase: 'chat', failure_kind: 'sem_json', attempt: 2 },
   ]);
   // O log nunca carrega o conteúdo da conversa nem a resposta do modelo.
@@ -196,8 +196,8 @@ test('formato: abertura fora do formato usa o texto de emergência e registra o 
   assert.equal(opening.reply, CHAT_GREETING);
   assert.equal(h.count(), 2);
   assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', format: 'campo_invalido', attempt: 1, recovered: false },
-    { event: 'atendimento.envelope', format: 'sem_json', attempt: 2, recovered: false },
+    { event: 'atendimento.envelope', phase: 'opening', format: 'campo_invalido', attempt: 1, recovered: false },
+    { event: 'atendimento.envelope', phase: 'opening', format: 'sem_json', attempt: 2, recovered: false },
     { event: 'atendimento.fallback', phase: 'opening', failure_kind: 'sem_json', attempt: 2 },
   ]);
 });

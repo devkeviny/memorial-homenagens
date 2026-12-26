@@ -17,6 +17,9 @@ export interface SafeLogEntry {
   readonly failure_kind?: string;
   readonly attempt?: number;
   readonly recovered?: boolean;
+  /** `atendimento.progress_guard`: quantos campos mantidos (antigo prevaleceu) e quantos corrigidos a pedido. */
+  readonly fields?: number;
+  readonly corrected?: number;
 }
 
 export type SafeLogFormat = 'ok' | 'raciocinio_vazado' | 'json_duplicado' | 'sem_json' | 'campo_invalido';
@@ -51,6 +54,9 @@ export function createSafeLogger(sink: (line: string) => void = console.log) {
       ...(LOG_FAILURE_KINDS.includes(entry.failure_kind as string) ? { failure_kind: entry.failure_kind } : {}),
       ...(typeof entry.attempt === 'number' && Number.isInteger(entry.attempt) && entry.attempt >= 1 && entry.attempt <= 2 ? { attempt: entry.attempt } : {}),
       ...(typeof entry.recovered === 'boolean' ? { recovered: entry.recovered } : {}),
+      // Contagens de campos (0–32), nunca nomes de pessoas nem valores.
+      ...(Number.isInteger(entry.fields) && entry.fields! >= 0 && entry.fields! <= 32 ? { fields: entry.fields } : {}),
+      ...(Number.isInteger(entry.corrected) && entry.corrected! >= 0 && entry.corrected! <= 32 ? { corrected: entry.corrected } : {}),
     };
     sink(JSON.stringify(safe));
   };

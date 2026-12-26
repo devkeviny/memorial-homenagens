@@ -719,12 +719,14 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
           logger({ event: 'http.request', method, route: routePattern(path), status, duration_ms: Date.now() - started });
         })
         .catch((error: unknown) => {
+          // O log registra o status que o cliente de fato recebeu (409 é 409, não 500).
+          const status = error instanceof ApiError ? error.httpStatus : 500;
           if (error instanceof ApiError) {
-            json(res, error.httpStatus, { error: { code: error.code, message: error.message } });
+            json(res, status, { error: { code: error.code, message: error.message } });
           } else {
-            json(res, 500, { error: { code: 'internal_error', message: 'Erro interno' } });
+            json(res, status, { error: { code: 'internal_error', message: 'Erro interno' } });
           }
-          logger({ event: 'http.error', method, route: routePattern(path), status: 500, duration_ms: Date.now() - started });
+          logger({ event: 'http.error', method, route: routePattern(path), status, duration_ms: Date.now() - started });
         });
     },
     store,
