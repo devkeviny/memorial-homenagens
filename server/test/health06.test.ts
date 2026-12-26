@@ -61,3 +61,21 @@ test('T6 log: somente metadados enumerados, sem mensagem, segredo ou conteúdo',
   assert.equal(serialized.includes('authorization'), false);
   assert.equal(serialized.includes('message'), false);
 });
+
+test('log `correct_dropped`: só o rótulo fechado do motivo passa; valor do campo e texto livre nunca', () => {
+  const lines: string[] = [];
+  const log = createSafeLogger((line) => lines.push(line));
+  log({ event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nao_lista' });
+  log({ event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nome_desconhecido' });
+  // Se algum dia o motivo vir com texto livre (ex.: o próprio valor do campo), o logger derruba.
+  log({ event: 'atendimento.correct_dropped', phase: 'chat', reason: 'Fortaleza' } as SafeLogEntry);
+  log({ event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nome_desconhecido', correct: 'Fortaleza' } as SafeLogEntry);
+
+  assert.deepEqual(lines.map((line) => JSON.parse(line)), [
+    { event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nao_lista' },
+    { event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nome_desconhecido' },
+    { event: 'atendimento.correct_dropped', phase: 'chat' },
+    { event: 'atendimento.correct_dropped', phase: 'chat', reason: 'nome_desconhecido' },
+  ]);
+  assert.equal(lines.some((line) => line.includes('Fortaleza')), false, 'o valor do campo nunca entra no log');
+});

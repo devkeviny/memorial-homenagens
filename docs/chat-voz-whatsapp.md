@@ -147,9 +147,28 @@ O sinal de correção vem do agente, que é quem leu a mensagem — campo opcion
   `atendimento.progress_guard` com a **contagem** de campos mantidos
   (`fields`) e corrigidos (`corrected`) — nunca o valor nem a conversa.
 - Nome fora da lista fechada de campos é ignorado; `correct` malformado
-  (`"cidade"`, `42`, `[]`, `["inexistente"]`) **não derruba o turno**: o
-  `reply` do agente segue, a correção não entra e o valor antigo prevalece
-  (mesma regra de `choices`). A lista de chaves do envelope é **uma só**
+  (`"cidade"`, `42`, `["inexistente"]`, `null`, `{…}`) **não derruba o
+  turno**: o `reply` do agente segue, a correção não entra e o valor antigo
+  prevalece (mesma regra de `choices`). Mas o descarte **não é mais silencioso**
+  (26/dez/2026, ressalva do parecer do PR #20):
+  - o servidor registra `atendimento.correct_dropped` com a `phase` e o
+    `reason` — rótulo fechado: `nao_lista` (veio algo que não é lista) ou
+    `nome_desconhecido` (lista com nome fora da lista fechada). **Nunca o
+    valor do campo, nem o nome inválido**: o `correct` pode trazer dado
+    pessoal, e o logger estrito derruba qualquer `reason` fora desses dois.
+  - quando **nada** do sinal pôde ser aproveitado, a resposta do turno ganha
+    o campo separado **`correct_notice`** (texto do servidor, fora do `reply`
+    do agente, que pode dizer "Corrigi"): a correção não pôde ser aplicada,
+    os dados anteriores continuam valendo, pode dizer de novo. Com um campo
+    válido no meio (`["cidade", "musica"]`), a correção pedida entrou e
+    **não há** `correct_notice` — só o registro do que caiu fora.
+    `[]` é contrato válido: sem registro e sem aviso.
+  - o chat mostra `correct_notice` como nota discreta logo abaixo da última
+    resposta do agente (`SystemNotice`, `role="status"`), nunca dentro do
+    balão; some quando o visitante envia a próxima mensagem. O cliente
+    valida o campo antes (`readCorrectNotice`: texto puro, até 240
+    caracteres, sem HTML).
+  A lista de chaves do envelope é **uma só**
   (`ENVELOPE_KEYS` em `agentEnvelope.ts`), lida pela porta estrita do adapter
   e pelo serviço — para as duas portas não voltarem a divergir.
 - O campo bloqueado continua no `state` da resposta com o valor antigo, para o

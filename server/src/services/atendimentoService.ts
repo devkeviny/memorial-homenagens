@@ -1,4 +1,12 @@
-import { ApiError, buildCard, validateCardData, type CardData, type VoiceCatalog } from '../types.js';
+import {
+  ApiError,
+  buildCard,
+  validateCardData,
+  type CardData,
+  type ConfirmationCard,
+  type SessionStatus,
+  type VoiceCatalog,
+} from '../types.js';
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { createHash } from 'node:crypto';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
@@ -6,7 +14,7 @@ import { CHAT_GREETING } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
-import { applyStateWithGuard, parseCorrectField } from './chatProgressGuard.js';
+import { applyStateWithGuard, parseCorrectSignal } from './chatProgressGuard.js';
 import type { SafeLogEntry } from '../http/safeLog.js';
 import { camposComAnoDoVisitante, estadoComDatasFieis, replyComDatasFieis } from './chatDates.js';
 
@@ -79,9 +87,36 @@ export const CHAT_RETRY_ASK =
   'Desculpe, tive uma dificuldade agora e não consegui bem o que você disse. ' +
   'Pode me repetir, por favor? Estou aqui com você.';
 
+/**
+ * Aviso de correção descartada (26/dez/2026, ressalva do parecer do PR #20).
+ *
+ * Quando o agente manda `correct` malformado, o sinal de correção cai fora e o
+ * valor antigo continua valendo — enquanto o `reply` dele pode dizer "Corrigi".
+ * Este texto vai num CAMPO SEPARADO da resposta (`correct_notice`), para o chat
+ * mostrar como nota discreta: nada foi alterado e o visitante é convidado a
+ * refazer. Nunca entra no `reply`: o texto do agente é dele.
+ */
+export const CORRECT_DROPPED_NOTICE =
+  'Não consegui aplicar a correção que você pediu — os dados anteriores continuam valendo. ' +
+  'Pode dizer de novo o que você quer alterar?';
+
 export interface AtendimentoServiceOptions {
   /** Log estruturado (nunca recebe conteúdo da conversa). */
   logger?: (entry: SafeLogEntry) => void;
+}
+
+/** Resposta de um turno do atendimento (contrato de `POST /api/memorial/chat`). */
+export interface AtendimentoChatResponse {
+  reply: string;
+  state: Partial<CardData>;
+  data_version: number;
+  status: SessionStatus;
+  confirmation_card: ConfirmationCard | undefined;
+  choices?: AgentChoice[];
+  example?: string;
+  /** Correção do agente descartada: aviso para o chat, em campo separado do `reply`. */
+  correct_notice?: string;
+  session_reset?: boolean;
 }
 
 /** Valida o topo do envelope (chaves e `reply`); `state` é validado à parte. */
@@ -179,7 +214,7 @@ export class AtendimentoService {
     };
   }
 
-  async chat(sessionId: string, token: string, message: string) {
+  async chat(sessionId: string, token: string, message: string): Promise<AtendimentoChatResponse> {
     if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);
     const before = this.store.getSession(sessionId)!;
@@ -202,6 +237,7 @@ export class AtendimentoService {
     let data: CardData | undefined;
     let choices: AgentChoice[] | undefined;
     let agentExample: string | undefined;
+    let correctNotice: string | undefined;
     const agent = await this.askAgent('chat', async () => {
       const raw = await this.port.respond(message, {
         sessionId,
@@ -219,6 +255,18 @@ export class AtendimentoService {
       let replyFinal = reply;
       let progress: Partial<CardData> = previous;
       let data: CardData | undefined;
+      // Sinal de correção do agente lido ANTES do state: o descarte é registro
+      // e aviso mesmo quando o envelope nem traz `state` (ressalva do PR #20).
+      // O log leva só o rótulo fechado do motivo — o `correct` malformado pode
+      // ter dado pessoal. O aviso (visitante) vai em campo separado do `reply`
+      // e só quando NADA do sinal pôde ser aproveitado: com um campo válido a
+      // correção pedida de fato entrou, e o texto de "nada mudou" seria falso.
+      const correctSignal = parseCorrectSignal(obj.correct);
+      if (correctSignal.dropped) {
+        this.logger({ event: 'atendimento.correct_dropped', phase: 'chat', reason: correctSignal.reason });
+      }
+      const correctNotice =
+        correctSignal.dropped && correctSignal.fields.length === 0 ? CORRECT_DROPPED_NOTICE : undefined;
       if (obj.state !== undefined) {
         if (!obj.state || typeof obj.state !== 'object' || Array.isArray(obj.state)) throw new EnvelopeFormatError('state');
         const state = obj.state as Record<string, unknown>;
@@ -259,7 +307,7 @@ export class AtendimentoService {
           previous,
           stateWithoutMusic as Record<string, unknown>,
           [
-            ...parseCorrectField(obj.correct),
+            ...correctSignal.fields,
             // T3.3 datas: o visitante que dá o ano depois ("o velório é dia
             // 21/12/2026" sobre "…, 21/12") está completando a data — o campo
             // entra como corrigido por ele (o guard de datas confere o ano).
@@ -351,7 +399,14 @@ export class AtendimentoService {
       // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
       // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
       // segue só com o texto. Botão mal formado nunca derruba o turno.
-      return { reply: replyFinal, progress, data, choices: parseAgentChoices(obj.choices), example: parseAgentExample(obj.example) };
+      return {
+        reply: replyFinal,
+        progress,
+        data,
+        choices: parseAgentChoices(obj.choices),
+        example: parseAgentExample(obj.example),
+        correctNotice,
+      };
     });
     if (agent.ok) {
       reply = agent.value.reply;
@@ -359,6 +414,7 @@ export class AtendimentoService {
       data = agent.value.data;
       choices = agent.value.choices;
       agentExample = agent.value.example;
+      correctNotice = agent.value.correctNotice;
     } else {
       // Falha de formato ou gateway (após a repetição do adapter): o visitante
       // recebe acolhimento pedindo para repetir; o progresso coletado fica
@@ -373,6 +429,7 @@ export class AtendimentoService {
       confirmation_card: session.data ? buildCard(session.data, session.data_version) : undefined,
       ...(choices && choices.length > 0 ? { choices } : {}),
       ...(example ? { example } : {}),
+      ...(correctNotice ? { correct_notice: correctNotice } : {}),
       ...(this.port.takeSessionReset?.(sessionId) ? { session_reset: true } : {}) };
   }
 }
