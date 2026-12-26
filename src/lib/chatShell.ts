@@ -36,14 +36,13 @@ export const CHAT_PALETTE = {
 } as const;
 
 /**
- * Fonte. O site usa Plus Jakarta Sans / Inter; o WhatsApp Android usa Roboto
- * ("droide alguma coisa"). Roboto não está carregada no site — adicioná-la só
- * para o chat criaria uma terceira fonte e um download a mais. Decisão: o chat
- * usa a fonte do site (`font-sans`), que é a mesma do restante do aplicativo.
- * `WHATSAPP_FONT_STACK` continua existindo como referência no lib, mas a tela
- * não a aplica mais.
+ * Fonte do chat (decisão do Kevinny, 26/dez/2026 — fecha O1 do parecer do
+ * PR #16). O WhatsApp Android usa Roboto; ela é carregada autohospedada
+ * (`public/fonts/roboto-latin-var.woff2`, variável 400–700, SIL OFL 1.1) e
+ * aplicada só na tela do chat via `@utility font-chat`. O restante do site
+ * continua com `font-sans` (Plus Jakarta Sans / Inter).
  */
-export const CHAT_FONT = 'font-sans';
+export const CHAT_FONT = 'font-chat';
 
 /**
  * Tamanhos de uma nota de voz: altura da waveform em px e quantas barras por

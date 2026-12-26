@@ -193,6 +193,29 @@ test('botões de resposta por mensagem, exemplo discreto e bola de áudio (25/de
   assert.equal(chat.includes('vozPendente'), false, 'vozPendente (calculada e nunca usada) removida');
   // B1 (parecer do PR #16): uma única decodificação por nota.
   assert.equal(/audioDuration\(|computeWaveform\(/.test(voice), false, 'VoiceNote não decodifica o áudio duas vezes');
+  // O1 (parecer do PR #16, decisão do Kevinny 26/dez/2026): fonte do WhatsApp (Roboto)
+  // no chat; o site continua com a fonte dele.
+  const css = await read('index.css');
+  const chatFont = /export const CHAT_FONT = '([^']+)'/.exec(shell)?.[1];
+  assert.equal(chatFont, 'font-chat', 'CHAT_FONT aponta para a utilidade da fonte do chat');
+  assert.match(css, /@font-face \{[^}]*font-family: 'Roboto'[^}]*\}/, 'Roboto declarada com @font-face');
+  assert.match(css, /@font-face \{[^}]*font-display: swap/, 'font-display: swap (texto aparece antes da fonte)');
+  assert.match(css, /src: url\('\/fonts\/roboto-latin-var\.woff2'\)/, 'fonte AUTOHOSPEDADA em public/fonts (sem Google Fonts para o chat)');
+  assert.doesNotMatch(css, /@font-face \{[^}]*src: url\('https?:/, 'nenhuma @font-face remota');
+  assert.match(css, /@utility font-chat \{\s*font-family: 'Roboto'/, 'utilidade font-chat usa Roboto');
+  // Pesos que o chat usa (normal/semibold/bold) ficam dentro da faixa do arquivo variável.
+  assert.match(css, /font-weight: 400 700;/, 'um único arquivo variável cobre 400–700 (normal, medium, bold)');
+  // O contêiner RAIZ da tela (que envolve cabeçalho, lista e barra de digitação)
+  // carrega a fonte; não só a lista de mensagens.
+  assert.ok(chat.includes('overflow-hidden ${CHAT_FONT}`}>'), 'contêiner raiz do chat usa CHAT_FONT (tela toda)');
+  assert.equal(/overflow-hidden font-sans`/.test(chat), false, 'o contêiner raiz do chat não usa mais a fonte do site');
+  // Fora do chat, o site continua com Plus Jakarta Sans / Inter.
+  const siteCss = css.slice(css.indexOf('@layer base'));
+  assert.match(siteCss, /--font-sans: 'Plus Jakarta Sans', 'Inter'/, 'fonte do site preservada fora do chat');
+  const fontsDir = path.resolve(srcRoot, '..', 'public', 'fonts');
+  const fontFiles = (await readdir(fontsDir)).filter((f) => f.endsWith('.woff2'));
+  assert.deepEqual(fontFiles, ['roboto-latin-var.woff2'], 'um único arquivo de fonte (latin, variável)');
+  assert.ok((await readdir(fontsDir)).includes('Roboto-LICENSE.txt'), 'licença da fonte junto dos arquivos');
   // paleta: nenhum hexadecimal do WhatsApp sobrou no chat
   for (const hex of ['#0b141a', '#202c33', '#005c4b', '#d9fdd3', '#efeae2', '#00a884', '#075e54']) {
     assert.equal(chat.includes(hex), false, `cor do WhatsApp (${hex}) saiu do chat`);
