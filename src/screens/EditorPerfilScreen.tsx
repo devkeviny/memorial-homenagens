@@ -4,7 +4,6 @@ import {
   Upload, 
   Download, 
   Check, 
-  Bookmark, 
   Layers, 
   ArrowRight, 
   Move
@@ -93,7 +92,6 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
   const [badgeText, setBadgeText] = useState('LUTO');
   const [nameText, setNameText] = useState('');
   const [datesText, setDatesText] = useState('');
-  const [isSaved, setIsSaved] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -402,25 +400,6 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
     document.body.removeChild(a);
   };
 
-  // Baixar a foto de perfil pronta (nada de "salvar no histórico" fingido:
-  // o histórico do site vem do atendimento; aqui a pessoa leva o arquivo).
-  const handleSaveToHistory = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    try {
-      const url = canvas.toDataURL('image/png');
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `foto-perfil-${asciiFilename(nameText || 'memorial')}.png`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      setIsSaved(true);
-      setTimeout(() => setIsSaved(false), 3000);
-    } catch (e) {
-      console.error('Erro ao baixar a foto de perfil:', e);
-    }
-  };
 
   return (
     <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn select-none font-sans">
@@ -716,32 +695,17 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </button>
                 )}
 
+                {/* Item 8: UM único botão de download. Sem foto, desabilitado com
+                    texto honesto — antes havia dois ativos que não faziam nada. */}
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl btn-tactile-white text-xs sm:text-sm font-semibold transition-all cursor-pointer font-sans"
+                  disabled={!imageSrc}
+                  aria-disabled={!imageSrc}
+                  className="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl btn-tactile-white text-xs sm:text-sm font-semibold transition-all cursor-pointer font-sans disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Baixar Foto Pronta (PNG 1080px)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSaveToHistory}
-                  disabled={isSaved}
-                  className="flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl btn-tactile text-secondary hover:text-primary text-xs font-medium transition-all cursor-pointer font-sans"
-                >
-                  {isSaved ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-500" />
-                      <span className="text-emerald-500 font-semibold">Foto baixada</span>
-                    </>
-                  ) : (
-                    <>
-                      <Bookmark className="w-4 h-4 text-accent-wine" />
-                      <span>Baixar a foto</span>
-                    </>
-                  )}
+                  <span>{imageSrc ? 'Baixar Foto Pronta (PNG 1080px)' : 'Carregue uma foto para baixar'}</span>
                 </button>
               </div>
             </div>

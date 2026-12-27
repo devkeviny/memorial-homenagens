@@ -107,3 +107,11 @@ test('7 modal PIX é <dialog> com showModal (ESC, clique-fora, foco) e menu mobi
   assert.match(header, /menuButtonRef\.current\?\.focus\(\)/, 'foco volta ao Abrir Menu');
   assert.match(header, /event\.key !== 'Tab' \|\| !overlay\) return;/, 'focus trap no Tab');
 });
+
+test('8 um único botão de download: sem foto fica disabled com texto honesto', async () => {
+  const perfil = await read('src/screens/EditorPerfilScreen.tsx');
+  assert.match(perfil, /onClick=\{handleDownload\}\s+disabled=\{!imageSrc\}/, 'download único, disabled sem foto');
+  assert.match(perfil, /imageSrc \? 'Baixar Foto Pronta \(PNG 1080px\)' : 'Carregue uma foto para baixar'/, 'texto honesto sem foto');
+  assert.equal(/Baixar a foto<\/span>/.test(perfil), false, 'segundo botão de download saiu');
+  assert.equal(/handleSaveToHistory/.test(perfil), false, 'handler morto removido');
+});
