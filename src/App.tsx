@@ -88,6 +88,9 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  /** Telas com barra fixa de ação: o pill flutuante do PIX não aparece nelas (P0-2). */
+  const showPixPill = currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil';
+
   return (
     <div className="flex flex-col md:flex-row min-h-dvh md:h-screen md:max-h-screen bg-floral-solemn text-primary font-sans antialiased selection:bg-red-800 selection:text-white md:overflow-hidden">
       {/* Mobile Top Header (Sticky with 48x48 hamburger and full screen menu) */}
@@ -105,7 +108,7 @@ export const App: React.FC = () => {
       />
 
       {/* Main Screen Content Body */}
-      <main className="flex-1 flex flex-col min-h-0 md:h-full overflow-x-hidden overflow-y-auto scrollbar-none">
+      <main className={`flex-1 flex flex-col min-h-0 md:h-full overflow-x-hidden overflow-y-auto scrollbar-none ${showPixPill ? 'pb-[152px] md:pb-0' : ''}`}>
         {currentScreen === 'home' && (
           <HomeScreen
             onNavigate={handleNavigate}
@@ -152,10 +155,10 @@ export const App: React.FC = () => {
       </main>
 
       {/* Pill flutuante do PIX: fica fora das telas que já têm barra fixa de ação
-          (chat, modelos de arte e foto de perfil) para nunca cobrir o botão principal (P0-2). */}
-      {currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil' && (
-        <FloatingPixButton onOpen={() => setIsPixOpen(true)} />
-      )}
+          (chat, modelos de arte e foto de perfil) para nunca cobrir o botão principal (P0-2).
+          Onde ele aparece (especialmente no celular, 390px), o `main` reserva 152px
+          = bottom-24 (96) + altura do pill (46) + folga, para não cobrir conteúdo. */}
+      {showPixPill && <FloatingPixButton onOpen={() => setIsPixOpen(true)} />}
 
       {/* Voluntary Contribution Pix Modal */}
       <PixModal

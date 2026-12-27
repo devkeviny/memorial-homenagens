@@ -23,7 +23,7 @@ test('1 chat mobile: contêiner usa 100dvh descontando o header de 77px; viewpor
   assert.match(html, /body class="[^"]*min-h-dvh/);
   const app = await read('src/App.tsx');
   assert.match(app, /min-h-dvh md:h-screen md:max-h-screen/, 'wrapper na altura dinâmica do viewport');
-  assert.match(app, /<main className="flex-1 flex flex-col min-h-0 md:h-full/, 'main flex-1/min-h-0: a altura do chat é calculada, não soma com o header');
+  assert.match(app, /<main className=\{`flex-1 flex flex-col min-h-0 md:h-full/, 'main flex-1/min-h-0: a altura do chat é calculada, não soma com o header');
 });
 
 test('3 erro de rede no chat: frase em PT-BR (nunca "Failed to fetch") e "Tentar novamente" com 44px', async () => {
@@ -39,4 +39,13 @@ test('3 erro de rede no chat: frase em PT-BR (nunca "Failed to fetch") e "Tentar
   const chat = await read('src/screens/ChatScreen.tsx');
   assert.match(chat, /setError\(describeNetworkError\(err\) \?\? describeError\(err\)\)/, 'o run() do chat mapeia erro de rede');
   assert.match(chat, /min-h-11[^`]*\$\{CHAT_PALETTE\.erroNaBolha\}/, '"Tentar novamente" com 44px (min-h-11)');
+});
+
+test('2 pill "Apoiar PIX" não cobre conteúdo em 390: main reserva pb-[152px] no mobile quando o pill aparece', async () => {
+  const app = await read('src/App.tsx');
+  assert.match(app, /const showPixPill = currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil'/);
+  assert.match(app, /\{showPixPill && <FloatingPixButton/, 'pill só onde não há barra fixa de ação');
+  assert.match(app, /showPixPill \? 'pb-\[152px\] md:pb-0' : ''/, 'main reserva a altura do pill (96+46+folga) no celular');
+  const pix = await read('src/components/PixModal.tsx');
+  assert.match(pix, /FloatingPixButton[\s\S]*bottom-24 right-4/, 'pill continua com bottom-24 (96px) no celular');
 });
