@@ -82,3 +82,12 @@ test('5 formulários com nome acessível: label htmlFor+id nos campos e aria-lab
   }
   assert.match(perfil, /type="file"[\s\S]{0,200}aria-label="Escolher foto do ente querido/, 'input file com aria-label');
 });
+
+test('6 cartões de modelo alcançáveis por teclado: raiz <button type="button"> com aria-pressed', async () => {
+  const templates = await read('src/screens/TemplatesArtesScreen.tsx');
+  assert.match(templates, /<button\n?\s+key=\{tmpl\.id\}\s+type="button"\s+onClick=\{\(\) => setSelectedTemplate\(tmpl\)\}/s, 'raiz do cartão de arte é button');
+  assert.match(templates, /aria-pressed=\{isSelected\}\s+aria-label=\{\`\$\{tmpl\.label\}/, 'aria-pressed + aria-label no cartão de arte');
+  const perfil = await read('src/screens/EditorPerfilScreen.tsx');
+  assert.match(perfil, /<button\n?\s+key=\{f\.id\}\s+type="button"\s+onClick=\{\(\) => setFrame\(f\.id\)\}/s, 'raiz do cartão de moldura é button');
+  assert.match(perfil, /aria-pressed=\{isSelected\}\s+aria-label=\{\`\$\{f\.name\}/, 'aria-pressed + aria-label no cartão de moldura');
+});

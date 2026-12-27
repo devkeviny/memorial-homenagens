@@ -283,11 +283,14 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
               const isSelected = selectedTemplate.id === tmpl.id;
 
               return (
-                <div
+                <button
                   key={tmpl.id}
+                  type="button"
                   onClick={() => setSelectedTemplate(tmpl)}
                   onDoubleClick={() => handleGoToCustomize(tmpl)}
-                  className={`group relative rounded-[24px] cursor-pointer transition-all duration-300 select-none overflow-hidden aspect-[3/4] card-tactile ${
+                  aria-pressed={isSelected}
+                  aria-label={`${tmpl.label} (${tmpl.tag})${isSelected ? ' — selecionado' : ''}`}
+                  className={`group relative rounded-[24px] cursor-pointer text-left transition-all duration-300 select-none overflow-hidden aspect-[3/4] card-tactile ${
                     isSelected
                       ? 'border-[3px] border-accent-wine shadow-lg scale-[1.01]'
                       : 'border-[3px] border-hairline hover:border-accent-wine/40 bg-surface shadow-sm'
@@ -378,7 +381,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
