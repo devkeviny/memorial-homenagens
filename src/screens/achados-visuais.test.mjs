@@ -65,3 +65,20 @@ test('4 dark mode: nav inativa e textos auxiliares >= 4.5:1 e títulos vinho com
   const sidebar = await read('src/components/Sidebar.tsx');
   assert.match(sidebar, /'text-secondary hover:text-primary hover:bg-surface-elevated'/, 'nav inativa usa --text-secondary');
 });
+
+test('5 formulários com nome acessível: label htmlFor+id nos campos e aria-label nos ranges e no file', async () => {
+  const templates = await read('src/screens/TemplatesArtesScreen.tsx');
+  for (const id of ['templates-nome', 'templates-datas', 'templates-mensagem', 'templates-cerimonia']) {
+    assert.match(templates, new RegExp(`htmlFor="${id}"`), `label com htmlFor=${id}`);
+    assert.match(templates, new RegExp(`id="${id}"`), `campo com id=${id}`);
+  }
+  const perfil = await read('src/screens/EditorPerfilScreen.tsx');
+  for (const id of ['perfil-selo', 'perfil-nome', 'perfil-datas']) {
+    assert.match(perfil, new RegExp(`htmlFor="${id}"`), `label com htmlFor=${id}`);
+    assert.match(perfil, new RegExp(`id="${id}"`), `campo com id=${id}`);
+  }
+  for (const label of ['Zoom da imagem', 'Mover horizontal', 'Mover vertical']) {
+    assert.match(perfil, new RegExp(`type="range"\\s+aria-label="${label}"`), `range com aria-label="${label}"`);
+  }
+  assert.match(perfil, /type="file"[\s\S]{0,200}aria-label="Escolher foto do ente querido/, 'input file com aria-label');
+});

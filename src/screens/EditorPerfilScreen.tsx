@@ -431,6 +431,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
         onChange={handleFileChange}
         accept="image/*"
         className="hidden"
+        aria-label="Escolher foto do ente querido (JPG, PNG ou WebP)"
       />
 
       {/* Image Touch Modal for 1:1 square circular crop */}
@@ -807,6 +808,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
                   <input
                     type="range"
+                    aria-label="Zoom da imagem"
                     min="0.8"
                     max="2.5"
                     step="0.05"
@@ -824,6 +826,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                     </div>
                     <input
                       type="range"
+                      aria-label="Mover horizontal"
                       min="-200"
                       max="200"
                       step="5"
@@ -840,6 +843,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                     </div>
                     <input
                       type="range"
+                      aria-label="Mover vertical"
                       min="-200"
                       max="200"
                       step="5"
@@ -859,8 +863,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Selo Superior</span>
+                    <label htmlFor="perfil-selo" className="text-[13px] text-secondary mb-1 block font-sans">Selo Superior</label>
                     <input
+                      id="perfil-selo"
                       type="text"
                       value={badgeText}
                       onChange={(e) => setBadgeText(e.target.value)}
@@ -870,8 +875,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Nome do Ente</span>
+                    <label htmlFor="perfil-nome" className="text-[13px] text-secondary mb-1 block font-sans">Nome do Ente</label>
                     <input
+                      id="perfil-nome"
                       type="text"
                       value={nameText}
                       onChange={(e) => setNameText(e.target.value)}
@@ -881,8 +887,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Anos / Datas</span>
+                    <label htmlFor="perfil-datas" className="text-[13px] text-secondary mb-1 block font-sans">Anos / Datas</label>
                     <input
+                      id="perfil-datas"
                       type="text"
                       value={datesText}
                       onChange={(e) => setDatesText(e.target.value)}
