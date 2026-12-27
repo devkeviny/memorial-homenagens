@@ -17,6 +17,7 @@ import {
   clientIp,
   sendTooManyRequests,
 } from './http/rateLimit.js';
+import { WhisperTranscriber, isSupportedAudioMime } from './services/whisperTranscribe.js';
 import { JobPoller } from './jobs/jobPoller.js';
 import {
   ApiError,
@@ -55,6 +56,8 @@ export interface MemorialRuntimeOptions {
   sessionsRate?: { max: number; windowMs: number };
   /** Origem do site autorizada no CORS (spec 006 Task 2); ausente = sem CORS. */
   allowedOrigin?: string;
+  /** Transcritor do áudio do visitante (spec 006 Task 5); ausente = rota 503. */
+  whisper?: WhisperTranscriber;
   /** Voz das respostas do agente no chat (audio-service). */
   replyVoice?: ReplyVoicePort;
   chatVoice?: ChatVoiceService;
@@ -86,6 +89,8 @@ export interface MemorialRuntime {
   sessionsRate: RateLimiter;
   /** Origem autorizada no CORS (spec 006 Task 2). */
   allowedOrigin?: string;
+  /** Transcritor do áudio do visitante (spec 006 Task 5). */
+  whisper?: WhisperTranscriber;
   close(): void;
 }
 
@@ -145,6 +150,33 @@ function readJson(req: IncomingMessage, limit = 16 * 1024): Promise<unknown> {
       } catch {
         reject(new ApiError('invalid_data', 'JSON inválido', 400));
       }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** Lê o corpo BINÁRIO com teto (upload do áudio do visitante — spec 006 Task 5). */
+function readBinary(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer) => {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > limit) {
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(bytes);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        reject(new ApiError('invalid_data', 'Áudio excede o tamanho permitido', 413));
+        return;
+      }
+      resolve(Buffer.concat(chunks));
     });
     req.on('error', reject);
   });
@@ -236,6 +268,7 @@ function routePattern(pathname: string): string {
   if (pathname === '/api/memorial/voices') return '/api/memorial/voices';
   if (pathname === '/api/memorial/sessions') return '/api/memorial/sessions';
   if (pathname === '/api/memorial/chat') return '/api/memorial/chat';
+  if (pathname === '/api/memorial/chat/audio') return '/api/memorial/chat/audio';
   if (pathname === '/api/memorial/chat/greeting') return '/api/memorial/chat/greeting';
   if (/^\/api\/memorial\/chat\/audio\/[A-Za-z0-9_]+$/.test(pathname)) return '/api/memorial/chat/audio/:key';
   if (pathname === '/api/memorial/history') return '/api/memorial/history';
@@ -545,6 +578,45 @@ async function handle(
     return send(200, { ...result, reply_audio: replyAudio });
   }
 
+  if (path === '/api/memorial/chat/audio' && method === 'POST') {
+    // Upload do áudio do visitante (spec 006, Task 5 — 006.4): autenticado
+    // pela SESSÃO, mime de áudio, teto de 2 MB, rate limit próprio. A chave
+    // do Whisper fica no servidor; o texto vira `message` do atendimento.
+    if (!runtime.whisper) throw new ApiError('audio_unavailable', 'Transcrição indisponível', 503);
+    const audioAuth = requireToken(runtime.store, token);
+    const audioLimit = runtime.chatRate.take(`chataudio:${audioAuth.session_id}`);
+    if (!audioLimit.allowed) { sendTooManyRequests(res, audioLimit.retryAfterSeconds); return 429; }
+    const raw = await readBinary(req, 2 * 1024 * 1024);
+    const contentType = String(req.headers['content-type'] ?? '');
+    const mimeFromPart = /content-type:\s*([^\r\n]+)/i.exec(contentType === 'multipart/form-data' || contentType.startsWith('multipart/form-data') ? '' : contentType)?.[1];
+    const declaredMime = mimeFromPart?.trim() ?? contentType;
+    // Em multipart, o mime do arquivo está na parte; extraímos do corpo.
+    const partMimeMatch = /content-type:\s*(audio\/[a-z0-9.+-]+)/i.exec(raw.toString('latin1').slice(0, 4096));
+    const mime = partMimeMatch?.[1] ?? (declaredMime.startsWith('audio/') ? declaredMime : 'audio/wav');
+    if (!isSupportedAudioMime(mime)) {
+      throw new ApiError('invalid_data', 'Formato de áudio não suportado', 422);
+    }
+    const fileMatch = /filename="([^"]+)"/.exec(raw.toString('latin1').slice(0, 4096));
+    const filename = fileMatch?.[1] ?? 'audio.wav';
+    // Corta o corpo multipart: tudo entre o primeiro \r\n\r\n e o último boundary.
+    let bytes = raw;
+    if (contentType.startsWith('multipart/form-data')) {
+      const start = raw.indexOf('\r\n\r\n');
+      const boundaryIndex = raw.lastIndexOf(Buffer.from('\r\n--'));
+      if (start !== -1 && boundaryIndex > start) bytes = raw.subarray(start + 4, boundaryIndex);
+    }
+    let texto: string;
+    try {
+      texto = await runtime.whisper.transcribe(bytes, mime, filename);
+    } catch {
+      // Erro do gateway é opaco: sem chave, sem URL, sem detalhe — só acolhimento.
+      throw new ApiError('transcription_failed', 'Não consegui ouvir o áudio agora; pode tentar de novo?', 502);
+    }
+    if (texto.length > 2000) throw new ApiError('invalid_data', 'Áudio muito longo', 422);
+    const resultado = await runtime.atendimento.chat(audioAuth.session_id, token!, texto);
+    return send(200, { ...resultado, text: texto });
+  }
+
   if (path === '/api/memorial/chat/greeting' && method === 'POST') {
     // Abertura do atendimento (E2 do parecer do PR #9): quem fala é o AGENTE
     // — apresentação, o que ele pode fazer e a primeira pergunta. A constante
@@ -799,6 +871,7 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     chatRate,
     sessionsRate,
     allowedOrigin: options.allowedOrigin,
+    whisper: options.whisper,
     close: () => {
       poller.stop();
       retention.stop();
