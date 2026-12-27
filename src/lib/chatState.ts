@@ -197,6 +197,20 @@ export function describeError(error: unknown): string {
   return 'Algo deu errado. Tente novamente.';
 }
 
+/**
+ * Erro de rede não chega ao visitante como "Failed to fetch" (inglês cru do
+ * navegador): TypeError de fetch e AbortError viram frase em PT-BR.
+ */
+export function describeNetworkError(error: unknown): string | null {
+  const name = error && typeof error === 'object' ? (error as { name?: unknown }).name : undefined;
+  const raw = error instanceof Error ? error.message : '';
+  if (name === 'AbortError') return 'Não consegui enviar. Verifique sua conexão e tente de novo.';
+  if (error instanceof TypeError && /failed to fetch|load failed|networkerror|fetch/i.test(raw)) {
+    return 'Não consegui enviar. Verifique sua conexão e tente de novo.';
+  }
+  return null;
+}
+
 /** Formata duração real (segundos) para exibição; null quando desconhecida. */
 export function formatDuration(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return 'Duração não informada';

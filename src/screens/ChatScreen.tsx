@@ -7,7 +7,7 @@ import {
 import { ScreenId } from '../types';
 import { MemorialApi, MemorialCard, MemorialResponse, MemorialJob, VoicesResponse } from '../lib/memorialApi';
 import {
-  describeError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
+  describeError, describeNetworkError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
 } from '../lib/chatState';
 import {
   approvedVoices, canConfirmVoice, cardVoice, voiceSelectionState, withVoiceSelection, withoutVoiceSelection, VoiceOption, VoiceMode,
@@ -475,7 +475,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (busy) return;
     setBusy(true); setError('');
     try { await action(); }
-    catch (err) { setError(describeError(err)); }
+    catch (err) { setError(describeNetworkError(err) ?? describeError(err)); }
     finally { setBusy(false); choiceLock.current = false; }
   };
 
@@ -957,7 +957,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                     <button
                       type="button"
                       onClick={() => retryMessage(message)}
-                      className={`text-[12px] ${CHAT_PALETTE.erroNaBolha}`}
+                      className={`inline-flex items-center gap-1 min-h-11 px-2 -mx-2 text-[12px] ${CHAT_PALETTE.erroNaBolha}`}
                       data-retry
                     >
                       <AlertCircle className="w-3.5 h-3.5" /> Tentar novamente

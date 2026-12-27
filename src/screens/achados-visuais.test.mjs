@@ -25,3 +25,18 @@ test('1 chat mobile: contêiner usa 100dvh descontando o header de 77px; viewpor
   assert.match(app, /min-h-dvh md:h-screen md:max-h-screen/, 'wrapper na altura dinâmica do viewport');
   assert.match(app, /<main className="flex-1 flex flex-col min-h-0 md:h-full/, 'main flex-1/min-h-0: a altura do chat é calculada, não soma com o header');
 });
+
+test('3 erro de rede no chat: frase em PT-BR (nunca "Failed to fetch") e "Tentar novamente" com 44px', async () => {
+  const { describeNetworkError, describeError } = await import('../lib/chatState.ts');
+  const msg = 'Não consegui enviar. Verifique sua conexão e tente de novo.';
+  assert.equal(describeNetworkError(new TypeError('Failed to fetch')), msg);
+  assert.equal(describeNetworkError(Object.assign(new Error('x'), { name: 'AbortError' })), msg);
+  assert.equal(describeNetworkError(new Error('rede caiu')), null);
+  assert.match(describeNetworkError(new TypeError('Failed to fetch')) ?? '', /Não consegui enviar/);
+  assert.equal(/Failed to fetch/.test(describeNetworkError(new TypeError('Failed to fetch')) ?? ''), false);
+  assert.match(describeError(new Error('rede caiu')), /rede caiu/, 'mensagens não-rede continuam como antes');
+
+  const chat = await read('src/screens/ChatScreen.tsx');
+  assert.match(chat, /setError\(describeNetworkError\(err\) \?\? describeError\(err\)\)/, 'o run() do chat mapeia erro de rede');
+  assert.match(chat, /min-h-11[^`]*\$\{CHAT_PALETTE\.erroNaBolha\}/, '"Tentar novamente" com 44px (min-h-11)');
+});
