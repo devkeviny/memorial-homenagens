@@ -49,3 +49,19 @@ test('2 pill "Apoiar PIX" não cobre conteúdo em 390: main reserva pb-[152px] n
   const pix = await read('src/components/PixModal.tsx');
   assert.match(pix, /FloatingPixButton[\s\S]*bottom-24 right-4/, 'pill continua com bottom-24 (96px) no celular');
 });
+
+test('4 dark mode: nav inativa e textos auxiliares >= 4.5:1 e títulos vinho com luminância (red-400)', async () => {
+  const css = await read('src/index.css');
+  const dark = css.slice(css.indexOf(':root'), css.indexOf('html.light'));
+  // nav inativa usa --text-secondary: #A1A1A6 (7.73:1 sobre #09090B) — zinc-400
+  assert.match(dark, /--text-secondary: #A1A1A6/);
+  assert.equal(/--text-muted: #71717A/.test(dark), false, '--text-muted saiu de #71717A (3.87:1) no dark');
+  assert.match(dark, /--text-muted: #A1A1AA/, '--text-muted dark = zinc-400 (7.76:1)');
+  assert.match(dark, /--accent-wine: #F87171/, 'títulos vinho no dark = red-400 (7.19:1, antes 3.87:1)');
+  // light não muda
+  const light = css.slice(css.indexOf('html.light'), css.indexOf('.font-cursive'));
+  assert.match(light, /--text-muted: #71717A/, 'light mantém #71717A (4.95:1 sobre #FFFFFF)');
+  assert.match(light, /--accent-wine: #991B1B/, 'light mantém o vinho escuro');
+  const sidebar = await read('src/components/Sidebar.tsx');
+  assert.match(sidebar, /'text-secondary hover:text-primary hover:bg-surface-elevated'/, 'nav inativa usa --text-secondary');
+});
