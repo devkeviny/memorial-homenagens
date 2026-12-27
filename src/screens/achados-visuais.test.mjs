@@ -128,6 +128,6 @@ test('10 "Limpar cópia local" confirma em diálogo do tema — window.confirm s
   assert.equal(/window\.confirm\(/.test(hist), false, 'window.confirm nativo removido');
   assert.match(hist, /role="dialog"\s+aria-modal="true"\s+aria-label="Confirmar limpeza da cópia local"/);
   assert.match(hist, /event\.key === 'Escape'/, 'ESC fecha a confirmação');
-  assert.match(hist, /e\.target === e\.currentColor/, 'clique-fora fecha');
+  assert.match(hist, /e\.target === e\.currentTarget/, 'clique-fora fecha');
   assert.match(hist, /confirmButtonRef\.current\?\.focus\(\)/, 'foco volta ao botão "Limpar cópia local"');
 });
