@@ -10,6 +10,13 @@ import { assertVoiceSelectable, MemoryVoiceCatalog } from './catalog/voiceCatalo
 import { ConfigError } from './config/env.js';
 import { createSafeLogger } from './http/safeLog.js';
 import { DisabledJobPort, type JobPort } from './jobs/jobPort.js';
+import {
+  CHAT_RATE_DEFAULT,
+  SESSIONS_RATE_DEFAULT,
+  RateLimiter,
+  clientIp,
+  sendTooManyRequests,
+} from './http/rateLimit.js';
 import { JobPoller } from './jobs/jobPoller.js';
 import {
   ApiError,
@@ -43,6 +50,9 @@ export interface MemorialRuntimeOptions {
   toolsKey?: string;
   atendimento?: AtendimentoPort;
   atendimentoService?: AtendimentoService;
+  /** Rate limits do chat e da criação de sessão (spec 006 Task 1; teste injeta). */
+  chatRate?: { max: number; windowMs: number };
+  sessionsRate?: { max: number; windowMs: number };
   /** Voz das respostas do agente no chat (audio-service). */
   replyVoice?: ReplyVoicePort;
   chatVoice?: ChatVoiceService;
@@ -69,6 +79,9 @@ export interface MemorialRuntime {
   vinheta: VinhetaService;
   retention: RetentionPurger;
   audioEnabled: boolean;
+  /** Rate limiters do atendimento (spec 006 Task 1). */
+  chatRate: RateLimiter;
+  sessionsRate: RateLimiter;
   close(): void;
 }
 
@@ -420,6 +433,9 @@ async function handle(
 
   if (path === '/api/memorial/sessions') {
     if (method !== 'POST') return send(405, { error: { code: 'method_not_allowed', message: 'Método não permitido' } });
+    // Rate limit por IP (spec 006, Task 1): rota anônima que cria linha no SQLite.
+    const sessionsLimit = runtime.sessionsRate.take(`sessions:${clientIp(req)}`);
+    if (!sessionsLimit.allowed) { sendTooManyRequests(res, sessionsLimit.retryAfterSeconds); return 429; }
     const created = runtime.store.createSession();
     return send(201, {
       session_id: created.session.session_id,
@@ -483,8 +499,15 @@ async function handle(
   }
 
   if (path === '/api/memorial/chat' && method === 'POST') {
-    const body = (await readJson(req)) as Record<string, unknown> | undefined;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    // Rate limit por sessão (spec 006, Task 1): cada mensagem dispara TTS e
+    // chamada ao gateway — teto antes do trabalho caro, sem destruir a sessão.
+    const chatBodyProbe = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!chatBodyProbe || typeof chatBodyProbe !== 'object' || Array.isArray(chatBodyProbe)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const probeSession = chatBodyProbe.session_id;
+    if (typeof probeSession !== 'string' || !probeSession) throw new ApiError('invalid_data', 'session_id e message são obrigatórios', 400);
+    const chatLimit = runtime.chatRate.take(`chat:${probeSession}`);
+    if (!chatLimit.allowed) { sendTooManyRequests(res, chatLimit.retryAfterSeconds); return 429; }
+    const body = chatBodyProbe;
     const sessionId = body.session_id;
     const message = body.message;
     if (typeof sessionId !== 'string' || typeof message !== 'string') throw new ApiError('invalid_data', 'session_id e message são obrigatórios', 400);
@@ -695,6 +718,11 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     ...CHAT_VOICE_LIMITS,
     ...(options.chatVoiceLimits ?? {}),
   });
+  // Rate limit do atendimento (spec 006, Task 1): o chat dispara TTS + gateway
+  // a cada mensagem e a criação de sessão é anônima — sem teto, viram minerador
+  // e enchimento do SQLite. Janela por chave (sessão no chat, IP nas sessions).
+  const chatRate = new RateLimiter(options.chatRate ?? CHAT_RATE_DEFAULT);
+  const sessionsRate = new RateLimiter(options.sessionsRate ?? SESSIONS_RATE_DEFAULT);
   const vinheta = new VinhetaService(store, jobPort, catalog);
   const poller = new JobPoller(store, jobPort, artifacts, {
     logger: (event) => logger({ event: String(event.event ?? 'job.event') }),
@@ -741,6 +769,9 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     vinheta,
     retention,
     audioEnabled,
+    /** Rate limiters do atendimento (spec 006 Task 1) — o handler consome. */
+    chatRate,
+    sessionsRate,
     close: () => {
       poller.stop();
       retention.stop();
