@@ -115,3 +115,10 @@ test('8 um único botão de download: sem foto fica disabled com texto honesto',
   assert.equal(/Baixar a foto<\/span>/.test(perfil), false, 'segundo botão de download saiu');
   assert.equal(/handleSaveToHistory/.test(perfil), false, 'handler morto removido');
 });
+
+test('9 rótulos do seletor de tema não truncam: sem truncate, grid-cols-3', async () => {
+  const toggle = await read('src/components/ThemeToggle.tsx');
+  assert.equal(/truncate/.test(toggle), false, 'truncate saiu dos rótulos Sistema/Escuro/Claro');
+  assert.match(toggle, /whitespace-nowrap">\{label\}/);
+  assert.match(toggle, /grid grid-cols-3 gap-1 p-1/, 'radiogroup em 3 colunas iguais');
+});
