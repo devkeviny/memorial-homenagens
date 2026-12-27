@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Heart, Copy, Check, X, QrCode } from 'lucide-react';
 
 interface PixModalProps {
@@ -9,6 +9,9 @@ interface PixModalProps {
 export const PixModal: React.FC<PixModalProps> = ({ isOpen, onClose }) => {
   const [copied, setCopied] = useState(false);
   const pixKey = 'kevinnyfonseca@gmail.com';
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  /** Foco volta ao botão que abriu o diálogo (Chamada do revisor, item 7). */
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(pixKey);
@@ -16,14 +19,44 @@ export const PixModal: React.FC<PixModalProps> = ({ isOpen, onClose }) => {
     setTimeout(() => setCopied(false), 2500);
   };
 
-  if (!isOpen) return null;
+  // <dialog> nativo com showModal(): foco entra no diálogo, ESC fecha,
+  // clique-fora fecha e o resto da página fica inerte (item 7 da revisão).
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (isOpen) {
+      openerRef.current = document.activeElement as HTMLElement | null;
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const handleClose = () => {
+      onClose();
+      openerRef.current?.focus();
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => dialog.removeEventListener('close', handleClose);
+  }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/85 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-md p-6 sm:p-8 rounded-3xl bg-surface border border-hairline card-tactile text-primary shadow-2xl">
+    <dialog
+      ref={dialogRef}
+      onClick={(e) => {
+        // Clique-fora fecha (o clique no backdrop chega no próprio <dialog>).
+        if (e.target === dialogRef.current) dialogRef.current?.close();
+      }}
+      className="fixed inset-0 z-50 m-auto w-[calc(100vw-2rem)] max-w-md rounded-3xl bg-surface border border-hairline text-primary shadow-2xl backdrop:bg-black/60 dark:backdrop:bg-black/85 backdrop:backdrop-blur-md"
+      aria-label="Apoie este Memorial — PIX"
+    >
+      <div className="relative p-6 sm:p-8">
         {/* Close Button */}
         <button
-          onClick={onClose}
+          onClick={() => dialogRef.current?.close()}
           className="absolute top-5 right-5 p-2 rounded-xl text-secondary hover:text-primary btn-tactile transition-colors"
           aria-label="Fechar"
         >
@@ -78,7 +111,7 @@ export const PixModal: React.FC<PixModalProps> = ({ isOpen, onClose }) => {
           Qualquer valor é recebido com profundo respeito e gratidão.
         </p>
       </div>
-    </div>
+    </dialog>
   );
 };
 

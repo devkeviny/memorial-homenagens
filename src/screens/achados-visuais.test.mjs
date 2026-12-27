@@ -91,3 +91,19 @@ test('6 cartões de modelo alcançáveis por teclado: raiz <button type="button"
   assert.match(perfil, /<button\n?\s+key=\{f\.id\}\s+type="button"\s+onClick=\{\(\) => setFrame\(f\.id\)\}/s, 'raiz do cartão de moldura é button');
   assert.match(perfil, /aria-pressed=\{isSelected\}\s+aria-label=\{\`\$\{f\.name\}/, 'aria-pressed + aria-label no cartão de moldura');
 });
+
+test('7 modal PIX é <dialog> com showModal (ESC, clique-fora, foco) e menu mobile é role=dialog com trap', async () => {
+  const pix = await read('src/components/PixModal.tsx');
+  assert.match(pix, /<dialog\s+ref=\{dialogRef\}/);
+  assert.match(pix, /dialog\.showModal\(\)/, 'dialog nativo: foco, ESC e inerte por trás');
+  assert.match(pix, /e\.target === dialogRef\.current/, 'clique-fora (backdrop) fecha');
+  assert.match(pix, /openerRef\.current\?\.focus\(\)/, 'foco volta ao botão que abriu');
+  assert.match(pix, /aria-label="Apoie este Memorial — PIX"/);
+
+  const header = await read('src/components/MobileHeader.tsx');
+  assert.match(header, /role="dialog"\s+aria-modal="true"\s+aria-label="Menu de navegação do Memorial"/);
+  assert.match(header, /aria-expanded=\{isOpen\}\s+aria-controls="menu-mobile-fullscreen"/, '"Abrir Menu" com aria-expanded/aria-controls');
+  assert.match(header, /event\.key === 'Escape'/, 'ESC fecha o menu');
+  assert.match(header, /menuButtonRef\.current\?\.focus\(\)/, 'foco volta ao Abrir Menu');
+  assert.match(header, /event\.key !== 'Tab' \|\| !overlay\) return;/, 'focus trap no Tab');
+});
