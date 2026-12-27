@@ -7,6 +7,7 @@ import { AudioServiceJobAdapter } from './adapters/audioServiceJob.js';
 import { ProfileAtendimentoAdapter } from './adapters/profileAtendimento.js';
 import { HttpReplyVoice } from './services/chatVoiceService.js';
 import { PhononVoice } from './services/phononVoice.js';
+import { WhisperTranscriber } from './services/whisperTranscribe.js';
 import { createSafeLogger } from './http/safeLog.js';
 
 async function main(): Promise<void> {
@@ -73,6 +74,15 @@ async function main(): Promise<void> {
     replyVoice,
     atendimento,
     audioEnabled: config.audio.enabled,
+    // Voz do visitante (spec 006 Task 5): transcrição Whisper Groq via
+    // OmniRoute quando o ambiente traz STT_BASE_URL/STT_API_KEY/STT_MODEL.
+    whisper: config.whisper
+      ? new WhisperTranscriber({
+          baseUrl: config.whisper.baseUrl,
+          apiKey: config.whisper.apiKey,
+          model: config.whisper.model,
+        })
+      : undefined,
     artifactDir: process.env.MEMORIAL_ARTIFACT_DIR ?? './artifacts',
     nodeEnv: config.nodeEnv,
     logger: (line) => console.log(line),

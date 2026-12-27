@@ -15,15 +15,21 @@ export interface AppConfig {
   };
   /** Fala do agente no chat (25/dez/2026): voz PT-BR pelo audio-service. */
   readonly chatVoice: {
-    readonly enabled: boolean;
+    enabled: boolean;
     /** Onde a fala é sintetizada: sidecar Phonon do Memorial ou audio-service. */
-    readonly engine: 'phonon' | 'audio-service';
-    readonly serviceUrl?: string;
-    readonly apiKey?: string;
-    readonly model?: string;
-    readonly voice?: string;
-    readonly format?: 'mp3' | 'wav';
-    readonly timeoutMs?: number;
+    engine: 'phonon' | 'audio-service';
+    serviceUrl?: string;
+    apiKey?: string;
+    model?: string;
+    voice?: string;
+    format?: 'mp3' | 'wav';
+    timeoutMs?: number;
+  };
+  /** Transcrição do áudio do visitante (spec 006 Task 5): Whisper Groq via OmniRoute. */
+  readonly whisper?: {
+    readonly baseUrl: string;
+    readonly apiKey: string;
+    readonly model: string;
   };
   /** Gateway Hermes do atendimento (F3/T3.3); ausente fora de produção. */
   readonly gateway?: {
@@ -204,5 +210,15 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
       timeoutMs: Number.isFinite(chatVoiceTimeoutMs) && chatVoiceTimeoutMs > 0 ? chatVoiceTimeoutMs : 20000,
     },
     gateway,
+    // Transcrição do áudio do visitante (spec 006, Task 5): os três valores
+    // juntos ligam; qualquer um ausente deixa a rota desligada (503), sem
+    // falhar o servidor — a voz do visitante é um extra, não um pré-requisito.
+    whisper: env.STT_BASE_URL?.trim() && env.STT_API_KEY?.trim() && env.STT_MODEL?.trim()
+      ? {
+          baseUrl: (env.STT_BASE_URL.trim()).replace(/\/+$/, ''),
+          apiKey: env.STT_API_KEY.trim(),
+          model: env.STT_MODEL.trim(),
+        }
+      : undefined,
   };
 }

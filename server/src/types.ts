@@ -164,7 +164,8 @@ export type ApiErrorCode =
   | 'music_not_found'
   | 'invalid_override'
   | 'receipt_invalid'
-  | 'job_failed';
+  | 'job_failed'
+  | 'transcription_failed';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
