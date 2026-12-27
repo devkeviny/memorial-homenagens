@@ -122,3 +122,12 @@ test('9 rótulos do seletor de tema não truncam: sem truncate, grid-cols-3', as
   assert.match(toggle, /whitespace-nowrap">\{label\}/);
   assert.match(toggle, /grid grid-cols-3 gap-1 p-1/, 'radiogroup em 3 colunas iguais');
 });
+
+test('10 "Limpar cópia local" confirma em diálogo do tema — window.confirm saiu', async () => {
+  const hist = await read('src/screens/HistoricoScreen.tsx');
+  assert.equal(/window\.confirm\(/.test(hist), false, 'window.confirm nativo removido');
+  assert.match(hist, /role="dialog"\s+aria-modal="true"\s+aria-label="Confirmar limpeza da cópia local"/);
+  assert.match(hist, /event\.key === 'Escape'/, 'ESC fecha a confirmação');
+  assert.match(hist, /e\.target === e\.currentColor/, 'clique-fora fecha');
+  assert.match(hist, /confirmButtonRef\.current\?\.focus\(\)/, 'foco volta ao botão "Limpar cópia local"');
+});

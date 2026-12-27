@@ -191,10 +191,53 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
     document.body.removeChild(anchor);
   };
 
+  /** Item 10: a confirmação sai do window.confirm nativo e vai para um
+      diálogo do tema (role=dialog aria-modal, ESC e clique-fora fecham). */
+  const [confirmClear, setConfirmClear] = useState(false);
+  const confirmClearRef = useRef<HTMLDivElement | null>(null);
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+
   const handleClearCache = () => {
-    if (!window.confirm('Limpar a cópia guardada neste aparelho? Suas homenagens continuam guardadas por 7 dias.')) return;
+    setConfirmClear(true);
+  };
+
+  useEffect(() => {
+    if (!confirmClear) return;
+    confirmClearRef.current?.querySelector<HTMLElement>('button')?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setConfirmClear(false);
+        confirmButtonRef.current?.focus();
+        return;
+      }
+      if (event.key !== 'Tab' || !confirmClearRef.current) return;
+      const focusables = Array.from(
+        confirmClearRef.current.querySelectorAll<HTMLElement>('button:not([disabled])')
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (event.shiftKey && (active === first || !confirmClearRef.current.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [confirmClear]);
+
+  const performClearCache = () => {
     clearCache();
     if (source === 'cache') { setRows([]); setSource(null); setCachedAt(null); }
+    setConfirmClear(false);
+    confirmButtonRef.current?.focus();
   };
 
   const badge = useMemo(() => {
@@ -242,6 +285,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             <span>{isRefreshing ? 'Consultando...' : 'Atualizar'}</span>
           </button>
           <button
+            ref={confirmButtonRef}
             onClick={handleClearCache}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-red-600 dark:hover:text-red-400 btn-tactile transition-colors cursor-pointer font-sans"
           >
@@ -359,6 +403,52 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
               </motion.div>
             );
           })}
+        </div>
+      )}
+
+      {/* Item 10: confirmação de limpeza no tema, como diálogo modal —
+          nada de window.confirm nativo. */}
+      {confirmClear && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/85 backdrop-blur-md animate-fadeIn"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setConfirmClear(false);
+              confirmButtonRef.current?.focus();
+            }
+          }}
+        >
+          <div
+            ref={confirmClearRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirmar limpeza da cópia local"
+            className="w-full max-w-sm p-6 rounded-2xl bg-surface border border-hairline card-tactile text-primary shadow-2xl"
+          >
+            <h2 className="text-base font-bold font-sans text-primary mb-2">Limpar cópia local?</h2>
+            <p className="text-sm text-secondary leading-relaxed font-sans mb-5">
+              A cópia guardada neste aparelho será apagada. Suas homenagens continuam guardadas por 7 dias no servidor.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmClear(false);
+                  confirmButtonRef.current?.focus();
+                }}
+                className="min-h-11 px-4 py-2.5 rounded-xl btn-tactile text-sm font-semibold text-secondary hover:text-primary transition-colors cursor-pointer font-sans"
+              >
+                Manter cópia
+              </button>
+              <button
+                type="button"
+                onClick={performClearCache}
+                className="min-h-11 px-4 py-2.5 rounded-xl btn-tactile-red text-sm font-bold transition-colors cursor-pointer font-sans"
+              >
+                Limpar cópia
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
