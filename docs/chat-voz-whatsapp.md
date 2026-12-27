@@ -194,21 +194,42 @@ perfil não o documenta). O guard mantinha o valor antigo (`corrected: 0`, sem
 banco. Pior: no turno seguinte o agente devolvia o valor antigo de volta.
 
 Regra (`camposCorrigidosNaFala` em `chatProgressGuard.ts`, 3ª porta do guard,
-somada às outras duas): o `state` do agente propõe valor **novo** para um campo
-já preenchido **e** a mensagem do visitante **deste turno** contém esse valor
-novo. Vale para `nome`, `cidade`, `nascimento`, `falecimento`, `velorio` e
-`sepultamento` (texto ou data em qualquer grafia: `15/03/1940`, `15 de março
-de 1940`, `quinze de marco de 1940`). Ficam de fora `mensagem` (texto longo que
-o agente reformula) e voz (não é texto do visitante).
+somada às outras duas; revisada em 26/dez/2026 pelo parecer do PR #22, cartão
+t_74344dc3):
 
-- O valor **antigo** citado só barra quando **afirmado** ("morou em Sorocaba");
-  **negado** ("não é Sorocaba, é Campinas", "me corrija: é Niterói, não Rio de
-  Janeiro") é a própria correção.
+1. o `state` do agente propõe valor **novo** para um campo já preenchido **e** a
+   mensagem do visitante **deste turno** contém esse valor novo — em
+   `velorio`/`sepultamento` exigido como **texto** (o local), não só pela data:
+   as duas cerimônias costumam cair no mesmo dia e casar pela data trocava o
+   sepultamento quando o visitante falava do velório;
+2. **perto do valor novo** tem de haver sinal de correção, na mesma cláusula
+   (cortada em `,`, `mas`, `porque`…): marca de correção até ~6 palavras antes
+   (`na verdade a cidade é…`, `Muda a cidade para…`, `Corrigindo:`), o rótulo do
+   campo (`a cidade é…`, `ele nasceu em…`, `O velório será na…`), ou o antigo
+   **negado** junto do novo (`não é Sorocaba, é Campinas`);
+3. o antigo citado **afirmado** barra (`morou em Sorocaba`, mesmo com uma marca
+   em outra cláusula do mesmo período — `"na real ele morava em Sorocaba mas
+   trabalhava em Campinas"` não corrige a cidade) — citado junto da negação não
+   barra.
+
+Vale para `nome`, `cidade`, `nascimento`, `falecimento`, `velorio` e
+`sepultamento` (texto ou data em qualquer grafia: `15/03/1940`, `15 de março de
+1940`, `quinze de marco de 1940`, `15/03/40`, `1940-03-15`, `1º de maio`).
+Ficam de fora `mensagem` (texto longo que o agente reformula) e voz (não é
+texto do visitante).
+
+- Acentos, abreviaturas de endereço (`Av.` ↔ `Avenida`, `R.` ↔ `Rua`…) e
+  espaços são normalizados nos **dois** lados (`São Paulo` no banco vs `Sao
+  Paulo` na fala). O que ficou de fora do N1: grafias sem acento de meses no
+  meio de data por extenso só casam com o mesmo dígito.
 - O valor novo **ausente** da fala não é correção: o guard segue valendo
   contra o agente que troca campo sozinho (caso do PR #17) **e** contra o turno
   seguinte que tenta devolver o valor antigo.
-- Revisado contra o histórico real do gateway: 7 correções legítimas passam a
-  entrar (inclusive as duas da prova) e 3 "des-correções" continuam barradas.
+- Revisado contra o histórico real do gateway (26/dez/2026): as 7 correções
+  legítimas continuam entrando (inclusive as duas da prova) e as 3
+  "des-correções" continuam barradas; dado de parente (`meu filho Pedro
+  Henrique Andrade vai fazer o discurso`, `somos de Belo Horizonte`) não troca
+  mais o campo (era falso positivo do B2).
 - Com `correct` malformado **e** o valor novo na fala, a correção entra (erro
   de formato do agente não recusa pedido legítimo); o `correct_dropped` segue
   no log, sem `correct_notice`.
@@ -225,7 +246,11 @@ no `finally` — requisição pendurada = botão morto, sem mensagem. Em falha, 
 
 - `fetchArtifactBytes` tem prazo (20 s; `artifactTimeoutMs`): aborta o
   `fetch` **e** fecha a promise por `withTimeout` mesmo se o fetcher ignorar o
-  `signal`. Estourado vira `MemorialApiError('artifact_timeout')`.
+  `signal`. Estourado vira `MemorialApiError('artifact_timeout')`. O prazo cobre
+  também a **criação da sessão** (`POST /sessions` dentro do mesmo controller;
+  sem sessão — aba nova ou depois de 401 — um `/sessions` pendurado travava o
+  botão de novo, B4 do parecer do PR #22); estourado o prazo, um "Tentar de
+  novo" cria sessão nova (a promise pendurada é esquecida).
 - `VoiceNote` baixa os bytes **uma vez por nota** (waveform e clique
   compartilham a mesma promise) e tenta a waveform uma vez por url (sem loop
   de GET). `disabled` só enquanto o download roda (`estadoDoBotaoDeVoz` em

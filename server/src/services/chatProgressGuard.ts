@@ -99,16 +99,37 @@ const FALADOS_PELO_VISITANTE = [
   'nome', 'cidade', 'nascimento', 'falecimento', 'velorio', 'sepultamento',
 ] as const;
 
+/**
+ * Texto comparável (B3/N1 do parecer do PR #22): NFC, sem acento, minúsculas,
+ * espaços colapsados e abreviaturas de endereço abertas — nos DOIS lados
+ * ("São Paulo" no banco vs "Sao Paulo" na fala; "Av. Brasil" vs "Avenida
+ * Brasil"). Visitantes digitam sem acento com frequência.
+ */
+const ABREVIATURAS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bav\.?\s/g, 'avenida '],
+  [/\br\.?\s/g, 'rua '],
+  [/\bdr\.?\s/g, 'doutor '],
+  [/\bpr\.?\s/g, 'praca '],
+  [/\bpe\.?\s/g, 'padre '],
+  [/\bsta\.?\s/g, 'santa '],
+];
+
+function normalizar(s: string): string {
+  const base = semAcento(s.normalize('NFC')).toLocaleLowerCase('pt-BR').replace(/[ºª°]/g, '').replace(/\s+/g, ' ').trim();
+  let out = base;
+  for (const [re, por] of ABREVIATURAS) out = out.replace(re, por);
+  return out;
+}
+
 function citado(texto: string, valor: string): boolean {
-  const normalizado = (s: string) => s.normalize('NFC').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
-  const alvo = normalizado(valor);
+  const alvo = normalizar(valor);
   if (!alvo) return false;
-  return normalizado(texto).includes(alvo);
+  return normalizar(texto).includes(alvo);
 }
 
 /** "15 de março de 1940", "15/03/1940", "15-03-1940" → o mesmo dia. */
 const DATA_EXTENSO_RE =
-  /\b(\d{1,2})\s+(?:de\s+)?(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b(?:\s+(?:de\s+)?(\d{4}))?/gi;
+  /\b(\d{1,2})(?:[ºª°])?\s+(?:de\s+)?(janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b(?:\s+(?:de\s+)?(\d{4}))?/gi;
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
 /** Dia por extenso ("quinze de março", "vinte e um de janeiro", "primeiro de maio"). */
@@ -138,6 +159,10 @@ function comAno(dia: number, mes: number, ano?: string): string {
 /** Datas (dia/mês[/ano]) que o texto cita, em qualquer grafia. */
 function datasCitadas(texto: string): Set<string> {
   const out = new Set<string>();
+  // ISO (1940-03-15): ano-mês-dia, para não ler "03-15" como 3/15.
+  for (const m of texto.normalize('NFC').matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    out.add(`${Number(m[3])}/${Number(m[2])}/${m[1]}`);
+  }
   for (const m of texto.normalize('NFC').matchAll(/\b(\d{1,2})\s*[\/-]\s*(\d{1,2})(?:\s*[\/-]\s*(\d{2,4}))?/g)) {
     out.add(comAno(Number(m[1]), Number(m[2]), m[3]));
   }
@@ -164,9 +189,21 @@ function dataCitada(texto: string, valor: string): boolean {
 }
 
 /**
- * Campos cujo valor NOVO o agente propôs e o visitante de fato disse neste
- * turno (correção falada). Compara com a mensagem do visitante, nunca com o
- * valor gravado — o banco não é prova de si mesmo.
+ * Campos com valor NOVO proposto pelo agente que o visitante de fato pediu
+ * neste turno (correção FALADA) — 3ª porta do guard, B1/B2/B3 do parecer do
+ * PR #22. Compara com a mensagem do visitante, nunca com o valor gravado.
+ *
+ * Regra (o parecer do PR #22 mostrou que "valor novo na fala" sozinho trocava
+ * campo certo e que marca em qualquer lugar da oração desarmava o antigo):
+ * 1. o valor novo tem de estar na fala, e — em `velorio`/`sepultamento` —
+ *    como TEXTO (o local), não só pela data: as duas cerimônias caem no mesmo
+ *    dia (B1);
+ * 2. perto do valor novo tem de haver sinal de correção: marca de correção na
+ *    mesma frase (até ~6 palavras antes), o rótulo do campo ("a cidade é…",
+ *    "ele nasceu em…"), ou o antigo negado na mesma frase (B2);
+ * 3. o antigo citado AFIRMADO na fala barra ("morou em Sorocaba", mesmo com a
+ *    marca em outra cláusula) — citado junto da negação não barra.
+ * Acentos, abreviaturas e datas são normalizados nos dois lados (B3/N1).
  */
 export function camposCorrigidosNaFala(
   anterior: Partial<CardData>,
@@ -180,47 +217,163 @@ export function camposCorrigidosNaFala(
     if (typeof antigo !== 'string' || typeof novo !== 'string') continue;
     if (antigo.trim() === '' || novo.trim() === '') continue;
     if (igual(antigo, novo)) continue;
-    // O valor novo tem de estar na fala do visitante. O antigo pode aparecer
-    // desde que NEGADO ("não é Sorocaba, é Campinas"): aí é correção, não
-    // conferência. Antigo afirmado sem negação ("morou em Sorocaba") barra.
-    if (!mencionado(mensagem, novo)) continue;
-    if (antigoAfirmando(mensagem, antigo)) continue;
+    const ehCerimonia = field === 'velorio' || field === 'sepultamento';
+    if (!mencionado(mensagem, novo, ehCerimonia)) continue;
+    if (!pedidoDeCorrecao(mensagem, field, antigo, novo)) continue;
+    if (antigoAfirmando(mensagem, antigo, ehCerimonia)) continue;
     out.push(field);
   }
   return out;
 }
 
 /**
- * "não é X", "não era X", "em vez de X", "esquece X", "na verdade", "corrig…":
- * marca de correção/negação antes do valor, na mesma oração.
+ * "não", "na verdade", "corrig…", "muda…", "atualize…": marca de correção ou
+ * negação. "melhor" e "nunca" sobre outro assunto não entram.
  */
 const MARCA_CORRECAO_RE =
-  /\b(n[aã]o|nunca|em\s+vez\s+de|esque[cç]a\w*|erramos|corrig\w*|retific\w*|troq\w*|na\s+verdade|na\s+real|melhor|quis\s+dizer|queria\s+dizer)\b/i;
+  /\b(n[aã]o|nunca|em\s+vez\s+de|esque[cç]a\w*|err\w*|corrig\w*|retific\w*|troq\w*|mud\w*|atualiz\w*|corret[oa]|na\s+verdade|na\s+real|quis\s+dizer|queria\s+dizer)\b/i;
 
-/**
- * O texto cita o valor antigo AFIRMANDO-o: aparece numa oração sem marca de
- * correção/negação antes dele. Citado junto da marca ("não é Sorocaba, é
- * Campinas") é negação — não barra a correção.
- */
-function antigoAfirmando(mensagem: string, antigo: string): boolean {
-  const texto = mensagem.normalize('NFC').toLocaleLowerCase('pt-BR');
-  const alvo = antigo.normalize('NFC').toLocaleLowerCase('pt-BR').trim();
-  if (!alvo) return false;
-  for (const oracao of texto.split(/[.!?;\n]/)) {
+/** Negação propriamente dita (para "antigo negado" acionar a porta). */
+const NEGACAO_RE = /\b(n[aã]o|nunca|em\s+vez\s+de)\b/i;
+
+/** Como o visitante nomeia cada campo ao corrigir ("a cidade é…", "ele nasceu em…"). */
+const ROTULO_CAMPO: Readonly<Record<string, RegExp>> = {
+  nome: /\b(nome|chamava|chamad[oa]|homenagead[oa])\b/i,
+  nascimento: /\b(nasceu|nascia|nascimento|nascid[oa])\b/i,
+  falecimento: /\b(faleceu|falecimento|morreu|morte|falecid[oa])\b/i,
+  cidade: /\b(cidade|natural\s+de)\b/i,
+  velorio: /\b(vel[óo]rio|vel\w*|capela|c[âa]mara\s+ardente)\b/i,
+  sepultamento: /\b(sepult\w*|enterro|enterr\w*|cemit[ée]rio)\b/i,
+};
+
+/** Fronteira de FRASE (vírgula NÃO corta): marca e valor precisam estar na mesma frase. */
+const FRASE_RE = /[.!?;\n]/g;
+
+/** Corte dentro da frase: conjunção adversativa/causal — a marca não atravessa. */
+const CORTE_CLAUSULA_RE = /\b(?:mas|por[ée]m|contudo|todavia|entretanto|porque|enquanto|quando)\b|[.!?;:,\n]/gi;
+
+/** Janela (em palavras) antes do valor novo onde a marca ou o rótulo valem. */
+const JANELA_PALAVRAS = 6;
+
+/** Início da cláusula que contém `fim`: depois da última frase ou conjunção de corte. */
+function inicioDaClausula(texto: string, fim: number): number {
+  let inicio = 0;
+  for (const m of texto.slice(0, fim).matchAll(CORTE_CLAUSULA_RE)) inicio = (m.index ?? 0) + m[0].length;
+  return inicio;
+}
+
+/** Início da frase que contém a posição `fim`. */
+function inicioDaFrase(texto: string, fim: number): number {
+  let inicio = 0;
+  for (const m of texto.slice(0, fim).matchAll(FRASE_RE)) inicio = (m.index ?? 0) + m[0].length;
+  return inicio;
+}
+
+/** Fim da frase que começa em `inicio`. */
+function fimDaFrase(texto: string, inicio: number): number {
+  const m = new RegExp(FRASE_RE.source).exec(texto.slice(inicio));
+  return m ? inicio + m.index : texto.length;
+}
+
+/** Escapa texto para uso literal em RegExp. */
+function escapeRegExp(texto: string): string {
+  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** As últimas `n` palavras de um trecho (parênteses de contexto). */
+function janelaAntes(trecho: string, n = JANELA_PALAVRAS): string {
+  const palavras = trecho.trimEnd().split(/\s+/);
+  return palavras.slice(Math.max(0, palavras.length - n)).join(' ');
+}
+
+/** Posições (no texto normalizado) em que o valor está citado — texto ou data. */
+function posicoesDe(textoNormalizado: string, valor: string, soTexto = false): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const alvo = normalizar(valor);
+  if (alvo) {
     let from = 0;
     for (;;) {
-      const i = oracao.indexOf(alvo, from);
+      const i = textoNormalizado.indexOf(alvo, from);
       if (i < 0) break;
-      if (!MARCA_CORRECAO_RE.test(oracao.slice(0, i))) return true;
+      out.push([i, i + alvo.length]);
       from = i + alvo.length;
+    }
+  }
+  if (out.length > 0 || soTexto) return out;
+  const dataAlvo = datasCitadas(valor).values().next().value;
+  if (dataAlvo === undefined) return out;
+  // ISO (1940-06-22): ano-mês-dia.
+  for (const m of textoNormalizado.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    if (`${Number(m[3])}/${Number(m[2])}/${m[1]}` === dataAlvo) out.push([m.index, m.index + m[0].length]);
+  }
+  for (const m of textoNormalizado.matchAll(/\b(\d{1,2})\s*[\/-]\s*(\d{1,2})(?:\s*[\/-]\s*(\d{2,4}))?/g)) {
+    if (comAno(Number(m[1]), Number(m[2]), m[3]) === dataAlvo) out.push([m.index, m.index + m[0].length]);
+  }
+  for (const re of [DATA_EXTENSO_RE, DIA_EXTENSO_RE]) {
+    for (const m of textoNormalizado.matchAll(re)) {
+      const dia = /^\d+$/.test(m[1]) ? Number(m[1]) : DIAS_EXTENSO[m[1]];
+      const mes = MESES.indexOf(m[2]) + 1;
+      if (!dia || mes === 0) continue;
+      if (comAno(dia, mes, m[3]) === dataAlvo) out.push([m.index, m.index + m[0].length]);
+    }
+  }
+  return out;
+}
+
+/**
+ * A fala pede a correção do campo (B2 do parecer do PR #22)? Sim quando, na
+ * cláusula do valor NOVO (frase cortada em ",", "mas", "porque"…):
+ * - há marca de correção na janela de ~6 palavras antes dele ("na verdade a
+ *   cidade é | Campinas", "Muda a cidade para | Recife");
+ * - ou o campo está nomeado antes dele ("a cidade é | Niterói", "ele nasceu
+ *   em | 15/03/1940", "O velório será na | Capela do Planalto…");
+ * - ou o valor antigo está NEGADO junto do novo ("não é Sorocaba, é | Campinas"
+ *   ou "| Campinas, não Sorocaba").
+ * "na real ele morava em Sorocaba mas trabalhava em | Campinas": a cláusula do
+ * novo é "trabalhava em Campinas" — sem marca, sem rótulo de cidade e sem
+ * negação; não é correção.
+ */
+function pedidoDeCorrecao(mensagem: string, field: string, antigo: string, novo: string): boolean {
+  const texto = normalizar(mensagem);
+  const alvoAntigo = normalizar(antigo);
+  const rotulo = ROTULO_CAMPO[field];
+  for (const [i, fimNovo] of posicoesDe(texto, novo)) {
+    const clausula = texto.slice(inicioDaClausula(texto, i), i);
+    const janela = janelaAntes(clausula);
+    if (MARCA_CORRECAO_RE.test(janela)) return true;
+    if (rotulo && rotulo.test(janela)) return true;
+    if (alvoAntigo) {
+      // "não é Sorocaba, é Campinas": a negação tem de estar colada no antigo
+      // (até 3 palavras antes) — "não sei o horário, mas … Sorocaba" não nega
+      // a cidade (B2).
+      const fraseIni = inicioDaFrase(texto, i);
+      const frase = texto.slice(fraseIni, fimDaFrase(texto, fraseIni));
+      for (const m of frase.matchAll(new RegExp(escapeRegExp(alvoAntigo), 'g'))) {
+        const antesDoAntigo = janelaAntes(frase.slice(0, m.index ?? 0), 3);
+        if (NEGACAO_RE.test(antesDoAntigo)) return true;
+      }
     }
   }
   return false;
 }
 
-/** O texto do visitante menciona o valor gravado do campo (texto ou data). */
-function mencionado(mensagem: string, valor: string): boolean {
-  return citado(mensagem, valor) || dataCitada(mensagem, valor);
+/**
+ * O texto cita o valor antigo AFIRMANDO-o: aparece sem negação/marca ao lado.
+ * "na real ele morava em Sorocaba mas trabalhava em Campinas" tem "na real" em
+ * outra cláusula — Sorocaba está afirmado, e barra (B2).
+ */
+function antigoAfirmando(mensagem: string, antigo: string, soTexto = false): boolean {
+  const texto = normalizar(mensagem);
+  for (const [i] of posicoesDe(texto, antigo, soTexto)) {
+    const clausula = texto.slice(inicioDaClausula(texto, i), i);
+    if (!MARCA_CORRECAO_RE.test(janelaAntes(clausula, 10))) return true;
+  }
+  return false;
+}
+
+/** O texto do visitante menciona o valor: texto, ou data (exceto cerimônia). */
+function mencionado(mensagem: string, valor: string, soTexto = false): boolean {
+  return citado(mensagem, valor) || (!soTexto && dataCitada(mensagem, valor));
 }
 
 function preenchido(value: unknown): boolean {

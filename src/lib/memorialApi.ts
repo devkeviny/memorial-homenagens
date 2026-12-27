@@ -32,6 +32,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   });
 }
 
+function abortError(): Error {
+  const error = new Error('Requisição cancelada');
+  error.name = 'AbortError';
+  return error;
+}
+
+/**
+ * Fecha a espera por `promise` quando `signal` aborta — o prazo vale também
+ * para promises que não aceitam signal (a criação da sessão, B4 do parecer do
+ * PR #22). A promise original segue, mas ninguém mais espera por ela.
+ */
+function abortavel<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const aoAbortar = () => reject(abortError());
+    signal.addEventListener('abort', aoAbortar, { once: true });
+    promise.then(
+      (valor) => { signal.removeEventListener('abort', aoAbortar); resolve(valor); },
+      (erro) => { signal.removeEventListener('abort', aoAbortar); reject(erro); },
+    );
+  });
+}
+
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type FetchLike = typeof fetch;
 interface Options {
@@ -276,12 +299,13 @@ export class MemorialApi {
     return new MemorialApiError(code, response.status, message);
   }
 
-  private async request(path: string, method: string, body?: unknown, session?: Session): Promise<unknown> {
+  private async request(path: string, method: string, body?: unknown, session?: Session, signal?: AbortSignal): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (session) headers.Authorization = `Bearer ${session.session_token}`;
     const response = await this.fetcher(`${this.baseUrl}${path}`, {
       method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
     if (!response.ok) {
       if (response.status === 401 && session) this.clearSession(session);
@@ -298,12 +322,13 @@ export class MemorialApi {
    * compartilham a mesma promise — nunca nascem duas sessões por engano.
    * Um token já rejeitado não é reutilizado (isRejected).
    */
-  async createSession(): Promise<Session> {
+  async createSession(signal?: AbortSignal): Promise<Session> {
     if (this.session && !this.isRejected(this.session.session_token)) return this.session;
     if (this.session) this.clearSession(this.session);
     if (!this.sessionPromise) {
       this.sessionPromise = (async () => {
-        const response = await this.request('/sessions', 'POST');
+        const response = await this.request('/sessions', 'POST', undefined, undefined, signal);
+        if (signal?.aborted) throw abortError();
         if (!validSession(response)) throw invalidResponse();
         if (this.isRejected(response.session_token)) throw invalidResponse();
         this.session = response;
@@ -312,7 +337,13 @@ export class MemorialApi {
       })();
     }
     const pending = this.sessionPromise;
-    try { return await pending; } finally { if (this.sessionPromise === pending) this.sessionPromise = undefined; }
+    try {
+      return await (signal ? abortavel(pending, signal) : pending);
+    } finally {
+      // Abortou (prazo estourado): a criação pendurada é esquecida, para que
+      // "Tentar de novo" comece uma criação nova em vez de herdar a pendurada.
+      if (this.sessionPromise === pending) this.sessionPromise = undefined;
+    }
   }
 
   async getState(): Promise<SessionState> {
@@ -424,7 +455,6 @@ export class MemorialApi {
    */
   async fetchArtifactBytes(artifactUrl: string): Promise<Blob> {
     const artifactId = artifactIdFromUrl(artifactUrl);
-    const s = await this.createSession();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.artifactTimeoutMs);
     // Duas garantias de prazo, independentes: o `signal` cancela a requisição
@@ -433,6 +463,10 @@ export class MemorialApi {
     // e trava). Sem a segunda, um fetch que ignora o signal deixaria o botão
     // morto — que é exatamente o bug de produção.
     const baixar = async (): Promise<Blob> => {
+      // A criação da sessão entra no MESMO prazo do download (B4 do parecer do
+      // PR #22): sem sessão (aba nova, ou depois de 401) um POST /sessions
+      // pendurado deixava o botão "Ouvir" `disabled` sem volta.
+      const s = await this.createSession(controller.signal);
       const response = await this.fetcher(`${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}`, {
         method: 'GET',
         headers: { Accept: 'audio/*, application/octet-stream', Authorization: `Bearer ${s.session_token}` },
