@@ -26,8 +26,8 @@ export const ENVELOPE_KEYS: readonly string[] = ['reply', 'state', 'choices', 'e
 
 /** Chaves permitidas dentro de `state` (contrato do card; `musica` é ignorada depois). */
 export const STATE_KEYS: readonly string[] = [
-  'nome', 'nascimento', 'falecimento', 'cidade', 'velorio', 'sepultamento', 'mensagem',
-  'voz', 'voice_profile_id', 'voice_revision', 'engine', 'musica',
+  'nome', 'apelido', 'tipo_peca', 'nascimento', 'falecimento', 'cidade', 'velorio',
+  'sepultamento', 'mensagem', 'voz', 'voice_profile_id', 'voice_revision', 'engine', 'musica',
 ];
 
 /**
@@ -40,6 +40,7 @@ export function isValidStateShape(value: unknown): boolean {
   return Object.entries(value as Record<string, unknown>).every(([key, field]) => {
     if (!STATE_KEYS.includes(key)) return false;
     if (key === 'musica') return typeof field === 'object' && field !== null;
+    if (key === 'tipo_peca') return field === 'nota' || field === 'aviso_horario' || field === 'aviso_sepultamento';
     if (key === 'voice_revision') {
       return (typeof field === 'string' && field.trim() !== '') || (typeof field === 'number' && Number.isInteger(field) && field > 0);
     }
