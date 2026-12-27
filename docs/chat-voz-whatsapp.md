@@ -146,22 +146,26 @@ O sinal de correção vem do agente, que é quem leu a mensagem — campo opcion
 - Sem `correct`, o valor antigo prevalece e o servidor registra
   `atendimento.progress_guard` com a **contagem** de campos mantidos
   (`fields`) e corrigidos (`corrected`) — nunca o valor nem a conversa.
+  **Exceção: correção falada** (abaixo) — o pedido do visitante também vale.
 - Nome fora da lista fechada de campos é ignorado; `correct` malformado
   (`"cidade"`, `42`, `["inexistente"]`, `null`, `{…}`) **não derruba o
-  turno**: o `reply` do agente segue, a correção não entra e o valor antigo
-  prevalece (mesma regra de `choices`). Mas o descarte **não é mais silencioso**
+  turno**: o `reply` do agente segue e o valor antigo prevalece (mesma regra
+  de `choices`) — **a menos que o visitante tenha falado o valor novo**
+  (correção falada, abaixo). O descarte **não é silencioso**
   (26/dez/2026, ressalva do parecer do PR #20):
   - o servidor registra `atendimento.correct_dropped` com a `phase` e o
     `reason` — rótulo fechado: `nao_lista` (veio algo que não é lista) ou
     `nome_desconhecido` (lista com nome fora da lista fechada). **Nunca o
     valor do campo, nem o nome inválido**: o `correct` pode trazer dado
     pessoal, e o logger estrito derruba qualquer `reason` fora desses dois.
-  - quando **nada** do sinal pôde ser aproveitado, a resposta do turno ganha
-    o campo separado **`correct_notice`** (texto do servidor, fora do `reply`
-    do agente, que pode dizer "Corrigi"): a correção não pôde ser aplicada,
-    os dados anteriores continuam valendo, pode dizer de novo. Com um campo
-    válido no meio (`["cidade", "musica"]`), a correção pedida entrou e
-    **não há** `correct_notice` — só o registro do que caiu fora.
+  - quando **nada** do sinal pôde ser aproveitado **e nenhum campo entrou**
+    (nem pelo sinal válido, nem pelo ano do T3.3, nem pela fala do visitante),
+    a resposta do turno ganha o campo separado **`correct_notice`** (texto do
+    servidor, fora do `reply` do agente, que pode dizer "Corrigi"): a correção
+    não pôde ser aplicada, os dados anteriores continuam valendo, pode dizer
+    de novo. Com um campo válido no meio (`["cidade", "musica"]`) ou com a
+    correção falada aplicada, a correção pedida entrou e **não há**
+    `correct_notice` — só o registro do que caiu fora.
     `[]` é contrato válido: sem registro e sem aviso.
   - o chat mostra `correct_notice` como nota discreta logo abaixo da última
     resposta do agente (`SystemNotice`, `role="status"`), nunca dentro do
@@ -178,6 +182,87 @@ O sinal de correção vem do agente, que é quem leu a mensagem — campo opcion
   faltava para uma data já gravada ("o velório é dia 21/12/2026" sobre
   "…, 21/12"), o guard de datas confere o ano e o campo entra como corrigido
   pelo visitante — não precisa de `correct` do agente (T3.3).
+
+### Correção FALADA pelo visitante (26/dez/2026, t_fe73412f)
+
+**O `correct` do agente não é a única prova de que o visitante pediu correção.**
+Na prova ponta a ponta em produção (depois do PR #21) o agente respondeu "Fica
+registrado: de **Campinas**" e "Atualizei o **nascimento** para **15/03/1940**"
+com o valor novo no `state` — e **sem `correct` no envelope** (o contrato do
+perfil não o documenta). O guard mantinha o valor antigo (`corrected: 0`, sem
+`correct_dropped`): o visitante lia "corrigi" com o dado velho no card e no
+banco. Pior: no turno seguinte o agente devolvia o valor antigo de volta.
+
+Regra (`camposCorrigidosNaFala` em `chatProgressGuard.ts`, 3ª porta do guard,
+somada às outras duas; revisada em 26/dez/2026 pelo parecer do PR #22, cartão
+t_74344dc3):
+
+1. o `state` do agente propõe valor **novo** para um campo já preenchido **e** a
+   mensagem do visitante **deste turno** contém esse valor novo — em
+   `velorio`/`sepultamento` exigido como **texto** (o local), não só pela data:
+   as duas cerimônias costumam cair no mesmo dia e casar pela data trocava o
+   sepultamento quando o visitante falava do velório;
+2. **perto do valor novo** tem de haver sinal de correção, na mesma cláusula
+   (cortada em `,`, `mas`, `porque`…): marca de correção até ~6 palavras antes
+   (`na verdade a cidade é…`, `Muda a cidade para…`, `Corrigindo:`), o rótulo do
+   campo (`a cidade é…`, `ele nasceu em…`, `O velório será na…`), ou o antigo
+   **negado** junto do novo (`não é Sorocaba, é Campinas`);
+3. o antigo citado **afirmado** barra (`morou em Sorocaba`, mesmo com uma marca
+   em outra cláusula do mesmo período — `"na real ele morava em Sorocaba mas
+   trabalhava em Campinas"` não corrige a cidade) — citado junto da negação não
+   barra.
+
+Vale para `nome`, `cidade`, `nascimento`, `falecimento`, `velorio` e
+`sepultamento` (texto ou data em qualquer grafia: `15/03/1940`, `15 de março de
+1940`, `quinze de marco de 1940`, `15/03/40`, `1940-03-15`, `1º de maio`).
+Ficam de fora `mensagem` (texto longo que o agente reformula) e voz (não é
+texto do visitante).
+
+- Acentos, abreviaturas de endereço (`Av.` ↔ `Avenida`, `R.` ↔ `Rua`…) e
+  espaços são normalizados nos **dois** lados (`São Paulo` no banco vs `Sao
+  Paulo` na fala). O que ficou de fora do N1: grafias sem acento de meses no
+  meio de data por extenso só casam com o mesmo dígito.
+- O valor novo **ausente** da fala não é correção: o guard segue valendo
+  contra o agente que troca campo sozinho (caso do PR #17) **e** contra o turno
+  seguinte que tenta devolver o valor antigo.
+- Revisado contra o histórico real do gateway (26/dez/2026): as 7 correções
+  legítimas continuam entrando (inclusive as duas da prova) e as 3
+  "des-correções" continuam barradas; dado de parente (`meu filho Pedro
+  Henrique Andrade vai fazer o discurso`, `somos de Belo Horizonte`) não troca
+  mais o campo (era falso positivo do B2).
+- Com `correct` malformado **e** o valor novo na fala, a correção entra (erro
+  de formato do agente não recusa pedido legítimo); o `correct_dropped` segue
+  no log, sem `correct_notice`.
+
+### Botão "Ouvir" da nota de voz nunca fica morto (26/dez/2026, t_fe73412f)
+
+Na mesma prova o botão "Ouvir a nota de voz" da fala mais recente ficava
+`disabled` e **não voltava** até recarregar a página. Causa: o download do
+artefato (`fetchArtifactBytes`) não tinha prazo em nenhum ponto
+(`createSession` → `fetch` → corpo), e o `VoiceNote` só limpava o `disabled`
+no `finally` — requisição pendurada = botão morto, sem mensagem. Em falha, o
+`onUnavailable` ainda fazia o chat marcar a nota como `unavailable` e a bolha
+**sumia**.
+
+- `fetchArtifactBytes` tem prazo (20 s; `artifactTimeoutMs`): aborta o
+  `fetch` **e** fecha a promise por `withTimeout` mesmo se o fetcher ignorar o
+  `signal`. Estourado vira `MemorialApiError('artifact_timeout')`. O prazo cobre
+  também a **criação da sessão** (`POST /sessions` dentro do mesmo controller;
+  sem sessão — aba nova ou depois de 401 — um `/sessions` pendurado travava o
+  botão de novo, B4 do parecer do PR #22); estourado o prazo, um "Tentar de
+  novo" cria sessão nova (a promise pendurada é esquecida).
+- `VoiceNote` baixa os bytes **uma vez por nota** (waveform e clique
+  compartilham a mesma promise) e tenta a waveform uma vez por url (sem loop
+  de GET). `disabled` só enquanto o download roda (`estadoDoBotaoDeVoz` em
+  `chatShell.ts`, pura e testada).
+- Se o áudio falha depois de pronto, a bolha **não some**: mostra o motivo
+  ("O áudio demorou demais para chegar." / "Não foi possível carregar o
+  áudio.") e o mesmo botão vira **"Tentar de novo"**, que refaz o download.
+  `unavailable` vindo do servidor (voz desligada, limite, expirada) continua
+  sem player — é uma resposta só-texto, não um erro de exibição.
+- Testes: `src/lib/memorialApi.test.mjs` (timeout), `src/lib/chatShell.test.mjs`
+  (`withTimeout`), `src/components/VoiceNote.test.mjs` (fluxo + HTML real do
+  componente via jiti + `react-dom/server`).
 
 ## Abertura e ação da imagem (E2)
 

@@ -127,6 +127,92 @@ export async function audioDuration(bytes: ArrayBuffer): Promise<number | null> 
 }
 
 /**
+ * Timeout para qualquer promise (26/dez/2026, t_fe73412f — botão "Ouvir"
+ * travado em produção). O download do artefato não tinha prazo: com a rede
+ * pendurada a promise nunca resolvia e o botão ficava `disabled` até
+ * recarregar a página. Quem chama decide o que fazer com a rejeição — aqui
+ * só garantimos que ela ACONTECE.
+ *
+ * O timer é limpo nos dois caminhos (resolve/rejeita) para não segurar o loop.
+ */
+export class TimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TimeoutError';
+  }
+}
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  if (!Number.isFinite(ms) || ms <= 0) return promise;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TimeoutError(message)), ms);
+  });
+  return Promise.race([promise, prazo]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/**
+ * Estado do botão de voz a partir do que está acontecendo (26/dez/2026,
+ * t_fe73412f). Pura — o componente só traduz para atributos. Regras:
+ * - `disabled` SÓ enquanto o download roda (`carregando`), e o `finally` do
+ *   componente sempre o limpa: nunca fica preso sem prazo;
+ * - com falha, o botão fica HABILITADO com rótulo "Tentar de novo" e o
+ *   motivo aparece no lugar da waveform — sem botão morto.
+ */
+export type EstadoBotaoVoz = {
+  disabled: boolean;
+  /** Rótulo acessível do botão. */
+  ariaLabel: string;
+  /** Texto do rodapé (duração / "Ouvir" / "Tentar de novo"). */
+  rotape: string;
+  /** Motivo exibido no lugar da waveform quando há falha. */
+  motivo: string | null;
+};
+
+export const VOICE_NOTE_ROTULO_OUVIR = 'Ouvir a nota de voz';
+export const VOICE_NOTE_ROTULO_PAUSAR = 'Pausar a nota de voz';
+export const VOICE_NOTE_ROTULO_TENTAR = 'Tentar de novo';
+export const VOICE_NOTE_ERRO = 'Não foi possível carregar o áudio.';
+export const VOICE_NOTE_TIMEOUT = 'O áudio demorou demais para chegar.';
+
+/** Traduz o erro do download em frase curta para o visitante. */
+export function motivoDoAudio(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error && (error as { code?: unknown }).code === 'artifact_timeout') {
+    return VOICE_NOTE_TIMEOUT;
+  }
+  return VOICE_NOTE_ERRO;
+}
+
+export function estadoDoBotaoDeVoz(atual: {
+  tocando: boolean;
+  carregando: boolean;
+  falha: string | null;
+  duracaoS: number | null;
+  progresso: number;
+  formatar: (segundos: number) => string;
+}): EstadoBotaoVoz {
+  if (atual.tocando) {
+    return {
+      disabled: atual.carregando,
+      ariaLabel: VOICE_NOTE_ROTULO_PAUSAR,
+      rotape: atual.formatar(atual.progresso * (atual.duracaoS ?? 0)),
+      motivo: null,
+    };
+  }
+  if (atual.falha) {
+    return { disabled: atual.carregando, ariaLabel: VOICE_NOTE_ROTULO_TENTAR, rotape: VOICE_NOTE_ROTULO_TENTAR, motivo: atual.falha };
+  }
+  return {
+    disabled: atual.carregando,
+    ariaLabel: VOICE_NOTE_ROTULO_OUVIR,
+    rotape: atual.duracaoS ? atual.formatar(atual.duracaoS) : 'Ouvir',
+    motivo: null,
+  };
+}
+
+/**
  * Amplitude de um áudio como bytes (WAV/MP3) via Web Audio. Devolve `null`
  * quando o navegador não consegue decodificar (formato, ausência de
  * AudioContext) — o balão cai nas barras fixas e nada quebra.
