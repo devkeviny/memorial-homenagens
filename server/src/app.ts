@@ -53,6 +53,8 @@ export interface MemorialRuntimeOptions {
   /** Rate limits do chat e da criação de sessão (spec 006 Task 1; teste injeta). */
   chatRate?: { max: number; windowMs: number };
   sessionsRate?: { max: number; windowMs: number };
+  /** Origem do site autorizada no CORS (spec 006 Task 2); ausente = sem CORS. */
+  allowedOrigin?: string;
   /** Voz das respostas do agente no chat (audio-service). */
   replyVoice?: ReplyVoicePort;
   chatVoice?: ChatVoiceService;
@@ -82,6 +84,8 @@ export interface MemorialRuntime {
   /** Rate limiters do atendimento (spec 006 Task 1). */
   chatRate: RateLimiter;
   sessionsRate: RateLimiter;
+  /** Origem autorizada no CORS (spec 006 Task 2). */
+  allowedOrigin?: string;
   close(): void;
 }
 
@@ -95,6 +99,10 @@ function json(res: ServerResponse, status: number, body: unknown): number {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    // Headers de segurança (spec 006, Task 2): toda resposta JSON é API —
+    // nunca deve renderizar em frame, nem ser sniffada como outro tipo.
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'DENY',
   });
   res.end(JSON.stringify(body));
   return status;
@@ -409,6 +417,24 @@ async function handle(
   res: ServerResponse,
   runtime: MemorialRuntime,
 ): Promise<number> {
+  // CORS restrito (spec 006, Task 2): só o domínio do site recebe
+  // Access-Control-Allow-Origin — API pública SEM "*" (evita abuso de origem
+  // arbitrária com credenciais de sessão). Pré-voo responde direto.
+  const origin = req.headers.origin;
+  const allowedOrigin = runtime.allowedOrigin;
+  if (allowedOrigin) {
+    if (origin && origin === allowedOrigin) {
+      res.setHeader('access-control-allow-origin', allowedOrigin);
+      res.setHeader('vary', 'Origin');
+      res.setHeader('access-control-allow-headers', 'authorization, content-type');
+      res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'cache-control': 'no-store' });
+      res.end();
+      return 204;
+    }
+  }
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
   const method = req.method ?? 'GET';
@@ -772,6 +798,7 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     /** Rate limiters do atendimento (spec 006 Task 1) — o handler consome. */
     chatRate,
     sessionsRate,
+    allowedOrigin: options.allowedOrigin,
     close: () => {
       poller.stop();
       retention.stop();

@@ -105,6 +105,24 @@ export interface AtendimentoServiceOptions {
   logger?: (entry: SafeLogEntry) => void;
 }
 
+/**
+ * Tetos por campo do state (spec 006, Task 2 — chat-security.5): texto livre
+ * demais entra no TTS e no prompt do gateway; o teto é do servidor, não do
+ * cliente. Excedente = EnvelopeFormatError('state') → acolhimento, sem card.
+ */
+export const STATE_FIELD_MAX: Readonly<Record<string, number>> = {
+  nome: 200,
+  cidade: 120,
+  mensagem: 2000,
+  nascimento: 40,
+  falecimento: 40,
+  velorio: 60,
+  sepultamento: 60,
+  voz: 60,
+  voice_profile_id: 120,
+  engine: 40,
+};
+
 /** Resposta de um turno do atendimento (contrato de `POST /api/memorial/chat`). */
 export interface AtendimentoChatResponse {
   reply: string;
@@ -296,7 +314,10 @@ export class AtendimentoService {
           if (key === 'voice_revision') {
             return (typeof value === 'string' && value.trim() !== '') || (typeof value === 'number' && Number.isInteger(value) && value > 0);
           }
-          return typeof value === 'string' && value.trim() !== '';
+          if (typeof value !== 'string' || value.trim() === '') return false;
+          // Teto por campo (spec 006, Task 2): excedente é formato inválido.
+          const max = STATE_FIELD_MAX[key];
+          return max === undefined || value.length <= max;
         };
         if (Object.keys(state).some((key) => !allowed(key, state[key]))) throw new EnvelopeFormatError('state');
         // Música NUNCA entra pelo state do modelo: ela só é gravada pela
