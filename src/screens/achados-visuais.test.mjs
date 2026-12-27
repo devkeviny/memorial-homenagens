@@ -1,0 +1,27 @@
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+/**
+ * Achados "corrigir agora" da revisão visual do frontend (cartão t_b7dc6e55).
+ * Um teste por item: as travas que não podem regredir.
+ */
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const srcRoot = path.resolve(here, '..');
+const repoRoot = path.resolve(srcRoot, '..');
+const read = (rel) => readFile(path.resolve(repoRoot, rel), 'utf8');
+
+test('1 chat mobile: contêiner usa 100dvh descontando o header de 77px; viewport com interactive-widget', async () => {
+  const chat = await read('src/screens/ChatScreen.tsx');
+  assert.ok(chat.includes('h-[calc(100dvh-77px)] md:h-screen'), 'contêiner do chat desconta o header de 77px em 100dvh');
+  assert.equal(chat.includes('calc(100vh-4rem)'), false, 'não voltou o calc(100vh-4rem) que empurra o compositor abaixo da dobra');
+  const html = await read('index.html');
+  assert.match(html, /name="viewport"[^>]*interactive-widget=resizes-content/);
+  assert.match(html, /body class="[^"]*min-h-dvh/);
+  const app = await read('src/App.tsx');
+  assert.match(app, /min-h-dvh md:h-screen md:max-h-screen/, 'wrapper na altura dinâmica do viewport');
+  assert.match(app, /<main className="flex-1 flex flex-col min-h-0 md:h-full/, 'main flex-1/min-h-0: a altura do chat é calculada, não soma com o header');
+});
