@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { createHash, createHmac } from 'node:crypto';
 
 import { AudioServiceJobAdapter, isTestFixtureTrack, requestDigest } from '../src/adapters/audioServiceJob.js';
-import { ApiError, canonicalJson, type CardData, type MemorialJob } from '../src/types.js';
+import { buildNarrationText, idadeNaDataDoFalecimento, ApiError, canonicalJson, type CardData, type MemorialJob } from '../src/types.js';
 
 const CONFIRMATION_KEY = 'chave-de-recibos-com-mais-de-32-caracteres';
 
@@ -81,7 +81,7 @@ test('F4 recibo: digest e assinatura batem com o vetor do Python (confirmation.p
     preset_id: 'velorio',
     tts: {
       model: 'fish-v1',
-      input: 'É com profundo pesar que comunicamos o falecimento de João da Silva, ocorrido em 20/11/2026, em São Paulo/SP.',
+      input: buildNarrationText(baseData),
       language: 'pt',
       response_format: 'wav',
     },
@@ -90,11 +90,13 @@ test('F4 recibo: digest e assinatura batem com o vetor do Python (confirmation.p
     idempotency_key: 'memorial:abc123',
     overrides: { bed_pct: 10 },
   };
-  // Vetor calculado com json.dumps(sort_keys=True, separators, ensure_ascii=False).
-  assert.equal(requestDigest(body), '0178745a49e1327f7ff427d94da612b8c14bfef83267b33532e0c397620c152b');
+  // Vetor recalculado (27/12/2026) com o roteiro da identificação tripla
+  // (fecho + idade); calculado com json.dumps(sort_keys=True, separators,
+  // ensure_ascii=False) no lado do gateway.
+  assert.equal(requestDigest(body), 'e169c8553c3c3683e973e33e4528200a0e0e4eb8afd7688419dc8c70e8bebbea');
   assert.equal(
     createHash('sha256').update(canonicalJson(body)).digest('hex'),
-    '0178745a49e1327f7ff427d94da612b8c14bfef83267b33532e0c397620c152b',
+    'e169c8553c3c3683e973e33e4528200a0e0e4eb8afd7688419dc8c70e8bebbea',
   );
 
   const adapter = new AudioServiceJobAdapter({
@@ -299,4 +301,149 @@ test('F4 adapter: busca e catálogo mapeiam candidatos; erro vira 502 opaco', as
     adapter.searchMusic('falha'),
     (error: unknown) => error instanceof ApiError && error.code === 'music_search_failed' && !error.message.includes('interno'),
   );
+});
+
+// ---------------------------------------------------------------------------
+// Identificação tripla (skill vinheta-nota-falecimento v2.0.0, §2/§6) — ordem
+// do Kevinny de 25/12/2026: nome completo na abertura, nome/primeiro nome com
+// idade no corpo, fecho literal com nome completo. Data de nascimento nunca
+// narrada; idade calculada na data do falecimento.
+// ---------------------------------------------------------------------------
+
+test('roteiro: identificação tripla — fecho com nome completo e sem data de nascimento', () => {
+  const text = buildNarrationText(baseData);
+  // Abertura com nome completo.
+  assert.match(text, /^É com profundo pesar que comunicamos o falecimento de João da Silva, ocorrido em 20\/11\/2026/);
+  // Corpo com primeiro nome e idade calculada na data do falecimento (72).
+  assert.match(text, /Aos 72 anos de idade, João deixa um legado/);
+  // Fecho literal com o nome completo.
+  assert.ok(text.endsWith('Acabamos de comunicar o falecimento de João da Silva.'));
+  // A data de nascimento NUNCA é narrada.
+  assert.equal(text.includes('15/04/1954'), false);
+  assert.equal(text.includes('nascimento'), false);
+  assert.equal(text.includes('começou em'), false);
+});
+
+test('roteiro: idade usa a data do falecimento, não a data atual', () => {
+  assert.equal(idadeNaDataDoFalecimento(baseData), 72);
+  // Falecimento na véspera do aniversário: ainda não completou.
+  assert.equal(
+    idadeNaDataDoFalecimento({ ...baseData, nascimento: '15/04/1954', falecimento: '14/04/2026' }),
+    71,
+  );
+  // No dia do aniversário: completa.
+  assert.equal(
+    idadeNaDataDoFalecimento({ ...baseData, nascimento: '15/04/1954', falecimento: '15/04/2026' }),
+    72,
+  );
+  // Falecimento pouco depois do aniversário no mesmo ano.
+  assert.equal(
+    idadeNaDataDoFalecimento({ ...baseData, nascimento: '01/01/1954', falecimento: '02/01/2027' }),
+    73,
+  );
+});
+
+test('roteiro: texto entra no corpo TTS do dispatch (fecho presente no job)', async (t) => {
+  const gateway = await mockGateway((path) => {
+    if (path === '/v1/vinheta/jobs') return { status: 202, json: { job_id: 'vin_txt1', status: 'queued' } };
+    return { status: 404, json: {} };
+  });
+  t.after(() => gateway.close());
+
+  const adapter = new AudioServiceJobAdapter({
+    baseUrl: gateway.url,
+    apiKey: 'test-only-audio-key',
+    confirmationKey: CONFIRMATION_KEY,
+  });
+  await adapter.createJob({
+    jobId: 'mem_job_txt',
+    dataVersion: 1,
+    dataHash: 'a'.repeat(64),
+    data: baseData,
+    idempotencyKey: 'idem-txt',
+  });
+  const sent = gateway.jobs[0]!;
+  const ttsInput = (sent.tts as Record<string, unknown>).input as string;
+  assert.ok(ttsInput.endsWith('Acabamos de comunicar o falecimento de João da Silva.'));
+  assert.ok(ttsInput.includes('Aos 72 anos de idade'));
+  assert.equal(ttsInput.includes('15/04/1954'), false);
+});
+
+// ---------------------------------------------------------------------------
+// Fallback determinístico de música (P2 do diagnóstico t_e7ccfa5f): sem
+// `musica` confirmada, o bed padrão vem da flag AUDIO_DEFAULT_MUSIC_CATALOG_ID
+// (vazio/ausente = comportamento atual, `type: none`).
+// ---------------------------------------------------------------------------
+
+test('fallback música: sem AUDIO_DEFAULT_MUSIC_CATALOG_ID o job sai com type none', async (t) => {
+  delete process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID;
+  const semMusica: CardData = { ...baseData, musica: undefined };
+  const gateway = await mockGateway((path) => {
+    if (path === '/v1/vinheta/jobs') return { status: 202, json: { job_id: 'vin_m1', status: 'queued' } };
+    return { status: 404, json: {} };
+  });
+  t.after(() => gateway.close());
+
+  const adapter = new AudioServiceJobAdapter({
+    baseUrl: gateway.url,
+    apiKey: 'test-only-audio-key',
+    confirmationKey: CONFIRMATION_KEY,
+  });
+  await adapter.createJob({
+    jobId: 'mem_job_m1',
+    dataVersion: 1,
+    dataHash: 'a'.repeat(64),
+    data: semMusica,
+    idempotencyKey: 'idem-m1',
+  });
+  assert.deepEqual(gateway.jobs[0]!.music, { type: 'none' });
+});
+
+test('fallback música: AUDIO_DEFAULT_MUSIC_CATALOG_ID vira catalog_id quando não há música', async (t) => {
+  process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID = 'piano_suave_solene';
+  t.after(() => delete process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID);
+  const semMusica: CardData = { ...baseData, musica: undefined };
+  const gateway = await mockGateway((path) => {
+    if (path === '/v1/vinheta/jobs') return { status: 202, json: { job_id: 'vin_m2', status: 'queued' } };
+    return { status: 404, json: {} };
+  });
+  t.after(() => gateway.close());
+
+  const adapter = new AudioServiceJobAdapter({
+    baseUrl: gateway.url,
+    apiKey: 'test-only-audio-key',
+    confirmationKey: CONFIRMATION_KEY,
+  });
+  await adapter.createJob({
+    jobId: 'mem_job_m2',
+    dataVersion: 1,
+    dataHash: 'a'.repeat(64),
+    data: semMusica,
+    idempotencyKey: 'idem-m2',
+  });
+  assert.deepEqual(gateway.jobs[0]!.music, { catalog_id: 'piano_suave_solene' });
+});
+
+test('fallback música: música confirmada do visitante SEMPRE vence o default', async (t) => {
+  process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID = 'cordas_serenas';
+  t.after(() => delete process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID);
+  const gateway = await mockGateway((path) => {
+    if (path === '/v1/vinheta/jobs') return { status: 202, json: { job_id: 'vin_m3', status: 'queued' } };
+    return { status: 404, json: {} };
+  });
+  t.after(() => gateway.close());
+
+  const adapter = new AudioServiceJobAdapter({
+    baseUrl: gateway.url,
+    apiKey: 'test-only-audio-key',
+    confirmationKey: CONFIRMATION_KEY,
+  });
+  await adapter.createJob({
+    jobId: 'mem_job_m3',
+    dataVersion: 1,
+    dataHash: 'a'.repeat(64),
+    data: baseData, // musica confirmada: piano_suave_solene
+    idempotencyKey: 'idem-m3',
+  });
+  assert.deepEqual(gateway.jobs[0]!.music, { catalog_id: 'piano_suave_solene' });
 });
