@@ -63,7 +63,7 @@ export const ThemeToggle: React.FC<ThemeToggleProps> = ({ className = '', varian
             }`}
           >
             <Icon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{label}</span>
+            <span className="whitespace-nowrap">{label}</span>
           </button>
         );
       })}

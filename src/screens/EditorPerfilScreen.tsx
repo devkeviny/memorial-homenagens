@@ -4,7 +4,6 @@ import {
   Upload, 
   Download, 
   Check, 
-  Bookmark, 
   Layers, 
   ArrowRight, 
   Move
@@ -93,7 +92,6 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
   const [badgeText, setBadgeText] = useState('LUTO');
   const [nameText, setNameText] = useState('');
   const [datesText, setDatesText] = useState('');
-  const [isSaved, setIsSaved] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -402,25 +400,6 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
     document.body.removeChild(a);
   };
 
-  // Baixar a foto de perfil pronta (nada de "salvar no histórico" fingido:
-  // o histórico do site vem do atendimento; aqui a pessoa leva o arquivo).
-  const handleSaveToHistory = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    try {
-      const url = canvas.toDataURL('image/png');
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = `foto-perfil-${asciiFilename(nameText || 'memorial')}.png`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      setIsSaved(true);
-      setTimeout(() => setIsSaved(false), 3000);
-    } catch (e) {
-      console.error('Erro ao baixar a foto de perfil:', e);
-    }
-  };
 
   return (
     <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn select-none font-sans">
@@ -431,6 +410,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
         onChange={handleFileChange}
         accept="image/*"
         className="hidden"
+        aria-label="Escolher foto do ente querido (JPG, PNG ou WebP)"
       />
 
       {/* Image Touch Modal for 1:1 square circular crop */}
@@ -515,11 +495,14 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
               const isSelected = frame === f.id;
 
               return (
-                <div
+                <button
                   key={f.id}
+                  type="button"
                   onClick={() => setFrame(f.id)}
                   onDoubleClick={() => handleGoToCustomize(f.id)}
-                  className={`group relative rounded-[24px] cursor-pointer transition-all duration-300 select-none overflow-hidden aspect-square card-tactile ${
+                  aria-pressed={isSelected}
+                  aria-label={`${f.name}${isSelected ? ' — selecionado' : ''}`}
+                  className={`group relative rounded-[24px] cursor-pointer text-left transition-all duration-300 select-none overflow-hidden aspect-square card-tactile ${
                     isSelected
                       ? 'border-[3px] border-accent-wine shadow-lg scale-[1.01]'
                       : 'border-[3px] border-hairline hover:border-accent-wine/40 bg-surface shadow-sm'
@@ -604,7 +587,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                       </div>
                     )}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -712,32 +695,17 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </button>
                 )}
 
+                {/* Item 8: UM único botão de download. Sem foto, desabilitado com
+                    texto honesto — antes havia dois ativos que não faziam nada. */}
                 <button
                   type="button"
                   onClick={handleDownload}
-                  className="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl btn-tactile-white text-xs sm:text-sm font-semibold transition-all cursor-pointer font-sans"
+                  disabled={!imageSrc}
+                  aria-disabled={!imageSrc}
+                  className="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl btn-tactile-white text-xs sm:text-sm font-semibold transition-all cursor-pointer font-sans disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Baixar Foto Pronta (PNG 1080px)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleSaveToHistory}
-                  disabled={isSaved}
-                  className="flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl btn-tactile text-secondary hover:text-primary text-xs font-medium transition-all cursor-pointer font-sans"
-                >
-                  {isSaved ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-500" />
-                      <span className="text-emerald-500 font-semibold">Foto baixada</span>
-                    </>
-                  ) : (
-                    <>
-                      <Bookmark className="w-4 h-4 text-accent-wine" />
-                      <span>Baixar a foto</span>
-                    </>
-                  )}
+                  <span>{imageSrc ? 'Baixar Foto Pronta (PNG 1080px)' : 'Carregue uma foto para baixar'}</span>
                 </button>
               </div>
             </div>
@@ -807,6 +775,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
                   <input
                     type="range"
+                    aria-label="Zoom da imagem"
                     min="0.8"
                     max="2.5"
                     step="0.05"
@@ -824,6 +793,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                     </div>
                     <input
                       type="range"
+                      aria-label="Mover horizontal"
                       min="-200"
                       max="200"
                       step="5"
@@ -840,6 +810,7 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                     </div>
                     <input
                       type="range"
+                      aria-label="Mover vertical"
                       min="-200"
                       max="200"
                       step="5"
@@ -859,8 +830,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Selo Superior</span>
+                    <label htmlFor="perfil-selo" className="text-[13px] text-secondary mb-1 block font-sans">Selo Superior</label>
                     <input
+                      id="perfil-selo"
                       type="text"
                       value={badgeText}
                       onChange={(e) => setBadgeText(e.target.value)}
@@ -870,8 +842,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Nome do Ente</span>
+                    <label htmlFor="perfil-nome" className="text-[13px] text-secondary mb-1 block font-sans">Nome do Ente</label>
                     <input
+                      id="perfil-nome"
                       type="text"
                       value={nameText}
                       onChange={(e) => setNameText(e.target.value)}
@@ -881,8 +854,9 @@ export const EditorPerfilScreen: React.FC<EditorPerfilScreenProps> = ({ onNaviga
                   </div>
 
                   <div>
-                    <span className="text-[13px] text-secondary mb-1 block font-sans">Anos / Datas</span>
+                    <label htmlFor="perfil-datas" className="text-[13px] text-secondary mb-1 block font-sans">Anos / Datas</label>
                     <input
+                      id="perfil-datas"
                       type="text"
                       value={datesText}
                       onChange={(e) => setDatesText(e.target.value)}

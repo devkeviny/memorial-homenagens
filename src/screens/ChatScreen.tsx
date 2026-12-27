@@ -7,7 +7,7 @@ import {
 import { ScreenId } from '../types';
 import { MemorialApi, MemorialCard, MemorialResponse, MemorialJob, VoicesResponse } from '../lib/memorialApi';
 import {
-  describeError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
+  describeError, describeNetworkError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
 } from '../lib/chatState';
 import {
   approvedVoices, canConfirmVoice, cardVoice, voiceSelectionState, withVoiceSelection, withoutVoiceSelection, VoiceOption, VoiceMode,
@@ -475,7 +475,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (busy) return;
     setBusy(true); setError('');
     try { await action(); }
-    catch (err) { setError(describeError(err)); }
+    catch (err) { setError(describeNetworkError(err) ?? describeError(err)); }
     finally { setBusy(false); choiceLock.current = false; }
   };
 
@@ -909,7 +909,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const confirmBlocked = busy || version === null || !card || !canConfirmVoice(voiceMode);
 
   return (
-    <div className={`flex flex-col w-full h-[calc(100vh-4rem)] md:h-screen bg-transparent relative overflow-hidden ${CHAT_FONT}`}>
+    <div className={`flex flex-col w-full h-[calc(100dvh-77px)] md:h-screen bg-transparent relative overflow-hidden ${CHAT_FONT}`}>
       <div className="w-full flex items-center justify-between px-4 sm:px-8 py-3.5 bg-surface/85 border-b border-hairline backdrop-blur-xl z-20">
         <div className="flex items-center gap-3">
           <button onClick={() => onNavigate('home')} className="w-11 h-11 flex items-center justify-center rounded-xl btn-tactile text-secondary shrink-0" aria-label="Voltar ao início"><ArrowLeft className="w-5 h-5 text-accent-wine" /></button>
@@ -957,7 +957,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                     <button
                       type="button"
                       onClick={() => retryMessage(message)}
-                      className={`text-[12px] ${CHAT_PALETTE.erroNaBolha}`}
+                      className={`inline-flex items-center gap-1 min-h-11 px-2 -mx-2 text-[12px] ${CHAT_PALETTE.erroNaBolha}`}
                       data-retry
                     >
                       <AlertCircle className="w-3.5 h-3.5" /> Tentar novamente

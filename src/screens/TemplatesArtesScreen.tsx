@@ -283,11 +283,14 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
               const isSelected = selectedTemplate.id === tmpl.id;
 
               return (
-                <div
+                <button
                   key={tmpl.id}
+                  type="button"
                   onClick={() => setSelectedTemplate(tmpl)}
                   onDoubleClick={() => handleGoToCustomize(tmpl)}
-                  className={`group relative rounded-[24px] cursor-pointer transition-all duration-300 select-none overflow-hidden aspect-[3/4] card-tactile ${
+                  aria-pressed={isSelected}
+                  aria-label={`${tmpl.label} (${tmpl.tag})${isSelected ? ' — selecionado' : ''}`}
+                  className={`group relative rounded-[24px] cursor-pointer text-left transition-all duration-300 select-none overflow-hidden aspect-[3/4] card-tactile ${
                     isSelected
                       ? 'border-[3px] border-accent-wine shadow-lg scale-[1.01]'
                       : 'border-[3px] border-hairline hover:border-accent-wine/40 bg-surface shadow-sm'
@@ -378,7 +381,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -518,10 +521,11 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1 font-sans">
+                  <label htmlFor="templates-nome" className="block text-xs font-semibold text-secondary mb-1 font-sans">
                     Nome Completo
                   </label>
                   <input
+                    id="templates-nome"
                     type="text"
                     value={nome}
                     onChange={(e) => setNome(e.target.value)}
@@ -531,10 +535,11 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1 font-sans">
+                  <label htmlFor="templates-datas" className="block text-xs font-semibold text-secondary mb-1 font-sans">
                     Datas (Nascimento e Falecimento)
                   </label>
                   <input
+                    id="templates-datas"
                     type="text"
                     value={datas}
                     onChange={(e) => setDatas(e.target.value)}
@@ -545,12 +550,13 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-secondary font-sans">
+                    <label htmlFor="templates-mensagem" className="block text-xs font-semibold text-secondary font-sans">
                       Mensagem de Conforto
                     </label>
                     <span className="text-[13px] text-muted font-sans">Sugestões rápidas abaixo</span>
                   </div>
                   <textarea
+                    id="templates-mensagem"
                     rows={3}
                     value={mensagem}
                     onChange={(e) => setMensagem(e.target.value)}
@@ -596,10 +602,11 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1 font-sans">
+                  <label htmlFor="templates-cerimonia" className="block text-xs font-semibold text-secondary mb-1 font-sans">
                     Cerimônia / Local (Opcional)
                   </label>
                   <input
+                    id="templates-cerimonia"
                     type="text"
                     value={cerimonia}
                     onChange={(e) => setCerimonia(e.target.value)}
