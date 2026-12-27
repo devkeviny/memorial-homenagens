@@ -15,8 +15,8 @@ import type { CardData } from '../types.js';
  */
 
 export const PROGRESS_FIELDS = [
-  'nome', 'nascimento', 'falecimento', 'cidade', 'velorio', 'sepultamento', 'mensagem',
-  'voz', 'voice_profile_id', 'voice_revision', 'engine',
+  'nome', 'apelido', 'tipo_peca', 'nascimento', 'falecimento', 'cidade', 'velorio',
+  'sepultamento', 'mensagem', 'voz', 'voice_profile_id', 'voice_revision', 'engine',
 ] as const;
 
 export type ProgressField = (typeof PROGRESS_FIELDS)[number];
