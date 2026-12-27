@@ -52,6 +52,8 @@ export interface NarrationInput {
   velorio?: string;
   sepultamento?: string;
   mensagem?: string;
+  /** Tipo de peça: 'nota' (padrão), 'aviso_horario' ou 'aviso_sepultamento'. */
+  tipo_peca?: 'nota' | 'aviso_horario' | 'aviso_sepultamento';
 }
 
 const UNIDADES = ['zero', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove'];
@@ -329,7 +331,11 @@ function blocoIdade(nome: string, apelido: string, idade: number | null): string
 }
 
 /** Bloco 4 — velório: o verbo segue o estado real do evento. */
+/** O campo diz, em linguagem natural, que a cerimônia NÃO vai existir? */
+const CERIMONIA_AUSENTE_RE = /n(?:ã|a)o haver(?:á|a)|sem (?:vel(?:ó|o)rio|sepultamento)|n(?:ã|a)o h(?:á|a)|cancelad/i;
+
 function blocoVelorio(nome: string, velorio: string, falecimento: string): string {
+  if (CERIMONIA_AUSENTE_RE.test(velorio)) return '';
   const when = parseWhen(velorio);
   const continuo = Boolean(when.relative && /hoje|agora|neste momento/.test(when.relative));
   const verbo = continuo || mesmoDia(when.date, parseWhen(falecimento).date)
@@ -350,6 +356,7 @@ function blocoVelorio(nome: string, velorio: string, falecimento: string): strin
 
 /** Bloco 5 — sepultamento: data (relativa só se veio do dado), hora e local. */
 function blocoSepultamento(sepultamento: string, falecimento: string): string {
+  if (CERIMONIA_AUSENTE_RE.test(sepultamento)) return '';
   const when = parseWhen(sepultamento);
   let quando = '';
   if (when.relative) quando = when.relative;
@@ -365,7 +372,14 @@ function blocoSepultamento(sepultamento: string, falecimento: string): string {
   return `O sepultamento será realizado ${partes.join(', ')}.`;
 }
 
-/** Monta o texto da vinheta seguindo o modelo editorial da skill (v2.0.0 §6). */
+/** Abertura dos avisos (peças curtas, fora do roteiro de nota de falecimento). */
+const ABERTURA_AVISO = 'Atenção, avisamos mudança de horário.';
+const ABERTURA_AVISO_SEPULTAMENTO = 'Avisamos o sepultamento.';
+
+/** Monta o texto da vinheta seguindo o modelo editorial da skill (v2.0.0 §6).
+ * Tipos de peça (t_617c5124): além da nota de falecimento, avisos curtos —
+ * mudança de horário do velório e aviso de sepultamento — sem os blocos que
+ * só pertencem à nota (idade, convite, conforto, fecho de falecimento). */
 export function buildNarrationText(data: NarrationInput): string {
   const nome = limpar(data.nome);
   const apelido = limpar(data.apelido);
@@ -376,7 +390,27 @@ export function buildNarrationText(data: NarrationInput): string {
   const sepultamento = limpar(data.sepultamento);
   const mensagem = limpar(data.mensagem);
   const idade = idadeNaData(nascimento, falecimento);
+  const tipo = data.tipo_peca ?? 'nota';
 
+  // Palavra da família: vai como foi escrita (não reescrevemos a mensagem);
+  // só garante fim de frase para a locução não emendar com o bloco seguinte.
+  const palavraFamilia = mensagem ? (/['\".!?…]$/.test(mensagem) ? mensagem : `${mensagem}.`) : '';
+
+  // ---- Avisos (peças curtas) --------------------------------------------
+  if (tipo === 'aviso_horario') {
+    const blocos: string[] = [ABERTURA_AVISO];
+    if (velorio) blocos.push(`O velório de ${nome} passará a ser realizado ${quadroQuando(blocoVelorio(nome, velorio, falecimento))}.`);
+    if (mensagem) blocos.push(palavraFamilia);
+    return blocos.filter((bloco) => bloco && bloco.trim() !== '').join(' ').replace(/\s+/g, ' ').trim();
+  }
+  if (tipo === 'aviso_sepultamento') {
+    const blocos: string[] = [ABERTURA_AVISO_SEPULTAMENTO];
+    if (sepultamento) blocos.push(`O sepultamento de ${nome} será realizado ${quadroQuando(blocoSepultamento(sepultamento, falecimento))}.`);
+    if (mensagem) blocos.push(palavraFamilia);
+    return blocos.filter((bloco) => bloco && bloco.trim() !== '').join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  // ---- Nota de falecimento (padrão) -------------------------------------
   const blocos: string[] = [ABERTURA];
 
   if (nome) {
@@ -386,11 +420,21 @@ export function buildNarrationText(data: NarrationInput): string {
   if (velorio) blocos.push(blocoVelorio(nome, velorio, falecimento));
   if (sepultamento) blocos.push(blocoSepultamento(sepultamento, falecimento));
   blocos.push(CONVITE);
-  // Palavra da família: vai como foi escrita (não reescrevemos a mensagem);
-  // só garante fim de frase para a locução não emendar com o bloco seguinte.
-  if (mensagem) blocos.push(/[.!?…"']$/.test(mensagem) ? mensagem : `${mensagem}.`);
+  if (mensagem) blocos.push(palavraFamilia);
   blocos.push(CONFORTO);
   if (nome) blocos.push(`Acabamos de comunicar o falecimento de ${nome}${apelido ? `, ${apelido}` : ''}.`);
 
-  return blocos.filter(bloco => bloco && bloco.trim() !== '').join(' ').replace(/\s+/g, ' ').trim();
+  return blocos.filter((bloco) => bloco && bloco.trim() !== '').join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Tira o verbo inicial ("O velório de X será realizado"/"O sepultamento de X
+ * será realizado") do bloco e devolve só o quadro (quando/horário/local) para
+ * embutir nas frases dos avisos. Sem conteúdo aproveitável, volta vazio. */
+function quadroQuando(bloco: string): string {
+  const semVerbo = bloco
+    .replace(/^O velório[^,]*?(?:será realizado|está sendo realizado)\s*/i, '')
+    .replace(/^O sepultamento (?:de [^,]*?)?será realizado\s*/i, '')
+    .replace(/\.$/, '')
+    .trim();
+  return semVerbo;
 }

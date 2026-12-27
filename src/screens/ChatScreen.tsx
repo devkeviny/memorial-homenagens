@@ -94,6 +94,11 @@ function restoreMessageAudio(value: unknown): MessageAudio | undefined {
 }
 
 /** Campos de texto do card. Datas e voz têm controle próprio (máscara e seleção). */
+const TIPO_PECA_LABEL: Record<string, string> = {
+  nota: 'Nota de falecimento',
+  aviso_horario: 'Aviso de mudança de horário',
+  aviso_sepultamento: 'Aviso de sepultamento',
+};
 const fields: { key: keyof MemorialCard; label: string }[] = [
   { key: 'nome', label: 'Nome' }, { key: 'apelido', label: 'Apelido (opcional)' }, { key: 'nascimento', label: 'Nascimento' },
   { key: 'falecimento', label: 'Falecimento' }, { key: 'cidade', label: 'Cidade' },
@@ -1065,7 +1070,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         {card && (
           <section className="p-4 rounded-xl bg-surface-elevated border border-hairline space-y-3 text-primary card-tactile">
             <h2 className="text-xs font-semibold text-accent-wine uppercase tracking-wider">
-              {editing ? 'Corrigir os dados' : 'Confira os dados'}
+              {editing ? 'Corrigir os dados' : card.tipo_peca && card.tipo_peca !== 'nota' ? `Confira os dados — ${TIPO_PECA_LABEL[card.tipo_peca] ?? 'Peça'}` : 'Confira os dados'}
             </h2>
             {fields.map(({ key, label }) => {
               const value = String(card[key] ?? '');

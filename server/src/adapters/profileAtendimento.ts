@@ -2,6 +2,14 @@ import type { AtendimentoContext, AtendimentoPort } from '../services/atendiment
 import type { CardData } from '../types.js';
 import { DATAS_CERIMONIA_INSTRUCAO, extraiDatas } from '../services/chatDates.js';
 
+/** Tipos de peça (t_617c5124): o agente marca o tipo no `state.tipo_peca`. */
+const TIPOS_DE_PECA_INSTRUCAO =
+  'Tipos de peça: quando o pedido NÃO for uma nota de falecimento, marque no state ' +
+  'o campo tipo_peca: "aviso_horario" (aviso de mudança de horário do velório) ou ' +
+  '"aviso_sepultamento" (aviso do sepultamento para outro dia). Para nota de falecimento, ' +
+  'não envie tipo_peca. O tipo muda o roteiro narrado: os avisos são curtos e não levam ' +
+  'os blocos da nota (idade, convite, conforto, fecho de falecimento). ';
+
 /**
  * Adapter real de atendimento (F3/T3.3): chama o gateway Hermes multiplex
  * na rota do perfil isolado (`/p/<perfil>/v1/chat/completions`).
@@ -164,6 +172,7 @@ function stateMessage(progress: Partial<CardData>): string {
     `[Estado gravado no sistema, fonte da verdade: ${JSON.stringify(estadoParaGateway(progress))}. ` +
     'Mantenha estes valores exatamente como estão; altere um deles só se o visitante ' +
     'corrigi-lo nesta mensagem, e acrescente só o que ele informar agora. ' +
+    TIPOS_DE_PECA_INSTRUCAO +
     DATAS_CERIMONIA_INSTRUCAO +
     ']'
   );
@@ -190,6 +199,16 @@ function toolsContextMessage(context: AtendimentoContext): string {
         (context.lastJob.render_id ? `, render ${context.lastJob.render_id}` : '') +
         '. Use status_vinheta para acompanhar e ajustar_vinheta para correções de mixagem pedidas pelo visitante.',
     );
+    // 2ª vinheta pelo chat (t_617c5124): a sessão não fica presa em 'done'.
+    // O agente oferece outra vinheta e devolve o card novo no state.
+    if (context.lastJob.status === 'done') {
+      lines.push(
+        'A vinheta anterior já foi gerada e entregue. Se o visitante quiser OUTRA vinheta ' +
+          'na mesma conversa, NÃO peça confirmação do card antigo: comece uma nova coleta, ' +
+          'preencha os campos no state (mudando ao menos um campo, por exemplo a mensagem), ' +
+          'e o card novo aparece para ele confirmar. Diga a ele que o card novo está na tela.',
+      );
+    }
   }
   lines.push(']');
   return lines.join(' ');

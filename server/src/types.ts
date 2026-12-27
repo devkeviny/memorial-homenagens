@@ -31,6 +31,13 @@ export interface CardData {
    * do roteiro). Não é exigido na coleta; vazio/ausente = não informado.
    */
   apelido?: string;
+  /**
+   * Tipo de peça (t_617c5124, decisão do Kevinny): 'nota' (nota de falecimento,
+   * padrão), 'aviso_horario' (mudança de horário do velório) ou
+   * 'aviso_sepultamento' (aviso do sepultamento para outro dia). Opcional;
+   * ausente = 'nota'. Muda o roteiro (blocos) e o hash do card.
+   */
+  tipo_peca?: 'nota' | 'aviso_horario' | 'aviso_sepultamento';
   nascimento: string;
   falecimento: string;
   cidade: string;
@@ -314,6 +321,9 @@ export function validateCardData(data: unknown): asserts data is CardData {
     if (typeof record.apelido !== 'string' || record.apelido.length > 80) {
       throw new ApiError('invalid_data', 'apelido deve ser texto (até 80 caracteres)', 422);
     }
+  }
+  if (record.tipo_peca !== undefined && !['nota', 'aviso_horario', 'aviso_sepultamento'].includes(record.tipo_peca as string)) {
+    throw new ApiError('invalid_data', 'tipo_peca deve ser nota, aviso_horario ou aviso_sepultamento', 422);
   }
   if (!isValidCalendarDate(record.nascimento as string)) {
     throw new ApiError('invalid_data', 'nascimento deve ser DD/MM/AAAA válido', 422);

@@ -93,10 +93,10 @@ test('F4 recibo: digest e assinatura batem com o vetor do Python (confirmation.p
   // Vetor recalculado (27/12/2026) com o roteiro da identificação tripla
   // (fecho + idade); calculado com json.dumps(sort_keys=True, separators,
   // ensure_ascii=False) no lado do gateway.
-  assert.equal(requestDigest(body), 'c8e020df80c1055f7ee26f78cce9a10c5905264fa0ca4a55fa1e00d653a0984b');
+  assert.equal(requestDigest(body), 'c9c4c0f0e55fe8d33cf7f10f87d7f531a1498df31e9b904d1255c0c66047380b');
   assert.equal(
     createHash('sha256').update(canonicalJson(body)).digest('hex'),
-    'c8e020df80c1055f7ee26f78cce9a10c5905264fa0ca4a55fa1e00d653a0984b',
+    'c9c4c0f0e55fe8d33cf7f10f87d7f531a1498df31e9b904d1255c0c66047380b',
   );
 
   const adapter = new AudioServiceJobAdapter({
@@ -315,7 +315,7 @@ test('roteiro: identificação tripla — fecho com nome completo e sem data de 
   // Abertura com nome completo.
   assert.match(text, /É com profundo pesar que comunicamos o falecimento de João da Silva, ocorrido em vinte de novembro de dois mil e vinte e seis, em São Paulo/);
   // Corpo com primeiro nome e idade calculada na data do falecimento (72).
-  assert.match(text, /João da Silva, aos setenta e dois anos de idade/);
+  assert.match(text, /João da Silva parte aos setenta e dois anos de idade/);
   // Fecho literal com o nome completo.
   assert.ok(text.endsWith('Acabamos de comunicar o falecimento de João da Silva.'));
   // A data de nascimento NUNCA é narrada.
@@ -365,7 +365,7 @@ test('roteiro: texto entra no corpo TTS do dispatch (fecho presente no job)', as
   const sent = gateway.jobs[0]!;
   const ttsInput = (sent.tts as Record<string, unknown>).input as string;
   assert.ok(ttsInput.endsWith('Acabamos de comunicar o falecimento de João da Silva.'));
-  assert.ok(ttsInput.includes('aos setenta e dois anos de idade'));
+  assert.ok(ttsInput.includes('parte aos setenta e dois anos de idade'));
   assert.equal(ttsInput.includes('15/04/1954'), false);
 });
 

@@ -220,3 +220,53 @@ test('migração: sessão com card sobe de data_version e perde a confirmação 
   assert.equal(again.getSession(sessionId)!.data_version, 2);
   again.close();
 });
+
+test('cerimônia ausente: "Não haverá sepultamento" sai do roteiro sem frase quebrada', () => {
+  const text = buildNarrationText({ ...BASE, sepultamento: 'Não haverá sepultamento' });
+  assert.equal(text.includes('Não haverá sepultamento.'), false);
+  assert.equal(text.includes('será realizado no Não'), false);
+  assert.equal(text.includes('será em Não'), false);
+  assert.match(text, /O velório de Maria Aparecida de Souza será realizado/);
+  assert.ok(text.endsWith('Acabamos de comunicar o falecimento de Maria Aparecida de Souza.'));
+});
+
+test('cerimônia ausente: "Não haverá velório" também sai do roteiro', () => {
+  const text = buildNarrationText({ ...BASE, velorio: 'Não haverá velório' });
+  assert.equal(text.includes('Não haverá velório.'), false);
+  assert.match(text, /O sepultamento será realizado/);
+});
+
+test('tipo de peça aviso_horario: roteiro curto, sem nota de falecimento', () => {
+  const texto = buildNarrationText({
+    nome: 'Maria Aparecida de Souza',
+    falecimento: '20/12/2026',
+    velorio: 'Capela do Planalto dia 22/12 das 14h às 20h',
+    mensagem: 'Contamos com a compreensão de todos.',
+    tipo_peca: 'aviso_horario',
+  });
+  assert.ok(texto.startsWith('Atenção, avisamos mudança de horário.'));
+  assert.match(texto, /passará a ser realizado na Capela do Planalto, no dia vinte e dois de dezembro, das quatorze horas da tarde às vinte horas da noite/);
+  // Nada da nota entra no aviso.
+  assert.equal(texto.includes('falecimento'), false);
+  assert.equal(texto.includes('Nota de falecimento.'), false);
+  assert.equal(texto.includes('Acabamos de comunicar'), false);
+  assert.ok(texto.includes('Contamos com a compreensão de todos.'));
+});
+
+test('tipo de peça aviso_sepultamento: roteiro curto, sem nota de falecimento', () => {
+  const texto = buildNarrationText({
+    nome: 'Maria Aparecida de Souza',
+    falecimento: '20/12/2026',
+    sepultamento: '23/12/2026 às 9h no Cemitério Parque da Paz',
+    mensagem: 'A despedida será às 9h.',
+    tipo_peca: 'aviso_sepultamento',
+  });
+  assert.ok(texto.startsWith('Avisamos o sepultamento.'));
+  assert.match(texto, /O sepultamento de Maria Aparecida de Souza será realizado no dia vinte e três de dezembro de dois mil e vinte e seis, às nove horas da manhã, no Cemitério Parque da Paz/);
+  assert.equal(texto.includes('Acabamos de comunicar'), false);
+});
+
+test('sem tipo de peça: nota de falecimento como sempre (retrocompatível)', () => {
+  const texto = buildNarrationText(BASE);
+  assert.ok(texto.startsWith('Nota de falecimento.'));
+});
