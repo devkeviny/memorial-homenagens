@@ -275,12 +275,14 @@ export class AtendimentoService {
         const state = obj.state as Record<string, unknown>;
         const fields = [
           'nome',
+          'apelido',
           'nascimento',
           'falecimento',
           'cidade',
           'velorio',
           'sepultamento',
           'mensagem',
+          'tipo_peca',
           'voz',
           'voice_profile_id',
           'voice_revision',
@@ -290,6 +292,7 @@ export class AtendimentoService {
         const allowed = (key: string, value: unknown): boolean => {
           if (!fields.includes(key)) return false;
           if (key === 'musica') return typeof value === 'object' && value !== null;
+          if (key === 'tipo_peca') return value === 'nota' || value === 'aviso_horario' || value === 'aviso_sepultamento';
           if (key === 'voice_revision') {
             return (typeof value === 'string' && value.trim() !== '') || (typeof value === 'number' && Number.isInteger(value) && value > 0);
           }

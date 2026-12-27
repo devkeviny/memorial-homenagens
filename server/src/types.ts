@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { NARRATION_VERSION } from './narration.js';
 
 export type SessionStatus = 'collecting' | 'awaiting_confirmation' | 'confirmed' | 'generating' | 'done';
 export type JobStatus = 'pending_dispatch' | 'queued' | 'running' | 'done' | 'failed';
@@ -25,6 +26,18 @@ export interface MusicSelection {
 
 export interface CardData {
   nome: string;
+  /**
+   * Apelido carinhoso (opcional — a skill usa "quando houver": blocos 2, 3 e 9
+   * do roteiro). Não é exigido na coleta; vazio/ausente = não informado.
+   */
+  apelido?: string;
+  /**
+   * Tipo de peça (t_617c5124, decisão do Kevinny): 'nota' (nota de falecimento,
+   * padrão), 'aviso_horario' (mudança de horário do velório) ou
+   * 'aviso_sepultamento' (aviso do sepultamento para outro dia). Opcional;
+   * ausente = 'nota'. Muda o roteiro (blocos) e o hash do card.
+   */
+  tipo_peca?: 'nota' | 'aviso_horario' | 'aviso_sepultamento';
   nascimento: string;
   falecimento: string;
   cidade: string;
@@ -304,6 +317,14 @@ export function validateCardData(data: unknown): asserts data is CardData {
       throw new ApiError('invalid_data', `Campo obrigatório ausente ou vazio: ${field}`, 422);
     }
   }
+  if (record.apelido !== undefined) {
+    if (typeof record.apelido !== 'string' || record.apelido.length > 80) {
+      throw new ApiError('invalid_data', 'apelido deve ser texto (até 80 caracteres)', 422);
+    }
+  }
+  if (record.tipo_peca !== undefined && !['nota', 'aviso_horario', 'aviso_sepultamento'].includes(record.tipo_peca as string)) {
+    throw new ApiError('invalid_data', 'tipo_peca deve ser nota, aviso_horario ou aviso_sepultamento', 422);
+  }
   if (!isValidCalendarDate(record.nascimento as string)) {
     throw new ApiError('invalid_data', 'nascimento deve ser DD/MM/AAAA válido', 422);
   }
@@ -364,6 +385,7 @@ export function validateMusicSelection(musica: MusicSelection | undefined): void
 }
 
 /**
+
  * Idade em anos completos calculada na DATA DO FALECIMENTO (ordem do
  * Kevinny, 25/12 — nunca pela data atual). Presupõe validateCardData:
  * nascimento ≤ falecimento, ambos DD/MM/AAAA válidos.
@@ -390,19 +412,13 @@ export function idadeNaDataDoFalecimento(data: CardData): number {
  *   falecimento — a data de nascimento NUNCA é narrada;
  * - encerramento: fecho literal com o nome completo.
  */
-export function buildNarrationText(data: CardData): string {
-  const nomeCompleto = data.nome.trim();
-  const primeiraParte = nomeCompleto.split(/\s+/)[0] ?? nomeCompleto;
-  const idade = idadeNaDataDoFalecimento(data);
-  const parts = [
-    `É com profundo pesar que comunicamos o falecimento de ${nomeCompleto}, ocorrido em ${data.falecimento}, em ${data.cidade}.`,
-    `Aos ${idade} anos de idade, ${primeiraParte} deixa um legado de carinho e memória. O velório será realizado em ${data.velorio}.`,
-    `O sepultamento será em ${data.sepultamento}.`,
-    data.mensagem,
-    `Acabamos de comunicar o falecimento de ${nomeCompleto}.`,
-  ];
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
-}
+/**
+ * Roteiro da vinheta: padrão "Nota de falecimento" (skill
+ * `skill-vinhetas-nota-falecimento` v2.0.0). A implementação completa
+ * (9 blocos, fecho literal, idade na data do falecimento, dados por
+ * extenso) vive em `narration.ts`; este módulo reexporta.
+ */
+export { buildNarrationText } from './narration.js';
 
 /**
  * Overrides de apresentação permitidos nos ajustes pós-confirmação.
@@ -445,7 +461,11 @@ export function newReceiptId(): string {
 
 export function computeDataHash(data: CardData): string {
   validateCardData(data);
-  return sha256Hex(canonicalJson(data));
+  // A versão do roteiro entra no hash: mudar o texto da vinheta (25/dez/2026,
+  // padrão "Nota de falecimento") invalida cards e confirmações emitidos com o
+  // texto antigo — o visitante reconfere e confirma de novo, em vez de receber
+  // um áudio diferente do que leu. `data_version` sobe na próxima edição.
+  return sha256Hex(canonicalJson({ ...data, narration_version: NARRATION_VERSION }));
 }
 
 export function buildCard(data: CardData, dataVersion: number): ConfirmationCard {

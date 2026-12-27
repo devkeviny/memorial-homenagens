@@ -75,6 +75,10 @@ export interface MusicSelection {
 }
 export interface MemorialCard {
   nome: string;
+  /** Apelido carinhoso (opcional) — usado na vinheta quando informado. */
+  apelido?: string;
+  /** Tipo de peça: nota (padrão), aviso de horário, aviso de sepultamento. */
+  tipo_peca?: 'nota' | 'aviso_horario' | 'aviso_sepultamento';
   nascimento: string;
   falecimento: string;
   cidade: string;

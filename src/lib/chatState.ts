@@ -11,6 +11,8 @@ const CARD_STRINGS = ['nome', 'nascimento', 'falecimento', 'cidade', 'velorio', 
 export function isCardLike(value: unknown): value is MemorialCard {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const card = value as Record<string, unknown>;
+  // `apelido` é opcional: ausente ou vazio é "não informado"; se vier, é texto.
+  if (card.apelido !== undefined && typeof card.apelido !== 'string') return false;
   return CARD_STRINGS.every((key) => typeof card[key] === 'string' && (card[key] as string).trim() !== '');
 }
 
