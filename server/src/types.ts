@@ -364,17 +364,42 @@ export function validateMusicSelection(musica: MusicSelection | undefined): void
 }
 
 /**
+ * Idade em anos completos calculada na DATA DO FALECIMENTO (ordem do
+ * Kevinny, 25/12 — nunca pela data atual). Presupõe validateCardData:
+ * nascimento ≤ falecimento, ambos DD/MM/AAAA válidos.
+ */
+export function idadeNaDataDoFalecimento(data: CardData): number {
+  const [nDay, nMonth, nYear] = data.nascimento.split('/').map(Number);
+  const [fDay, fMonth, fYear] = data.falecimento.split('/').map(Number);
+  let idade = fYear - nYear;
+  const antesDoAniversario =
+    fMonth < nMonth || (fMonth === nMonth && fDay < nDay);
+  if (antesDoAniversario) idade -= 1;
+  return idade;
+}
+
+/**
  * Roteiro solene determinístico a partir dos dados confirmados — sem
  * inventar dados (spec §44). É este texto que entra no digest do recibo:
  * mudar qualquer campo muda o pedido assinado.
+ *
+ * Skill `vinhetas-nota-falecimento` v2.0.0, §2/§identificação tripla
+ * (ordem do Kevinny, 25/12/2026):
+ * - abertura: nome completo;
+ * - corpo: nome (ou nome + apelido) com a idade calculada na data do
+ *   falecimento — a data de nascimento NUNCA é narrada;
+ * - encerramento: fecho literal com o nome completo.
  */
 export function buildNarrationText(data: CardData): string {
+  const nomeCompleto = data.nome.trim();
+  const primeiraParte = nomeCompleto.split(/\s+/)[0] ?? nomeCompleto;
+  const idade = idadeNaDataDoFalecimento(data);
   const parts = [
-    `É com profundo pesar que comunicamos o falecimento de ${data.nome}, ocorrido em ${data.falecimento}, em ${data.cidade}.`,
-    `Sua história começou em ${data.nascimento}.`,
-    `O velório será realizado em ${data.velorio}.`,
+    `É com profundo pesar que comunicamos o falecimento de ${nomeCompleto}, ocorrido em ${data.falecimento}, em ${data.cidade}.`,
+    `Aos ${idade} anos de idade, ${primeiraParte} deixa um legado de carinho e memória. O velório será realizado em ${data.velorio}.`,
     `O sepultamento será em ${data.sepultamento}.`,
     data.mensagem,
+    `Acabamos de comunicar o falecimento de ${nomeCompleto}.`,
   ];
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }

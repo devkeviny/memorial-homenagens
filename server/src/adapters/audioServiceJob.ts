@@ -201,11 +201,18 @@ export class AudioServiceJobAdapter implements JobPort {
 
   private buildBody(input: JobDispatchInput, engine: string, idempotencyKey: string): Record<string, unknown> {
     const musica = input.data.musica;
+    // Fallback determinístico (P2 do diagnóstico t_e7ccfa5f): sem música
+    // confirmada, usa o bed padrão do acervo quando a flag estiver no env
+    // (vazio = comportamento atual, `type: none`). Não reabre o fluxo de
+    // escolha de música no frontend.
+    const defaultCatalogId = (process.env.AUDIO_DEFAULT_MUSIC_CATALOG_ID ?? '').trim();
     const music = musica
       ? musica.fonte === 'catalogo'
         ? { catalog_id: musica.catalog_id }
         : { youtube_url: musica.youtube_url }
-      : { type: 'none' };
+      : defaultCatalogId
+        ? { catalog_id: defaultCatalogId }
+        : { type: 'none' };
     const body: Record<string, unknown> = {
       preset_id: this.presetId,
       tts: this.ttsBlock(input.data, engine),
