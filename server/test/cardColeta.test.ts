@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateCardData } from '../src/types.js';
+import { validateCardData, buildNarrationText } from '../src/types.js';
 
 const BASE = {
   nome: 'Maria Aparecida de Souza',
@@ -56,4 +56,20 @@ test('velório genérico (capela local / sem horário) é recusado', () => {
 test('«Não haverá sepultamento» / «Não haverá velório» ficam liberados', () => {
   assert.doesNotThrow(() => validateCardData({ ...BASE, sepultamento: 'Não haverá sepultamento' }));
   assert.doesNotThrow(() => validateCardData({ ...BASE, velorio: 'Não haverá velório' }));
+});
+test('card sem nascimento e sem idade direta é recusado (mínimo obrigatório)', () => {
+  const sem = { ...BASE, nascimento: undefined as unknown as string };
+  assert.throws(() => validateCardData(sem), /card sem idade/);
+});
+
+test('idade direta no campo idade substitui o nascimento e narra por extenso', () => {
+  const sem = { ...BASE, nascimento: undefined as unknown as string, idade: '84' };
+  assert.doesNotThrow(() => validateCardData(sem));
+  assert.throws(() => validateCardData({ ...BASE, nascimento: undefined as unknown as string, idade: 'oitenta e quatro' }), /idade deve ser só o número/);
+  const texto = buildNarrationText({ ...BASE, nascimento: undefined as unknown as string, idade: '84' } as never);
+  assert.ok(texto.includes('parte aos oitenta e quatro anos de idade'), texto.slice(0, 200));
+});
+
+test('nascimento continua válido como antes (compatibilidade)', () => {
+  assert.doesNotThrow(() => validateCardData({ ...BASE }));
 });
