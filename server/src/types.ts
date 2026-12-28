@@ -38,6 +38,8 @@ export interface CardData {
    * ausente = 'nota'. Muda o roteiro (blocos) e o hash do card.
    */
   tipo_peca?: 'nota' | 'aviso_horario' | 'aviso_sepultamento';
+  /** Idade direta (quando a pessoa não soube o nascimento). Só o número. */
+  idade?: string;
   nascimento: string;
   falecimento: string;
   cidade: string;
@@ -312,7 +314,6 @@ export function validateCardData(data: unknown): asserts data is CardData {
   const record = data as Record<string, unknown>;
   const required: Array<keyof CardData> = [
     'nome',
-    'nascimento',
     'falecimento',
     'cidade',
     'velorio',
@@ -326,6 +327,17 @@ export function validateCardData(data: unknown): asserts data is CardData {
       throw new ApiError('invalid_data', `Campo obrigatório ausente ou vazio: ${field}`, 422);
     }
   }
+  // t_617c5124 (complemento do Kevinny, 28/12): mínimo obrigatório SEM nascimento.
+  // A skill §6 PROÍBE narrar a data de nascimento; ela só calcula a idade. Se a
+  // pessoa não souber o nascimento, a idade direta no card também vale.
+  const temNascimento = typeof record.nascimento === 'string' && record.nascimento.trim() !== '';
+  const temIdadeDireta = typeof record.idade === 'string' && record.idade.trim() !== '';
+  if (!temNascimento && !temIdadeDireta) {
+    throw new ApiError('invalid_data', 'card sem idade: informe nascimento (DD/MM/AAAA) ou idade direta no campo idade', 422);
+  }
+  if (temIdadeDireta && !/^\d{1,3}$/.test(record.idade as string)) {
+    throw new ApiError('invalid_data', 'idade deve ser só o número (ex.: 84)', 422);
+  }
   if (record.apelido !== undefined) {
     if (typeof record.apelido !== 'string' || record.apelido.length > 80) {
       throw new ApiError('invalid_data', 'apelido deve ser texto (até 80 caracteres)', 422);
@@ -334,13 +346,13 @@ export function validateCardData(data: unknown): asserts data is CardData {
   if (record.tipo_peca !== undefined && !['nota', 'aviso_horario', 'aviso_sepultamento'].includes(record.tipo_peca as string)) {
     throw new ApiError('invalid_data', 'tipo_peca deve ser nota, aviso_horario ou aviso_sepultamento', 422);
   }
-  if (!isValidCalendarDate(record.nascimento as string)) {
+  if (temNascimento && !isValidCalendarDate(record.nascimento as string)) {
     throw new ApiError('invalid_data', 'nascimento deve ser DD/MM/AAAA válido', 422);
   }
   if (!isValidCalendarDate(record.falecimento as string)) {
     throw new ApiError('invalid_data', 'falecimento deve ser DD/MM/AAAA válido', 422);
   }
-  if (toEpochDay(record.falecimento as string) < toEpochDay(record.nascimento as string)) {
+  if (temNascimento && toEpochDay(record.falecimento as string) < toEpochDay(record.nascimento as string)) {
     throw new ApiError('invalid_data', 'falecimento não pode ser anterior ao nascimento', 422);
   }
   if (!VOICE_RE.test(record.voz as string)) {

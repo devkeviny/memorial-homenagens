@@ -47,6 +47,8 @@ export interface NarrationInput {
   nome?: string;
   apelido?: string;
   nascimento?: string;
+  /** Idade direta (quando o card não tem nascimento). Só o número. */
+  idade?: string;
   falecimento?: string;
   cidade?: string;
   velorio?: string;
@@ -389,7 +391,10 @@ export function buildNarrationText(data: NarrationInput): string {
   const velorio = limpar(data.velorio);
   const sepultamento = limpar(data.sepultamento);
   const mensagem = limpar(data.mensagem);
-  const idade = idadeNaData(nascimento, falecimento);
+  // Idade: nascimento + falecimento (skill §6). Sem nascimento, aceita a idade
+  // direta informada no card (o visitante que não soube o nascimento) — nunca chuta.
+  const idadeDireta = data.idade ? Number(data.idade) : null;
+  const idade = idadeNaData(nascimento, falecimento) ?? (idadeDireta && Number.isFinite(idadeDireta) && idadeDireta > 0 ? idadeDireta : null);
   const tipo = data.tipo_peca ?? 'nota';
 
   // Palavra da família: vai como foi escrita (não reescrevemos a mensagem);
