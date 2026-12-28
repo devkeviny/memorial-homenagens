@@ -28,7 +28,7 @@ const baseData: CardData = {
   nascimento: '15/04/1954',
   falecimento: '20/11/2026',
   cidade: 'São Paulo/SP',
-  velorio: 'Velório Municipal, Sala 02',
+  velorio: 'Capela Municipal da Paz, às 9h',
   sepultamento: 'Cemitério da Paz, às 16h',
   mensagem: 'Sua memória permanecerá viva em cada coração que tocou.',
   voz: 'voz-solene-masculina',
