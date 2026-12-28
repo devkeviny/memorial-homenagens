@@ -26,6 +26,8 @@ import {
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
+import { LinkPreviewCard } from '../components/LinkPreviewCard';
+import { extrairYoutubeUrl, resolverPreview, youtubeVideoId, type LinkPreviewData } from '../lib/linkPreview';
 import { motion, useReducedMotion } from 'framer-motion';
 import { VoiceNote } from '../components/VoiceNote';
 import { CHAT_PALETTE, CHAT_FONT } from '../lib/chatShell';
@@ -54,6 +56,8 @@ type Message = {
   choices?: ChatChoice[];
   /** Envio falhou: a bolha fica, com estado de erro e "Tentar novamente" (26/dez/2026). */
   failed?: boolean;
+  /** Prévia de link estilo WhatsApp (28/dez/2026): YouTube citado na mensagem. */
+  linkPreview?: LinkPreviewData;
 };
 
 /** Traduz o `reply_audio` do servidor para o estado do balão. */
@@ -242,14 +246,38 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
    * `finally` do turno.
    */
   const choiceLock = useRef(false);
-  const append = useCallback((sender: Message['sender'], text: string, audio?: MessageAudio, choices?: ChatChoice[]): number => {
+  /** Cache de candidatos da busca de música por vídeo (para a prévia do link colado pelo visitante). */
+  const previewCache = useRef(new Map<string, { title: string; url: string; thumbnail?: string; uploader?: string; duration_s?: number; id: string }>());
+  const append = useCallback((sender: Message['sender'], text: string, audio?: MessageAudio, choices?: ChatChoice[], linkPreview?: LinkPreviewData): number => {
     const id = ++nextId.current;
     setMessages(previous => [...previous, {
       id, sender, text, at: Date.now(),
       ...(audio ? { audio } : {}),
       ...(choices && choices.length > 0 ? { choices } : {}),
+      ...(linkPreview ? { linkPreview } : {}),
     }]);
     return id;
+  }, []);
+
+  /**
+   * Prévia do link colado pelo VISITANTE (28/dez/2026): append de praxe, e a
+   * prévia entra na mensagem existente quando a busca devolve o candidato.
+   * Falha silenciosa — a mensagem fica com o link cru (degradação suave).
+   */
+  const attachVisitorPreview = useCallback((messageId: number, text: string) => {
+    const url = extrairYoutubeUrl(text);
+    if (!url) return;
+    const id = youtubeVideoId(url);
+    void resolverPreview(text, previewCache.current, async termo => {
+      try {
+        const resposta = await getApi().searchMusic(termo);
+        const primeiro = resposta.candidates.find(c => !id || c.id === id || youtubeVideoId(c.url) === id) ?? resposta.candidates[0];
+        return primeiro ? { ...primeiro } : undefined;
+      } catch { return undefined; }
+    }).then(preview => {
+      if (!preview) return;
+      setMessages(previous => previous.map(m => (m.id === messageId && !m.linkPreview ? { ...m, linkPreview: preview } : m)));
+    }).catch(() => { /* degradação suave: fica o link */ });
   }, []);
 
   /** Marca os botões daquela mensagem como usados (não dá para clicar de novo). */
@@ -523,19 +551,35 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       const audio = audioStateFrom(readReplyAudio(result.reply_audio));
       // Botões (pergunta fechada) e exemplo discreto vêm junto da resposta.
       const replyChoices = readChatChoices((result as { choices?: unknown }).choices);
-      const id = append('assistant', view.reply, audio, replyChoices);
+      // Prévia estilo WhatsApp (28/dez/2026): se a resposta traz URL do YouTube
+      // (agente mandando o candidato da busca), resolve título/canal/thumbnail
+      // pelo payload da MESMA busca — não pelo scraping do link.
+      const linkPreview = extrairYoutubeUrl(view.reply)
+        ? await resolverPreview(view.reply, previewCache.current, async termo => {
+            try {
+              const resposta = await getApi().searchMusic(termo);
+              const id = youtubeVideoId(termo);
+              const primeiro = resposta.candidates.find(c => !id || c.id === id || youtubeVideoId(c.url) === id) ?? resposta.candidates[0];
+              return primeiro ? { ...primeiro } : undefined;
+            } catch { return undefined; }
+          })
+        : undefined;
+      const id = append('assistant', view.reply, audio, replyChoices, linkPreview);
       if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
       setExample(readAgentExample((result as { example?: unknown }).example));
+      // Nota discreta quando a correção pedida não pôde ser aplicada (o `reply`
+      // do agente pode dizer "Corrigi"). Sem aviso no envelope → sem nota.
+      // (dentro do if da resposta: a nota vem depois que o balão é exibido)
+      setCorrectNotice(readCorrectNotice(result) ?? null);
     }
-    // Nota discreta quando a correção pedida não pôde ser aplicada (o `reply`
-    // do agente pode dizer "Corrigi"). Sem aviso no envelope → sem nota.
-    setCorrectNotice(readCorrectNotice(result) ?? null);
   };
 
   const sendText = (raw: string) => {
     const text = raw.trim();
     if (!text || busy) return;
     const userMessageId = append('user', text);
+    // Prévia estilo WhatsApp para o link que o VISITANTE colou (28/dez/2026).
+    if (extrairYoutubeUrl(text)) attachVisitorPreview(userMessageId, text);
     setInput('');
     setExample(undefined);
     setCorrectNotice(null);
@@ -956,6 +1000,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   ))}
                 </div>
 
+                {/* Prévia de link estilo WhatsApp (28/dez/2026): card com thumbnail
+                    grande, título e canal — do payload da busca, nunca de scraping. */}
+                {message.linkPreview && <LinkPreviewCard preview={message.linkPreview} lado={message.sender} />}
+
                 {/* Hora + estado do envio (✓✓ enviado, ! não enviado — como no WhatsApp) */}
                 <div className="flex items-center justify-end gap-1 mt-0.5">
                   {isUser && message.failed && (
@@ -1047,8 +1095,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </div>
         )}
 
-        {/* "digitando…" só enquanto o AGENTE responde. Enquanto a voz gera, quem avisa
-            é a própria nota ("gravando áudio…") — sem duplicar o aviso. */}
+        {/* "processando…" só enquanto o AGENTE responde. Enquanto a voz gera, quem avisa
+            é a própria nota ("gravando áudio…") — sem duplicar o aviso. Pontos no
+            padrão do WhatsApp/Telegram pedido pelo Kevinny (28/12): aparece o 1º,
+            depois o 1º+2º, depois os 3 — e o ciclo recomeça. */}
         {busy && (
           <div className="flex justify-start px-1" data-typing-indicator="agent">
             <div role="status" aria-live="polite" className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2`}>
@@ -1058,8 +1108,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   <motion.span
                     key={dot}
                     className="w-1.5 h-1.5 rounded-full bg-secondary"
-                    animate={reduzirMovimento ? undefined : { y: [0, -3, 0], opacity: [0.5, 1, 0.5] }}
-                    transition={{ duration: 0.9, repeat: Infinity, delay: dot * 0.12 }}
+                    animate={reduzirMovimento ? undefined : { opacity: [0, 0, 1, 1], y: [0, 0, -3, 0] }}
+                    transition={{
+                      duration: 1.2,
+                      repeat: Infinity,
+                      delay: dot * 0.3,
+                      times: [0, 0.33, 0.66, 1],
+                      repeatDelay: 0.1,
+                    }}
                   />
                 ))}
               </span>

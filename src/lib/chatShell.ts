@@ -31,6 +31,9 @@ export const CHAT_PALETTE = {
   erroNaBolha: 'text-[var(--btn-action-text)] underline underline-offset-2 font-semibold',
   /** Acento pontual (ícone, foco): vinho do site. */
   acento: 'text-accent-wine',
+  /** Rodapé da prévia de link (estilo WhatsApp, 28/dez/2026): sobre a thumbnail elevada. */
+  previewAgente: 'text-secondary',
+  previewUsuario: 'text-[var(--btn-action-text)] opacity-90',
   /** Anel de foco (C2 do PR #14): cor de acento do site, com contraste nos dois temas. */
   foco: 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-wine focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-primary)]',
 } as const;

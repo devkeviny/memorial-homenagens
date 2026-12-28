@@ -245,6 +245,24 @@ function invalidResponse(status = 0): MemorialApiError {
   return new MemorialApiError('invalid_response', status, 'Resposta inválida');
 }
 
+/** Formato do candidato da busca de música (prévia de link estilo WhatsApp — 28/dez/2026). */
+export interface MusicSearchPreview {
+  query: string;
+  candidates: Array<{ id: string; title: string; duration_s?: number; url: string; thumbnail?: string; uploader?: string }>;
+}
+
+function validCandidate(value: unknown): MusicSearchPreview['candidates'][number] | null {
+  if (!isRecord(value) || typeof value.title !== 'string' || typeof value.url !== 'string') return null;
+  return {
+    id: typeof value.id === 'string' ? value.id : '',
+    title: value.title,
+    duration_s: typeof value.duration_s === 'number' ? value.duration_s : undefined,
+    url: value.url,
+    thumbnail: typeof value.thumbnail === 'string' ? value.thumbnail : undefined,
+    uploader: typeof value.uploader === 'string' ? value.uploader : undefined,
+  };
+}
+
 export class MemorialApi {
   private readonly baseUrl: string;
   private readonly fetcher: FetchLike;
@@ -402,6 +420,17 @@ export class MemorialApi {
   async confirm(dataVersion: number): Promise<unknown> {
     const s = await this.createSession();
     return this.request(`/sessions/${encodeURIComponent(s.session_id)}/confirm`, 'POST', { data_version: dataVersion }, s);
+  }
+
+  /** Busca de música no YouTube (mesma busca do agente) — usada para resolver a prévia de um link colado pelo visitante. */
+  async searchMusic(query: string): Promise<MusicSearchPreview> {
+    const s = await this.createSession();
+    const payload = await this.request('/music/search', 'POST', { session_id: s.session_id, query }, s);
+    if (!isRecord(payload) || !isRecord(payload.result) || !Array.isArray(payload.result.candidates)) {
+      throw invalidResponse();
+    }
+    const candidates = (payload.result.candidates as unknown[]).map(validCandidate).filter((c): c is MusicSearchPreview['candidates'][number] => c !== null);
+    return { query, candidates };
   }
 
   async patchData(data: Record<string, unknown>, dataVersion: number): Promise<SessionState> {

@@ -193,3 +193,23 @@ ditado nativo não atende pt-BR confiável).
   configurável com default conservador).
 - Credencial Whisper Groq: se o ambiente não tiver a env do OmniRoute no
   Coolify, a frente `006.4` bloqueia na emissão da credencial (Kevinny).
+
+## 006.7 confirmação visual de música (ordem do Kevinny, 28/12/2026)
+
+1. **Prévia de link estilo WhatsApp (site):** quando a mensagem (do agente OU
+   do visitante) traz URL do YouTube, o chat renderiza card de prévia dentro
+   da bolha — thumbnail grande, título, canal e duração. Dados SEMPRE do
+   payload da busca de música (ytdlp search devolve title/uploader/thumbnail/
+   duration) — nunca scraping do link no cliente. Link sem candidato → o
+   texto fica com o link cru (degradação suave). Implementado em
+   `src/lib/linkPreview.ts` + `src/components/LinkPreviewCard.tsx`.
+2. **Regra de coleta (SOUL do memorial-atendimento):** pedido de música (com
+   ou sem cantor) → `buscar_musica` retorna top 3 → o agente manda NO CHAT o
+   link do melhor candidato (o site mostra a prévia) e pergunta «é essa
+   mesma?». Sem cantor informado: oferece as opções («encontrei X e Y,
+   prefere qual?»). Confirmar só com «sim»/equivalente claro; se o visitante
+   disser que não é, apresentar a próxima opção e repetir a pergunta. Só
+   chamar `confirmar_musica` após o sim — a URL confirmada entra no hash.
+3. **Indicador de turno:** enquanto o agente processa (turnos de 18–45 s), o
+   chat mostra «processando…» com três pontinhos que aparecem em sequência
+   (1º → 1º+2º → os 3) e recomeçam — do design do chat, não do agente.

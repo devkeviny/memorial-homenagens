@@ -121,7 +121,7 @@ test('correção descartada (PR #20, rodada 2): o aviso vem em campo separado e 
   // próxima mensagem é enviada.
   assert.match(chat, /const \[correctNotice, setCorrectNotice\] = useState<string \| null>\(null\);/, 'estado da nota');
   assert.match(chat, /setCorrectNotice\(readCorrectNotice\(result\) \?\? null\);/, 'a nota vem da resposta do turno (campo `correct_notice` validado pela função)');
-  assert.match(chat, /if \(view\.reply\) \{[\s\S]{0,900}setCorrectNotice/, 'a nota é setada depois que o balão do agente é exibido');
+  assert.match(chat, /if \(view\.reply\) \{[\s\S]{0,1600}setCorrectNotice/, 'a nota é setada depois que o balão do agente é exibido');
   assert.ok(chat.includes('setCorrectNotice(null)'), 'a nota some quando a próxima mensagem é enviada');
   assert.ok(chat.includes('import \{ renderSolemnArtAsync \}'), 'sanidade: imports da tela');
 });
