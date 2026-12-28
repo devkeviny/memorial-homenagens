@@ -183,6 +183,14 @@ export class ApiError extends Error {
 
 const DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4})$/;
 const VOICE_RE = /^voz-solene-(masculina|feminina)$/;
+// t_617c5124 (Kevinny, 28/12): locais genéricos não são narráveis (skill §6 pede {LOCAL} real).
+const GENERIC_LOCAL_RE = /\b(cemitério local|cemiterio local|cemitério da cidade|cemiterio da cidade|cemitério daqui|no cemitério local|capela local|local usual)\b/i;
+// Horário presente? 9h, 09h30, 9:30, 14h, às 9h…
+const TEMPO_RE = /\b\d{1,2}\s*[h:]\s*\d{0,2}\b|\b\d{1,2}\s*h\b/i;
+// Palavra de local real (nome do cemitério/capela/igreja…).
+const LOCAL_RE = /\b(cemitério|cemit[eé]rio|capela|igreja|jardim|parque|memorial|jazigo|necr[óo]pole|cova|s[ãa]o\s|santa\s|santo\s)\b/i;
+// «Não haverá sepultamento» / «Não haverá velório»: cerimônia ausente.
+const CERIMONIA_AUSENTE_RE = /n[ãa]o haver[áa]\s+(sepultamento|vel[óo]rio)/i;
 const VOICE_ENGINES: readonly VoiceEngine[] = ['omnivoice', 'fish'];
 export const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
 
@@ -337,6 +345,23 @@ export function validateCardData(data: unknown): asserts data is CardData {
   }
   if (!VOICE_RE.test(record.voz as string)) {
     throw new ApiError('invalid_data', 'voz deve ser voz-solene-masculina ou voz-solene-feminina', 422);
+  }
+  // t_617c5124 (ordem do Kevinny, 28/12): sepultamento/velório exigem LOCAL
+  // REAL + HORÁRIO. Genéricos ('cemitério local', 'cemitério da cidade'…) não
+  // são narráveis — a skill §6 pede {LOCAL} concreto. «Não haverá
+  // sepultamento/velório» fica liberado (cerimônia ausente, roteiro omite).
+  for (const campo of ['sepultamento', 'velorio'] as const) {
+    const valor = record[campo] as string;
+    if (CERIMONIA_AUSENTE_RE.test(valor)) continue;
+    if (GENERIC_LOCAL_RE.test(valor)) {
+      throw new ApiError('invalid_data', `${campo} precisa do NOME real do local (não aceitamos 'cemitério local')`, 422);
+    }
+    if (!TEMPO_RE.test(valor)) {
+      throw new ApiError('invalid_data', `${campo} precisa de horário (ex.: 9h, 09h30, 9:30)`, 422);
+    }
+    if (!LOCAL_RE.test(valor)) {
+      throw new ApiError('invalid_data', `${campo} precisa do NOME real do local (cemitério/capela) — horário sozinho não basta`, 422);
+    }
   }
   // Valida a combinação explícita de voz (modo padrão ou catálogo). Sem catálogo,
   // o atendimento/serviço decide se o modo padrão é permitido; aqui só a forma.

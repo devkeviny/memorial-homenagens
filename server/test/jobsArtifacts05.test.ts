@@ -9,7 +9,7 @@ import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { FileArtifactStore } from '../src/artifacts/fileArtifactStore.js';
 import { createJobHandlers } from '../src/routes/jobsArtifacts.js';
 import type { CardData } from '../src/types.js';
-const data: CardData = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio:'Sala 1', sepultamento:'Cemitério', mensagem:'Saudades', voz:'voz-solene-feminina' };
+const data: CardData = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio: 'Sala 1 da Capela Municipal, 21/12 às 8h', sepultamento: 'Cemitério Parque da Paz, 22/12 às 9h', mensagem:'Saudades', voz:'voz-solene-feminina' };
 test('CT-05b/c/d HTTP job done + artifact same-origin bytes e content-type', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'mem-route-')); t.after(() => rmSync(dir,{recursive:true,force:true}));
   const db = new SqliteSessionStore(join(dir,'db.sqlite')); t.after(() => db.close());

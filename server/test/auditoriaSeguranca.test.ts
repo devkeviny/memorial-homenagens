@@ -21,8 +21,8 @@ const DATA: CardData = {
   nascimento: '02/05/1938',
   falecimento: '18/12/2026',
   cidade: 'Campinas',
-  velorio: '20/12/2026 10:00',
-  sepultamento: '20/12/2026 12:00',
+  velorio: 'Capela Central, 20/12/2026 às 10h',
+  sepultamento: 'Cemitério Central, 20/12/2026 às 12h',
   mensagem: 'A saudade fica, o amor permanece.',
   voz: 'voz-solene-masculina',
 };

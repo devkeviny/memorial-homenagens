@@ -7,7 +7,7 @@ import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { AtendimentoService, CHAT_RETRY_ASK, FakeAtendimentoAdapter } from '../src/services/atendimentoService.js';
 import { computeDataHash, ApiError } from '../src/types.js';
 
-const data = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio:'Sala 1', sepultamento:'Cemitério', mensagem:'Saudades', voz:'voz-solene-feminina' };
+const data = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio:'Sala 1 da Capela Municipal, 21/12 às 8h', sepultamento:'Cemitério Parque da Paz, 22/12 às 9h', mensagem:'Saudades', voz:'voz-solene-feminina' };
 test('CT-04 autenticação, persistência SQLite, card e falha fail-closed', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'mem-chat-'));
   const db = join(dir, 'state.db');

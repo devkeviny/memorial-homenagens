@@ -7,7 +7,7 @@ import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { AtendimentoService, CHAT_RETRY_ASK } from '../src/services/atendimentoService.js';
 import { FakeJobPort } from '../src/jobs/jobPort.js';
 
-const full = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio:'Sala 1', sepultamento:'Cemitério', mensagem:'Saudades', voz:'voz-solene-feminina' };
+const full = { nome:'Ana', nascimento:'01/01/1950', falecimento:'01/01/2020', cidade:'Salvador', velorio: 'Sala 1 da Capela Municipal, 21/12 às 8h', sepultamento: 'Cemitério Parque da Paz, 22/12 às 9h', mensagem:'Saudades', voz:'voz-solene-feminina' };
 test('CT-04 multi-turno parcial persiste e completa após reabrir SQLite', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'mem-04b-')); const path = join(dir, 'a.db');
   let store = new SqliteSessionStore(path); t.after(() => { store.close(); rmSync(dir, {recursive:true,force:true}); });

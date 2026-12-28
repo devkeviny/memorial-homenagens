@@ -73,8 +73,8 @@ const fullData = {
   nascimento: '01/01/1950',
   falecimento: '01/01/2020',
   cidade: 'Salvador',
-  velorio: 'Sala 1',
-  sepultamento: 'Cemitério',
+  velorio: 'Sala 1 da Capela Municipal, 21/12 às 8h',
+  sepultamento: 'Cemitério Parque da Paz, 22/12 às 9h',
   mensagem: 'Saudades',
   voz: 'voz-solene-feminina',
 };
@@ -284,12 +284,12 @@ test('T3.3 datas: o servidor não deixa o modelo completar o ano de data que o v
     const estado = /Estado gravado no sistema, fonte da verdade: (\{.*?\})\./s.exec(texto);
     gravado = estado ? JSON.parse(estado[1]!) : gravado;
     if (/velório na igreja nossa senhora aparecida, dia 21\/12/i.test(texto)) {
-      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' };
+      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026, 8h' };
     } else if (/cemitério são pedro, dia 22\/12/i.test(texto)) {
-      gravado = { ...gravado, sepultamento: 'Cemitério São Pedro, 22/12/2026' };
+      gravado = { ...gravado, sepultamento: 'Cemitério São Pedro, 22/12/2026 às 9h' };
       reply = 'O velório será na Igreja em 21/12/2026 e o sepultamento no Cemitério em 22/12/2026, correto?';
     } else if (/velório é dia 21\/12\/2026/i.test(texto)) {
-      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026' };
+      gravado = { ...gravado, velorio: 'Igreja Nossa Senhora Aparecida, 21/12/2026, 8h' };
     }
     completion(res, { reply, state: { ...gravado } }, req.headers['x-hermes-session-id'] as string);
   });
@@ -300,15 +300,15 @@ test('T3.3 datas: o servidor não deixa o modelo completar o ano de data que o v
   const service = new AtendimentoService(store, adapter);
   const { session, session_token } = store.createSession();
   const r1 = await service.chat(session.session_id, session_token, 'Velório na Igreja Nossa Senhora Aparecida, dia 21/12');
-  assert.equal((r1 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12');
+  assert.equal((r1 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12, 8h');
   const r2 = await service.chat(session.session_id, session_token, 'Sepultamento no Cemitério São Pedro, dia 22/12');
   // O estado gravado (sem o ano inventado) é o que volta para o agente no turno seguinte.
   // B1 (26/dez/2026): o local continua indo (sem ele o modelo remontaria o campo
  // sem o local), mas o texto vai sanitizado — sem `]`/`[` nem quebra de linha.
-  assert.match(mock.requests[1]!.body.messages[0].content, /Estado gravado no sistema[^]*"velorio":"Igreja Nossa Senhora Aparecida, 21\/12"/);
+  assert.match(mock.requests[1]!.body.messages[0].content, /Estado gravado no sistema[^]*"velorio":"Igreja Nossa Senhora Aparecida, 21\/12, 8h"/);
   assert.deepEqual((r2 as any).state, {
-    velorio: 'Igreja Nossa Senhora Aparecida, 21/12',
-    sepultamento: 'Cemitério São Pedro, 22/12',
+    velorio: 'Igreja Nossa Senhora Aparecida, 21/12, 8h',
+    sepultamento: 'Cemitério São Pedro, 22/12 às 9h',
   });
   assert.equal(
     (r2 as any).reply,
@@ -316,7 +316,7 @@ test('T3.3 datas: o servidor não deixa o modelo completar o ano de data que o v
   );
   // O visitante dá o ano depois: aí o ano fica.
   const r3 = await service.chat(session.session_id, session_token, 'o velório é dia 21/12/2026');
-  assert.equal((r3 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12/2026');
+  assert.equal((r3 as any).state.velorio, 'Igreja Nossa Senhora Aparecida, 21/12/2026, 8h');
 });
 
 test('T3.3 config: produção exige gateway; dev aceita ausente; parcial aborta', () => {

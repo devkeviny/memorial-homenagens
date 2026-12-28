@@ -104,7 +104,7 @@ test('exemplo do servidor acompanha o campo que falta coletar', () => {
   // C4 do parecer: fora de ordem (cidade antes de nascimento) o servidor NÃO arrisca
   assert.equal(exampleForNextField({ nome: 'Maria', cidade: 'Belo Horizonte' }), undefined,
     'agente perguntou cidade antes do nascimento: nada de mostrar data de nascimento');
-  assert.equal(exampleForNextField({ nome: 'Maria', velorio: 'Capela' }), undefined, 'pulou campos: sem reserva');
+  assert.equal(exampleForNextField({ nome: 'Maria', velorio: 'Capela, 8h' }), undefined, 'pulou campos: sem reserva');
   assert.equal(exampleForNextField({ nascimento: '15/05/1950' }), undefined, 'nascimento sem nome: fora de ordem');
   assert.deepEqual(missingFields({ nome: 'Maria' }), ['nascimento', 'falecimento', 'cidade', 'velorio', 'sepultamento', 'mensagem']);
   assert.equal(HISTORIA_EXAMPLE.includes('professora'), true, 'exemplo de trajetória é o do Kevinny');

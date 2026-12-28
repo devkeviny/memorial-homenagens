@@ -125,8 +125,8 @@ test('sepultamento: data absoluta sem transmissão, relativa quando veio do dado
 });
 
 test('campo livre sem data/hora reconhecível: usa como veio, sem inventar', () => {
-  const texto = buildNarrationText({ ...BASE, velorio: 'na capela da família, a confirmar', sepultamento: 'Cemitério Municipal • 16h' });
-  assert.ok(texto.includes('O velório de Maria Aparecida de Souza será realizado na capela da família, a confirmar.'), texto.slice(texto.indexOf('O velório'), texto.indexOf('O velório') + 170));
+  const texto = buildNarrationText({ ...BASE, velorio: 'na capela da família, a confirmar, 8h', sepultamento: 'Cemitério Municipal • 16h' });
+  assert.ok(texto.includes('O velório de Maria Aparecida de Souza será realizado na capela da família, a confirmar, às oito horas da manhã.'), texto.slice(texto.indexOf('O velório'), texto.indexOf('O velório') + 190));
   assert.ok(texto.includes('O sepultamento será realizado às dezesseis horas da tarde, no Cemitério Municipal.'), texto.slice(texto.indexOf('O sepultamento'), texto.indexOf('O sepultamento') + 140));
   assert.equal(texto.includes('undefined'), false);
   assert.equal(texto.includes('NaN'), false);
