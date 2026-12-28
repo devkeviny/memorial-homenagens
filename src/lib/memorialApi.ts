@@ -426,10 +426,11 @@ export class MemorialApi {
   async searchMusic(query: string): Promise<MusicSearchPreview> {
     const s = await this.createSession();
     const payload = await this.request('/music/search', 'POST', { session_id: s.session_id, query }, s);
-    if (!isRecord(payload) || !isRecord(payload.result) || !Array.isArray(payload.result.candidates)) {
-      throw invalidResponse();
-    }
-    const candidates = (payload.result.candidates as unknown[]).map(validCandidate).filter((c): c is MusicSearchPreview['candidates'][number] => c !== null);
+    // A rota /music/search responde o MusicSearchResult PLANO ({query, is_direct_url,
+    // confirmation_prompt, candidates}) — sem wrapper {result: …} (contrato real provado em
+    // produção no t_868e0e42; o wrapper era de uma API falsa do review da PR #32).
+    if (!isRecord(payload) || !Array.isArray(payload.candidates)) throw invalidResponse();
+    const candidates = (payload.candidates as unknown[]).map(validCandidate).filter((c): c is MusicSearchPreview['candidates'][number] => c !== null);
     return { query, candidates };
   }
 
