@@ -379,9 +379,43 @@ export class SqliteSessionStore implements SessionStore {
     try {
       this.requireSession(sessionId, token);
       const session = this.getSession(sessionId)!;
-      if (session.data_version !== version) throw new ApiError('version_conflict', 'Versão alterada', 409);
-      if (expectedProgress && JSON.stringify(this.getChatProgress(sessionId, token)) !== JSON.stringify(expectedProgress)) {
+      // Conflito de versão do turno (t_ec7fd73c, 28/dez/2026): a ferramenta de
+      // música (confirmar_musica) roda no MEIO do turno e grava a escolha —
+      // no card (sobe data_version) ou no progresso da conversa (sem card).
+      // O salvamento end-of-turn chega com a versão e o progresso lidos antes
+      // da ferramenta: derrubar o turno em 409 punia o visitante por uma
+      // gravação que DEU CERTO (música registrada, resposta perdida após
+      // ~207 s de retries do agente). Tolera a divergência SOMENTE quando a
+      // única mudança por outra via foi a `musica` da própria ferramenta —
+      // qualquer outro campo mudado em paralelo continua em 409.
+      const currentProgress = this.getChatProgress(sessionId, token);
+      const stripMusica = (p: Partial<CardData> | undefined): Partial<CardData> | undefined => {
+        if (!p) return p;
+        const { musica: _musica, ...rest } = p;
+        void _musica;
+        return rest;
+      };
+      const onlyMusicaChanged =
+        expectedProgress !== undefined &&
+        JSON.stringify(stripMusica(currentProgress)) === JSON.stringify(stripMusica(expectedProgress));
+      if (session.data_version !== version && !onlyMusicaChanged) {
+        throw new ApiError('version_conflict', 'Versão alterada', 409);
+      }
+      if (expectedProgress && !onlyMusicaChanged &&
+          JSON.stringify(currentProgress) !== JSON.stringify(expectedProgress)) {
         throw new ApiError('version_conflict', 'Progresso alterado', 409);
+      }
+      if (onlyMusicaChanged) {
+        // Preserva a música confirmada no meio do turno: o state do modelo
+        // nunca traz `musica` (o guard do atendimento descarta), então ela
+        // seria apagada pelo progresso do modelo — reinjeta no progresso e,
+        // se o turno montou card novo, no card (sem subir a versão duas vez,
+        // pois o hash do card corrente já contém a mesma música).
+        const musica = currentProgress.musica ?? session.data?.musica;
+        if (musica) {
+          progress = { ...(progress ?? expectedProgress), musica: { ...musica } };
+          if (data) data = { ...data, musica: { ...musica } };
+        }
       }
       if (progress) this.db.prepare(`INSERT INTO memorial_chat_progress (session_id, state_json) VALUES (?, ?)
         ON CONFLICT(session_id) DO UPDATE SET state_json=excluded.state_json`).run(sessionId, JSON.stringify(progress));
