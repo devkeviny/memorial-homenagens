@@ -11,7 +11,7 @@ export const WHATSAPP_FONT_STACK =
   "'Segoe UI', 'Helvetica Neue', Helvetica, 'Noto Sans', Roboto, Arial, sans-serif";
 
 /** Rótulos do indicador de atividade do agente. */
-export const CHAT_TYPING_LABEL = 'digitando…';
+export const CHAT_TYPING_LABEL = 'processando…';
 export const CHAT_RECORDING_LABEL = 'gravando áudio…';
 
 export interface BoldSegment {

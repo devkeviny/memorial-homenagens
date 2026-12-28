@@ -60,7 +60,7 @@ test('duração do áudio em m:ss', () => {
 });
 
 test('indicadores e pilha de fontes do WhatsApp', () => {
-  assert.equal(CHAT_TYPING_LABEL, 'digitando…');
+  assert.equal(CHAT_TYPING_LABEL, 'processando…');
   assert.equal(CHAT_RECORDING_LABEL, 'gravando áudio…');
   assert.ok(WHATSAPP_FONT_STACK.includes('Segoe UI'));
   assert.ok(WHATSAPP_FONT_STACK.includes('Helvetica'));
