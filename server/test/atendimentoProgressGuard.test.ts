@@ -17,8 +17,8 @@ const baseData: CardData = {
   nascimento: '01/01/1950',
   falecimento: '01/01/2020',
   cidade: 'Salvador',
-  velorio: 'Sala 1',
-  sepultamento: 'Cemitério',
+  velorio: 'Sala 1 da Capela Municipal, 21/12 às 8h',
+  sepultamento: 'Cemitério Parque da Paz, 22/12 às 9h',
   mensagem: 'Saudades',
   voz: 'voz-solene-feminina',
   voice_profile_id: 'voz-solene-feminina',
@@ -179,7 +179,7 @@ test('correct (porta real): correção parcial válida (`cidade` + nome inválid
 test('correct (porta real): `correct: []` é contrato válido; sem sinal de correção o valor antigo prevalece', async (t) => {
   const h = await startScriptedGateway([
     ANOTOU_SALVADOR,
-    JSON.stringify({ reply: 'Anotei a capela.', state: { cidade: 'Fortaleza', velorio: 'Capela Central' }, correct: [] }),
+    JSON.stringify({ reply: 'Anotei a capela.', state: { cidade: 'Fortaleza', velorio: 'Capela Central, 8h' }, correct: [] }),
   ]);
   t.after(() => h.close());
   const store = new SqliteSessionStore(':memory:');
@@ -193,7 +193,7 @@ test('correct (porta real): `correct: []` é contrato válido; sem sinal de corr
 
   assert.equal(res.reply, 'Anotei a capela.');
   assert.equal(res.state?.cidade, 'Salvador');
-  assert.equal(res.state?.velorio, 'Capela Central');
+  assert.equal(res.state?.velorio, 'Capela Central, 8h');
   assert.equal(h.count(), 2);
   assert.deepEqual(h.logs.slice(mark), [
     { event: 'atendimento.progress_guard', phase: 'chat', fields: 1, corrected: 0 },
@@ -296,7 +296,7 @@ test('guarda: cidade salva (Salvador) não é sobrescrita por Rio de Janeiro da 
     {
       respond: async () => ({
         reply: 'Obrigado, anotei a data.',
-        state: { cidade: 'Rio de Janeiro', velorio: 'Capela Central' },
+        state: { cidade: 'Rio de Janeiro', velorio: 'Capela Central, 8h' },
       }),
     },
     undefined,
@@ -307,9 +307,9 @@ test('guarda: cidade salva (Salvador) não é sobrescrita por Rio de Janeiro da 
   // Salvador prevalece; campo novo (`velorio`) entra normalmente.
   const salvo = store.getChatProgress(session.session_id, session_token);
   assert.equal(salvo.cidade, 'Salvador');
-  assert.equal(salvo.velorio, 'Capela Central');
+  assert.equal(salvo.velorio, 'Capela Central, 8h');
   assert.equal(res.state?.cidade, 'Salvador');
-  assert.equal(res.state?.velorio, 'Capela Central');
+  assert.equal(res.state?.velorio, 'Capela Central, 8h');
 
   // Fato vai para o log estruturado sem vazar valores da conversa.
   assert.deepEqual(logs, [

@@ -19,8 +19,8 @@ const DATA_BASE: CardData = {
   nascimento: '15/03/1940',
   falecimento: '20/12/2026',
   cidade: 'São Paulo',
-  velorio: '22/12/2026 14:00',
-  sepultamento: '22/12/2026 16:00',
+  velorio: 'Capela Central, 22/12/2026 às 14h',
+  sepultamento: 'Cemitério Central, 22/12/2026 às 16h',
   mensagem: 'Deus agradece a vida de João.',
   voz: 'voz-solene-feminina',
 };

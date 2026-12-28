@@ -431,10 +431,16 @@ export class AtendimentoService {
             assertVoiceSelectable(progress, this.catalog, 'write');
             data = progress;
           } catch (error) {
-            // Dado completo mas inválido (ex.: data fora do formato): o turno
-            // é salvo sem card e a conversa continua — o agente corrige no
-            // próximo turno. Virar 502 aqui descartaria a conversa inteira.
+            // Dado completo mas inválido: o turno é salvo sem card e a conversa
+            // continua — o agente corrige no próximo turno. Virar 502 aqui
+            // descartaria a conversa inteira.
             if (!(error instanceof ApiError) || error.code !== 'invalid_data') throw error;
+            // t_617c5124 (Kevinny, 28/12): o agente PRECISA saber por que o card
+            // não saiu (ex.: 'cemitério local', horário sem local) — senão ele
+            // segue achando que está tudo pronto e o visitante espera o card.
+            // A recusa vai no `correct_notice`: nota discreta, sem fingir que
+            // foi corrigido e sem derrubar o turno.
+            correctNotice = `O card não foi gerado: ${error.message}`;
           }
         }
       } else if (correctSignal.dropped && correctSignal.fields.length === 0) {

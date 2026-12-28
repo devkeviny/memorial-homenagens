@@ -51,7 +51,7 @@ const baseData: CardData = {
   nascimento: '15/04/1954',
   falecimento: '20/11/2026',
   cidade: 'São Paulo/SP',
-  velorio: 'Velório Municipal, Sala 02',
+  velorio: 'Cemitério Municipal, Sala 02, 8h',
   sepultamento: 'Cemitério da Paz, às 16h',
   mensagem: 'Sua memória permanecerá viva em cada coração que tocou.',
   voz: 'voz-solene-masculina',
@@ -93,10 +93,10 @@ test('F4 recibo: digest e assinatura batem com o vetor do Python (confirmation.p
   // Vetor recalculado (27/12/2026) com o roteiro da identificação tripla
   // (fecho + idade); calculado com json.dumps(sort_keys=True, separators,
   // ensure_ascii=False) no lado do gateway.
-  assert.equal(requestDigest(body), 'c9c4c0f0e55fe8d33cf7f10f87d7f531a1498df31e9b904d1255c0c66047380b');
+  assert.equal(requestDigest(body), '6c98fe20401c70bce91ea347b5ddf0c1ae6393843e961e245cf92fbedbdeb52a');
   assert.equal(
     createHash('sha256').update(canonicalJson(body)).digest('hex'),
-    'c9c4c0f0e55fe8d33cf7f10f87d7f531a1498df31e9b904d1255c0c66047380b',
+    '6c98fe20401c70bce91ea347b5ddf0c1ae6393843e961e245cf92fbedbdeb52a',
   );
 
   const adapter = new AudioServiceJobAdapter({

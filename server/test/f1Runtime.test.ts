@@ -21,8 +21,8 @@ const baseData: CardData = {
   nascimento: '01/01/1950',
   falecimento: '01/01/2020',
   cidade: 'Salvador',
-  velorio: 'Sala 1',
-  sepultamento: 'Cemitério',
+  velorio: 'Sala 1 da Capela Municipal, 21/12 às 8h',
+  sepultamento: 'Cemitério Parque da Paz, 22/12 às 9h',
   mensagem: 'Saudades',
   voz: 'voz-solene-feminina',
 };
