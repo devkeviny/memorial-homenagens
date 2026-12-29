@@ -59,6 +59,14 @@ type Message = {
   failed?: boolean;
   /** Prévia de link estilo WhatsApp (28/dez/2026): YouTube citado na mensagem. */
   linkPreview?: LinkPreviewData;
+  /**
+   * RF2 (SPEC 007, 29/dez/2026): a hora do VISITANTE só aparece quando a
+   * mensagem FOI de fato — `undefined` enquanto o turno está no ar (o
+   * `at` nasce com o clique; exibir esse horário antes do servidor responder
+   * promete um envio que pode falhar). Hora de bolha do agente é sempre
+   * exibida: a resposta do servidor já é um fato.
+   */
+  sentAt?: number;
 };
 
 /** Traduz o `reply_audio` do servidor para o estado do balão. */
@@ -281,11 +289,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     const id = ++nextId.current;
     setMessages(previous => [...previous, {
       id, sender, text, at: Date.now(),
+      // RF2 (SPEC 007): mensagem do VISITANTE nasce SEM hora de envio —
+      // ela só é fato quando o servidor confirma o turno (ver `markSent`).
+      ...(sender === 'user' ? {} : { sentAt: Date.now() }),
       ...(audio ? { audio } : {}),
       ...(choices && choices.length > 0 ? { choices } : {}),
       ...(linkPreview ? { linkPreview } : {}),
     }]);
     return id;
+  }, []);
+
+  /** RF2 (SPEC 007): o turno do visitante foi aceito pelo servidor — hora vira fato. */
+  const markSent = useCallback((messageId: number) => {
+    setMessages(previous => previous.map(m => (
+      m.id === messageId && m.sender === 'user' && m.sentAt === undefined ? { ...m, sentAt: Date.now() } : m
+    )));
   }, []);
 
   /**
@@ -410,13 +428,17 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       const restored: Message[] = [];
       for (const item of parsed) {
         if (!item || typeof item !== 'object') continue;
-        const record = item as { sender?: unknown; text?: unknown; at?: unknown; audio?: unknown };
+        const record = item as { sender?: unknown; text?: unknown; at?: unknown; sentAt?: unknown; audio?: unknown };
         if ((record.sender !== 'user' && record.sender !== 'assistant') || typeof record.text !== 'string') continue;
         // Balões retomados guardam o horário original; sem ele, o momento atual.
         const at = typeof record.at === 'number' && Number.isFinite(record.at) ? record.at : Date.now();
+        // RF2: a hora de envio volta como fato gravado (o balão retomado já foi).
+        const sentAt = typeof record.sentAt === 'number' && Number.isFinite(record.sentAt)
+          ? record.sentAt
+          : record.sender === 'user' ? at : Date.now();
         // B4: a chave do áudio volta junto — o áudio reconcilia ao recarregar.
         const audio = restoreMessageAudio(record.audio);
-        restored.push({ id: ++nextId.current, sender: record.sender, text: record.text, at, ...(audio ? { audio } : {}) });
+        restored.push({ id: ++nextId.current, sender: record.sender, text: record.text, at, sentAt, ...(audio ? { audio } : {}) });
       }
       if (restored.length > 0) {
         // RF3 (SPEC 007): um transcript que só tem a abertura (sem nenhuma
@@ -442,6 +464,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const invalidateTranscript = useCallback(() => {
     try { window.sessionStorage.removeItem(TRANSCRIPT_KEY); } catch { /* aba sem storage */ }
   }, []);
+
+  /** `invalid_session` em qualquer ponto do código (erro do servidor). */
+  const isInvalidSession = (err: unknown): boolean =>
+    err !== null && typeof err === 'object'
+    && 'code' in err && (err as { code?: unknown }).code === 'invalid_session';
 
   /**
    * Retomada (B4): balão cuja fala ficou `pending` volta a ser consultado no
@@ -554,7 +581,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           // pertence a uma sessão que não existe mais, e "Retomamos sua
           // conversa" numa sessão nova seria mentira.
           if (!cancelled) {
-            if ('code' in (err as { code?: string }) && (err as { code?: string }).code === 'invalid_session') {
+            if (isInvalidSession(err)) {
               // Transcrição pertence à sessão morta: some. E a tela volta à
               // abertura pronta — nada de "Retomamos" para quem recomeça.
               invalidateTranscript();
@@ -579,7 +606,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (busy) return;
     setBusy(true); setError('');
     try { await action(); }
-    catch (err) { setError(describeNetworkError(err) ?? describeError(err)); }
+    catch (err) {
+      // RF3 (nota da revisão do C1, t_e586b00a): a sessão pode morrer no MEIO
+      // da conversa — não só no bootstrap. Nesse caso a transcrição local
+      // também é da sessão morta e morre com ela, aqui e agora; esperar o
+      // próximo reload faria o recarregamento seguinte prometer "Retomamos
+      // sua conversa" para uma conversa que o servidor já não conhece.
+      if (isInvalidSession(err)) invalidateTranscript();
+      setError(describeNetworkError(err) ?? describeError(err));
+    }
     finally { setBusy(false); choiceLock.current = false; }
   };
 
@@ -617,6 +652,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const deliver = async (text: string, userMessageId: number) => {
     const result = await getApi().sendChat(text) as MemorialResponse;
+    // RF2 (SPEC 007): o servidor ACEITOU o turno — só agora a hora do balão
+    // do visitante aparece (antes disso, o envio ainda pode falhar).
+    markSent(userMessageId);
     const view = applyResponse(result);
     if (view.reply) {
       const audio = audioStateFrom(readReplyAudio(result.reply_audio));
@@ -1087,20 +1125,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                       <AlertCircle className="w-3.5 h-3.5" /> Tentar novamente
                     </button>
                   )}
-                  <span className={`${BUBBLE_META_USER} tabular-nums`}>{formatChatTime(message.at)}</span>
+                  <span className={`${BUBBLE_META_USER} tabular-nums`} data-sent-time>{message.sentAt !== undefined ? formatChatTime(message.sentAt) : ''}</span>
                 </div>
               </div>
 
-              {/* Fala do agente: bolha PRÓPRIA, como nota de voz (texto é uma mensagem, voz é a seguinte) */}
+              {/* Fala do agente: bolha PRÓPRIA, como nota de voz (texto é uma mensagem, voz é a
+                  seguinte) — RF2 (SPEC 007): gap próprio entre o balão de texto e a nota, que
+                  nunca cola como continuação do texto. */}
               {!isUser && message.audio && (
-                <VoiceNote
-                  id={`${message.id}`}
-                  state={{ key: message.audio.key, status: message.audio.status, url: message.audio.url, durationS: message.audio.durationS, reason: message.audio.reason }}
-                  fetchBytes={url => getApi().fetchArtifactBytes(url)}
-                  playingId={playingMessageId === message.id ? `${message.id}` : null}
-                  onPlayingChange={id => setPlayingMessageId(id ? Number(id) : null)}
-                  onDuration={s => updateMessageAudio(message.id, { durationS: s })}
-                  />
+                <div className="pt-1.5" data-voice-note-gap>
+                  <VoiceNote
+                    id={`${message.id}`}
+                    state={{ key: message.audio.key, status: message.audio.status, url: message.audio.url, durationS: message.audio.durationS, reason: message.audio.reason }}
+                    fetchBytes={url => getApi().fetchArtifactBytes(url)}
+                    playingId={playingMessageId === message.id ? `${message.id}` : null}
+                    onPlayingChange={id => setPlayingMessageId(id ? Number(id) : null)}
+                    onDuration={s => updateMessageAudio(message.id, { durationS: s })}
+                    />
+                </div>
               )}
 
               {/* Botões de resposta da mensagem (pergunta fechada): clicar envia a
@@ -1175,11 +1217,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           <div className="flex justify-start px-1" data-typing-indicator="agent">
             <div role="status" aria-live="polite" className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2`}>
               <span className="text-[13px] text-secondary">{CHAT_TYPING_LABEL}</span>
-              <span className="flex items-end gap-0.5 h-3" aria-hidden="true">
+              {/* RF2 (SPEC 007): o ciclo de pontos vive num span único com key estável —
+                  re-renders do turno (hora do balão, prévia do link, polling da fala)
+                  não recriam o elemento nem reiniciam a animação; o indicador fica
+                  VISÍVEL e estável do início ao fim do turno. */}
+              <span className="flex items-end gap-0.5 h-3" aria-hidden="true" data-typing-dots>
                 {[0, 1, 2].map(dot => (
                   <motion.span
                     key={dot}
                     className="w-1.5 h-1.5 rounded-full bg-secondary"
+                    initial={false}
                     animate={reduzirMovimento ? undefined : { opacity: [0, 0, 1, 1], y: [0, 0, -3, 0] }}
                     transition={{
                       duration: 1.2,

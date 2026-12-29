@@ -88,8 +88,13 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  /** Telas com barra fixa de ação: o pill flutuante do PIX não aparece nelas (P0-2). */
-  const showPixPill = currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil';
+  /** Telas com barra fixa de ação: o pill flutuante do PIX não aparece nelas (P0-2).
+      Sobre também fica de fora (RF4, SPEC 007): a página já tem o convite PIX no
+      card de contribuição — dois botões para a mesma ação era duplicação. */
+  const showPixPill = currentScreen !== 'chat'
+    && currentScreen !== 'templates-artes'
+    && currentScreen !== 'editor-perfil'
+    && currentScreen !== 'sobre';
 
   return (
     <div className="flex flex-col md:flex-row min-h-dvh md:h-screen md:max-h-screen bg-floral-solemn text-primary font-sans antialiased selection:bg-red-800 selection:text-white md:overflow-hidden">

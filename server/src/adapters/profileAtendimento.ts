@@ -318,7 +318,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     messages: Array<{ role: string; content: string }>,
     sessionId: string | undefined,
     hermesId: string | undefined,
-    phase?: 'opening' | 'chat',
+    phase?: 'chat',
   ): Promise<{ envelope: unknown; returnedSessionId?: string; sessionRecreated: boolean }> {
     const url = `${this.baseUrl}/p/${encodeURIComponent(this.profile)}/v1/chat/completions`;
     const headers: Record<string, string> = {
@@ -389,7 +389,7 @@ export class ProfileAtendimentoAdapter implements AtendimentoPort {
     throw lastError;
   }
 
-  private parseEnvelope(payload: unknown, attempt: number, phase?: 'opening' | 'chat'): unknown {
+  private parseEnvelope(payload: unknown, attempt: number, phase?: 'chat'): unknown {
     // `phase` (26/dez/2026): o service diz se é abertura ou turno — permite medir
     // "quantas aberturas foram recuperadas" sem olhar o conteúdo.
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {

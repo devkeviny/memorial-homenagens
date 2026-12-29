@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { createMemorialRuntime, createMemorialServer, type MemorialRuntime } from '../src/app.js';
 import { plainSpeechText, chatAudioKey } from '../src/services/chatVoiceService.js';
-import { OPENING_KICKOFFS, openingKickoff } from '../src/services/atendimentoService.js';
 import { CHAT_CHOICES, CHAT_GREETING } from '../src/services/chatGreeting.js';
 import { PhononVoice } from '../src/services/phononVoice.js';
 import { loadConfig } from '../src/config/env.js';
@@ -243,24 +242,6 @@ test('config: MEMORIAL_CHAT_VOICE_ENGINE escolhe o motor; phonon pede URL intern
   } as never);
   assert.equal(service.chatVoice.engine, 'audio-service');
   assert.equal(service.chatVoice.enabled, true);
-});
-
-test('abertura: a instrução de partida VARIA entre sessões e é estável na mesma sessão', () => {
-  // 20 sessões distintas: tem de sair mais de uma formulação
-  const ids = Array.from({ length: 20 }, (_, i) => `sess_${String(i).padStart(4, '0')}`);
-  const partidas = ids.map(openingKickoff);
-  assert.ok(new Set(partidas).size >= 2, `variação entre sessões: ${new Set(partidas).size} formulações`);
-  assert.equal(partidas.every(texto => OPENING_KICKOFFS.includes(texto)), true, 'só formulações conhecidas');
-  // estável: mesma sessão, mesma partida (retry não troca a instrução)
-  assert.equal(openingKickoff(ids[0]!), openingKickoff(ids[0]!));
-  // toda partida pede abertura nova, a primeira pergunta e proíbe inventar dado
-  for (const texto of OPENING_KICKOFFS) {
-    assert.match(texto, /abertura NOVA/i);
-    assert.match(texto, /primeira pergunta/i);
-    assert.match(texto, /não invente nenhum dado/i);
-    assert.match(texto, /negrito/i, 'o agente escreve com negrito e emoji');
-  }
-  assert.equal(new Set(OPENING_KICKOFFS).size, OPENING_KICKOFFS.length, 'formulações diferentes entre si');
 });
 
 test('abertura HTTP (SPEC 007 RF1): a abertura é pronta do servidor e NÃO chama o agente', async t => {

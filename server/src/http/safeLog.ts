@@ -25,10 +25,10 @@ export interface SafeLogEntry {
 }
 
 export type SafeLogFormat = 'ok' | 'raciocinio_vazado' | 'json_duplicado' | 'sem_json' | 'campo_invalido';
-export type SafeLogPhase = 'opening' | 'chat';
+export type SafeLogPhase = 'chat';
 export type SafeLogFailureKind = SafeLogFormat | 'gateway';
 const LOG_FORMATS: readonly string[] = ['ok', 'raciocinio_vazado', 'json_duplicado', 'sem_json', 'campo_invalido'];
-const LOG_PHASES: readonly string[] = ['opening', 'chat'];
+const LOG_PHASES: readonly string[] = ['chat'];
 const LOG_FAILURE_KINDS: readonly string[] = [...LOG_FORMATS, 'gateway'];
 /** Motivos de descarte do `correct` (espelha CorrectDropReason de chatProgressGuard.ts). */
 const LOG_CORRECT_DROP_REASONS: readonly string[] = ['nao_lista', 'nome_desconhecido'];

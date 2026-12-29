@@ -1,7 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, User, ImageIcon, ArrowRight } from 'lucide-react';
+import { User, ImageIcon, ArrowRight } from 'lucide-react';
 import { ScreenId } from '../types';
+import { VoltarInicio } from '../components/VoltarInicio';
 
 interface ArtesSubmenuScreenProps {
   onNavigate: (screen: ScreenId, mode?: 'vinheta' | 'artes') => void;
@@ -10,15 +11,9 @@ interface ArtesSubmenuScreenProps {
 export const ArtesSubmenuScreen: React.FC<ArtesSubmenuScreenProps> = ({ onNavigate }) => {
   return (
     <div className="flex-1 flex flex-col justify-between w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 py-4 sm:py-6 lg:py-8 font-sans md:h-screen md:max-h-screen md:overflow-hidden overflow-y-auto scrollbar-none">
-      {/* Top Header Row with Back Button */}
+      {/* Top Header Row with Back Button — padrão único (RF4, SPEC 007) */}
       <div className="shrink-0 mb-3 sm:mb-4">
-        <button
-          onClick={() => onNavigate('home')}
-          className="min-h-11 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl btn-tactile text-[13px] sm:text-sm font-medium text-secondary hover:text-primary transition-all active:scale-95 cursor-pointer font-sans"
-        >
-          <ArrowLeft className="w-4 h-4 text-accent-wine" />
-          <span>Voltar ao Início</span>
-        </button>
+        <VoltarInicio onNavigate={() => onNavigate('home')} />
       </div>
 
       {/* Screen Title & Context */}

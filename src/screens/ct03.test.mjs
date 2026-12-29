@@ -54,10 +54,15 @@ test('CT03 Chat usa o contrato real: hidratação, card, edição, voz aprovada,
   }
 });
 
-test('CT03 Histórico usa GET /history, cópia local rotulada e replay autenticado — sem Supabase', async () => {
+test('CT03 Histórico usa GET /history e replay autenticado — sem Supabase (revisto 29/dez: cópia local saiu)', async () => {
   const source = await readFile(new URL('./HistoricoScreen.tsx', import.meta.url), 'utf8');
-  for (const needle of ['.getHistory()', 'fetchArtifactBytes(', 'Cópia guardada neste aparelho', 'cachedAt', 'describeError(']) {
+  for (const needle of ['.getHistory()', 'fetchArtifactBytes(', 'describeError(']) {
     assert.ok(source.includes(needle), `HistoricoScreen.tsx deveria usar ${needle}`);
+  }
+  // RF4 (SPEC 007, 29/dez/2026): a "cópia local" deixou de existir — decisão do
+  // Kevinny. Nenhum rastro de cache local no Histórico.
+  for (const gone of ['Cópia guardada neste aparelho', 'cachedAt', 'Limpar cópia local', 'CACHE_KEY']) {
+    assert.equal(source.includes(gone), false, `HistoricoScreen.tsx não deve mais conter ${gone}`);
   }
   for (const forbidden of ["from '../lib/supabase'", 'saveHomenagem', 'supabase']) {
     assert.equal(source.includes(forbidden), false, `HistoricoScreen.tsx não deve conter ${forbidden}`);

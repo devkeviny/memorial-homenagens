@@ -8,7 +8,6 @@ import {
   type VoiceCatalog,
 } from '../types.js';
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
-import { createHash } from 'node:crypto';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 import { CHAT_CHOICES, CHAT_GREETING, filtrarRotulosLeigos } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
@@ -21,8 +20,8 @@ import { camposComAnoDoVisitante, estadoComDatasFieis, replyComDatasFieis } from
 /** Contexto por turno entregue ao adapter de atendimento (F3/T3.3). */
 export interface AtendimentoContext {
   sessionId: string;
-  /** Abertura (agente fala primeiro) ou turno (visitante escreveu). Só para log. */
-  phase?: 'opening' | 'chat';
+  /** Turno do atendimento (SPEC 007 RF1: a abertura é pronta do servidor). Só para log. */
+  phase?: 'chat';
   /** Progresso já coletado e persistido (fonte da verdade do memorial-api). */
   progress?: Partial<CardData>;
   /** Recibo da confirmação ativa (Fase 4): habilita a ferramenta gerar_vinheta. */
@@ -39,41 +38,6 @@ export interface AtendimentoPort {
 export class FakeAtendimentoAdapter implements AtendimentoPort {
   constructor(private readonly response: unknown) {}
   async respond(): Promise<unknown> { return this.response; }
-}
-
-/**
- * Instruções internas que abrem o atendimento: o visitante não escreveu nada,
- * o agente fala primeiro (E2 do parecer do PR #9 — a abertura é do agente, não
- * uma constante do servidor).
- *
- * O Kevinny determinou (25/dez/2026) que a saudação inicial NÃO pode ser sempre
- * igual: cada atendimento recebe uma partida diferente (tom e construção), e
- * toda partida pede uma abertura NOVA, escrita na hora pelo agente. O sorteio é
- * pelo hash da sessão: varia de uma sessão para outra e é estável para a mesma
- * sessão (retry não troca a instrução).
- */
-const ABERTURA_BASE =
-  'escreva a abertura NOVA, com suas próprias palavras (não repita uma saudação de sempre); ' +
-  'diga em uma ou duas frases o que você pode fazer (a vinheta narrada da homenagem: dados da cerimônia, ' +
-  'narração e trilha; as artes em imagem ficam na área de Postagens do site) e faça a primeira pergunta ' +
-  'para começar a coleta; use **negrito** nas palavras-chave e algum emoji com moderação; ' +
-  'não invente nenhum dado.';
-
-export const OPENING_KICKOFFS: readonly string[] = [
-  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
-    + 'Abra com uma saudação curta e calorosa: ' + ABERTURA_BASE + ']',
-  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
-    + 'Comece de forma serena e próxima, como quem recebe alguém com cuidado: ' + ABERTURA_BASE + ']',
-  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
-    + 'Dê boas-vindas em poucas palavras, com jeito de conversa de WhatsApp: ' + ABERTURA_BASE + ']',
-  '[Início do atendimento: o visitante acabou de abrir o chat e ainda não escreveu nada. '
-    + 'Apresente-se de um jeito simples e direto, sem formalidade: ' + ABERTURA_BASE + ']',
-];
-
-/** Instrução de partida desta sessão (varia entre sessões; estável na mesma). */
-export function openingKickoff(sessionId: string): string {
-  const digest = createHash('sha256').update(`abertura\n${sessionId}`).digest();
-  return OPENING_KICKOFFS[digest[0]! % OPENING_KICKOFFS.length]!;
 }
 
 /**
@@ -166,7 +130,7 @@ export class AtendimentoService {
    * cima: acolhimento não pode esconder bug interno.
    */
   private async askAgent<T>(
-    phase: 'opening' | 'chat',
+    phase: 'chat',
     call: () => Promise<T>,
   ): Promise<{ ok: true; value: T } | { ok: false; failure_kind: string; attempt: number }> {
     try {
@@ -183,55 +147,6 @@ export class AtendimentoService {
       return { ok: false, failure_kind: kind, attempt };
     }
   }
-  /**
-   * Abertura do atendimento: quem fala é o AGENTE (E2 do parecer). A resposta
-   * do agente é validada como no chat e fica gravada como primeira fala; a
-   * constante `CHAT_GREETING` vira só reserva caso o agente não responda.
-   * Sessão que já tem conversa não fala de novo — devolve a primeira fala.
-   */
-  async opening(sessionId: string, token: string): Promise<{
-    reply: string;
-    opened_by: 'agent' | 'server_fallback';
-    choices?: AgentChoice[];
-    example?: string;
-  }> {
-    if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
-    const history = this.store.listChat(sessionId, token);
-    const first = history.find((turn) => turn.role === 'assistant');
-    if (first) return { reply: first.content, opened_by: 'agent' };
-
-    const before = this.store.getSession(sessionId)!;
-    let reply: string;
-    let openedBy: 'agent' | 'server_fallback' = 'agent';
-    let choices: AgentChoice[] | undefined;
-    let example: string | undefined;
-    const agent = await this.askAgent('opening', async () => {
-      const raw = await this.port.respond(openingKickoff(sessionId), { sessionId, phase: 'opening' });
-      const obj = readEnvelope(raw);
-      return {
-        reply: String(obj.reply).trim(),
-        choices: parseAgentChoices(obj.choices),
-        example: parseAgentExample(obj.example),
-      };
-    });
-    if (agent.ok) {
-      reply = agent.value.reply;
-      choices = agent.value.choices;
-      example = agent.value.example;
-    } else {
-      // Agente fora do ar ou fora do formato: a conversa não pode nascer vazia.
-      reply = CHAT_GREETING;
-      openedBy = 'server_fallback';
-    }
-    this.store.appendAssistantMessage(sessionId, token, before.data_version, reply);
-    return {
-      reply,
-      opened_by: openedBy,
-      ...(choices && choices.length > 0 ? { choices } : {}),
-      ...(example ? { example } : {}),
-    };
-  }
-
   async chat(sessionId: string, token: string, message: string): Promise<AtendimentoChatResponse> {
     if (!this.store.authenticate(sessionId, token)) throw new ApiError('invalid_session', 'Sessão inválida', 401);
     if (typeof message !== 'string' || !message.trim()) throw new ApiError('invalid_data', 'Mensagem inválida', 422);

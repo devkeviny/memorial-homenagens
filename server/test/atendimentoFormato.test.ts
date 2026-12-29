@@ -4,7 +4,6 @@ import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { SqliteSessionStore } from '../src/store/sqliteStore.js';
 import { AtendimentoService, CHAT_RETRY_ASK } from '../src/services/atendimentoService.js';
-import { CHAT_GREETING } from '../src/services/chatGreeting.js';
 import { ProfileAtendimentoAdapter, AtendimentoGatewayError } from '../src/adapters/profileAtendimento.js';
 import { extractAgentEnvelope, isContractShaped } from '../src/services/agentEnvelope.js';
 import { ApiError } from '../src/types.js';
@@ -175,30 +174,6 @@ test('formato: erro de gateway (401) no meio da conversa também vira acolhiment
   assert.equal(h.count(), 1, '401 continua sem retry');
   assert.deepEqual(h.logs.filter((l) => l.event === 'atendimento.fallback'), [
     { event: 'atendimento.fallback', phase: 'chat', failure_kind: 'gateway', attempt: 1 },
-  ]);
-});
-
-test('formato: abertura fora do formato usa o texto de emergência e registra o motivo', async (t) => {
-  // 1ª tentativa: dois objetos, nenhum com `reply`. 2ª: texto solto.
-  const contents = [
-    JSON.stringify({ texto: 'resposta sem reply' }) + '\n' + JSON.stringify({ action: 'gerar' }),
-    'Olá! Posso ajudar?',
-  ];
-  const h = await startMockGateway((res) => completion(res, contents.shift() ?? 'Olá!'));
-  t.after(() => h.close());
-  const store = storeFor(t);
-  const service = new AtendimentoService(store, adapterFor(h), undefined, {
-    logger: (entry) => h.logs.push(entry),
-  });
-  const { session, session_token } = store.createSession();
-  const opening = await service.opening(session.session_id, session_token);
-  assert.equal(opening.opened_by, 'server_fallback');
-  assert.equal(opening.reply, CHAT_GREETING);
-  assert.equal(h.count(), 2);
-  assert.deepEqual(h.logs, [
-    { event: 'atendimento.envelope', phase: 'opening', format: 'campo_invalido', attempt: 1, recovered: false },
-    { event: 'atendimento.envelope', phase: 'opening', format: 'sem_json', attempt: 2, recovered: false },
-    { event: 'atendimento.fallback', phase: 'opening', failure_kind: 'sem_json', attempt: 2 },
   ]);
 });
 

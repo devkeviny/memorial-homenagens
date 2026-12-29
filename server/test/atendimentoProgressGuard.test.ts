@@ -374,7 +374,7 @@ test('acolhimento: texto de repetição serve para voz e texto (não diz "ouvir"
   assert.match(CHAT_RETRY_ASK, /repetir/i);
 });
 
-test('envelope: log `atendimento.envelope` carrega `phase: opening` na abertura e `phase: chat` no turno', async (t) => {
+test('envelope: log `atendimento.envelope` carrega `phase: chat` no turno', async (t) => {
   const h = await startMockGateway((res) => completion(res, 'texto solto sem json'));
   t.after(() => h.close());
   const store = new SqliteSessionStore(':memory:');
@@ -390,12 +390,11 @@ test('envelope: log `atendimento.envelope` carrega `phase: opening` na abertura 
   });
   const { session, session_token } = store.createSession();
 
-  await service.opening(session.session_id, session_token);
   await service.chat(session.session_id, session_token, 'Oi');
 
   const envelopeLogs = h.logs.filter((e) => e.event === 'atendimento.envelope');
-  assert.equal(envelopeLogs.length, 4, '2 tentativas na abertura + 2 no turno');
-  assert.deepEqual(envelopeLogs.map((e) => e.phase), ['opening', 'opening', 'chat', 'chat']);
+  assert.equal(envelopeLogs.length, 2, '2 tentativas no turno');
+  assert.deepEqual(envelopeLogs.map((e) => e.phase), ['chat', 'chat']);
 });
 
 test('http.error: registra o status real (409 do conflito de versão), não 500 fixo', async (t) => {
