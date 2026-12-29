@@ -129,7 +129,7 @@ async function setup(t: test.TestContext, respond: () => unknown) {
   return { runtime, base, session: criada, auth };
 }
 
-test('chat: choices e example do agente chegam ao visitante; example cai no do próximo campo quando falta', async t => {
+test('chat: example do agente chega ao visitante; choices fora da lista leiga caem no default fixo (SPEC 007 RF1)', async t => {
   const { base, session, auth } = await setup(t, () => ({
     reply: 'Anotei: **Maria Aparecida de Souza**. Qual a data de nascimento?',
     state: { nome: 'Maria Aparecida de Souza' },
@@ -142,9 +142,11 @@ test('chat: choices e example do agente chegam ao visitante; example cai no do p
     method: 'POST', headers: auth, body: JSON.stringify({ session_id: session.session_id, message: 'Maria Aparecida de Souza' }),
   });
   assert.equal(chat.status, 200);
-  const body = (await chat.json()) as { reply: string; choices?: Array<Record<string, unknown>>; example?: string };
+  const body = (await chat.json()) as { reply: string; choices?: Array<{ label: string; id?: string }>; example?: string };
   assert.equal(body.reply.includes('**Maria Aparecida de Souza**'), true, 'o texto na tela mantém o negrito');
-  assert.deepEqual(body.choices?.map(c => c.label), ['Sim, está certo', 'Quero ajustar']);
+  // Rótulos de confirmação ("Sim, está certo") NÃO estão na lista fechada de
+  // leigos: o turno cai no default fixo (R1). `message` nunca é repassado (C3).
+  assert.deepEqual(body.choices?.map(c => c.label), CHAT_CHOICES.map(c => c.label), 'fora da lista ⇒ default fixo');
   assert.equal('message' in (body.choices?.[0] ?? {}), false, 'C3: o servidor não repassa `message` — clicar envia o rótulo');
   assert.equal(body.example, FIELD_EXAMPLES.nascimento, 'exemplo do próximo campo que falta (nascimento não foi dito)');
 });
@@ -189,7 +191,9 @@ test('chat: example do agente (válido) vence o do servidor', async t => {
   assert.equal(body.example, HISTORIA_EXAMPLE);
 });
 
-test('abertura: os botões são os do agente quando válidos; senão os atalhos fixos', async t => {
+test('abertura: os botões são os rótulos leigos fixos do servidor (SPEC 007)', async t => {
+  // A abertura é pronta do servidor — os botões NÃO vêm do agente, nem quando
+  // o agente manda escolhas válidas (RF1: LLM só assume depois do 1º input).
   const doAgente = await setup(t, () => ({
     reply: 'Olá! Por onde quer começar?',
     choices: [
@@ -200,11 +204,55 @@ test('abertura: os botões são os do agente quando válidos; senão os atalhos 
   const res = (await (await fetch(`${doAgente.base}/api/memorial/chat/greeting`, {
     method: 'POST', headers: doAgente.auth, body: '{}',
   })).json()) as { choices: Array<{ label: string }> };
-  assert.deepEqual(res.choices.map(c => c.label), ['Começar os dados', 'Ver músicas']);
+  assert.deepEqual(res.choices.map(c => c.label), CHAT_CHOICES.map(c => c.label), 'botões fixos, não os do agente');
 
+  // E o agente nem é chamado na abertura.
   const semBotao = await setup(t, () => ({ reply: 'Olá! Me diga o nome completo?', choices: 'lixo' }));
   const res2 = (await (await fetch(`${semBotao.base}/api/memorial/chat/greeting`, {
     method: 'POST', headers: semBotao.auth, body: '{}',
   })).json()) as { choices: Array<{ label: string }> };
   assert.deepEqual(res2.choices.map(c => c.label), CHAT_CHOICES.map(c => c.label), 'reserva do servidor');
+});
+
+test('chat: trava de rótulos leigos no turno (SPEC 007 RF1+R1) — fora da lista cai no default fixo, turno segue', async t => {
+  // Choices válidos do agente, mas com rótulos fora da lista fechada: cai no
+  // default fixo (CHAT_CHOICES) — o turno nunca quebra (R1).
+  const comBotaoFora = await setup(t, () => ({
+    reply: 'Me diga o **nome completo**.',
+    choices: [
+      { label: 'Começar a homenagem' }, // jargão proibido
+      { label: 'Já aprovei os dados' }, // fora da lista fechada
+    ],
+  }));
+  const body = (await (await fetch(`${comBotaoFora.base}/api/memorial/chat`, {
+    method: 'POST', headers: comBotaoFora.auth, body: JSON.stringify({ session_id: comBotaoFora.session.session_id, message: 'Oi' }),
+  })).json()) as { reply: string; choices?: Array<{ label: string }> };
+  assert.equal(body.reply, 'Me diga o **nome completo**.', 'o turno nunca quebra (R1)');
+  assert.deepEqual(body.choices?.map(c => c.label), CHAT_CHOICES.map(c => c.label), 'fora da lista cai no default fixo');
+
+  // Rótulo leigo misturado com o proibido: sobrou só 1 válido ⇒ default fixo.
+  const misto = await setup(t, () => ({
+    reply: 'Quer começar?',
+    choices: [
+      { label: 'Criar a vinheta' },
+      { label: 'Começar a homenagem' },
+    ],
+  }));
+  const body2 = (await (await fetch(`${misto.base}/api/memorial/chat`, {
+    method: 'POST', headers: misto.auth, body: JSON.stringify({ session_id: misto.session.session_id, message: 'Oi' }),
+  })).json()) as { choices?: Array<{ label: string }> };
+  assert.deepEqual(body2.choices?.map(c => c.label), CHAT_CHOICES.map(c => c.label), 'menos de 2 válidos ⇒ default fixo');
+
+  // Todos os rótulos na lista: passam a ser os botões do turno.
+  const todosValidos = await setup(t, () => ({
+    reply: 'Quer começar?',
+    choices: [
+      { label: 'Criar a vinheta' },
+      { label: 'Quero uma imagem para postar' },
+    ],
+  }));
+  const body3 = (await (await fetch(`${todosValidos.base}/api/memorial/chat`, {
+    method: 'POST', headers: todosValidos.auth, body: JSON.stringify({ session_id: todosValidos.session.session_id, message: 'Oi' }),
+  })).json()) as { choices?: Array<{ label: string }> };
+  assert.deepEqual(body3.choices?.map(c => c.label), ['Criar a vinheta', 'Quero uma imagem para postar'], 'rótulos leigos válidos viram botões');
 });

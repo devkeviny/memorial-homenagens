@@ -103,12 +103,11 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
   // de verdade, vindas do servidor, que mandam mensagem real pelo chat.
   for (const needle of [
     'getGreeting()',
-    "append('assistant', greeting.reply, audio, greeting.choices)",
     'aria-label="Escolhas do atendimento"',
     'data-choices-for=',
     'onClick={() => chooseOnMessage(message.id, choice)}',
-    'sendText(choice.label)', 
-    'data-choices-for=', 
+    'sendText(choice.label)',
+    'data-choices-for=',
     'CHAT_TYPING_LABEL',
     'CHAT_RECORDING_LABEL',
     'VoiceNote',
@@ -127,7 +126,11 @@ test('CT03 (revisto 25/dez) abertura com escolhas do servidor substitui os botõ
   // A abertura não pode simular nada: o texto vem do servidor e o áudio do
   // balão só aparece quando o artefato existe (nada de chime/speechSynthesis).
   assert.equal(/speechSynthesis|AudioContext|data:audio/.test(source), false, 'nada de áudio simulado no chat');
+  // SPEC 007 RF1 (29/dez/2026): a abertura PRONTA nasce no primeiro paint; a
+  // confirmação do servidor anexa a fala nela — nunca acrescenta outra.
+  assert.ok(source.includes("useState<Message[]>(() => mensagemInicial())"), 'a greeting pronta é o estado inicial (1º paint, sem rede)');
   const greeting = source.slice(source.indexOf('const loadGreeting'), source.indexOf('const stopReplyAudio'));
   assert.ok(/getApi\(\)\.getGreeting\(\)/.test(greeting), 'abertura vem do memorial-api');
+  assert.ok(/previous\.map\(\(m\) =>/.test(greeting), 'a fala entra na greeting que já está na tela (sem duplicar)');
   assert.ok(/pollReplyAudio\(audio\.key, id\)/.test(greeting), 'a fala da abertura é acompanhada por polling');
 });
