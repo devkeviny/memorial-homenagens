@@ -41,9 +41,12 @@ test('3 erro de rede no chat: frase em PT-BR (nunca "Failed to fetch") e "Tentar
   assert.match(chat, /min-h-11[^`]*\$\{CHAT_PALETTE\.erroNaBolha\}/, '"Tentar novamente" com 44px (min-h-11)');
 });
 
-test('2 pill "Apoiar PIX" não cobre conteúdo em 390: main reserva pb-[152px] no mobile quando o pill aparece', async () => {
+test('2 (revisto 29/dez) pill "Apoiar PIX" não cobre conteúdo em 390 e NÃO aparece em Sobre', async () => {
   const app = await read('src/App.tsx');
-  assert.match(app, /const showPixPill = currentScreen !== 'chat' && currentScreen !== 'templates-artes' && currentScreen !== 'editor-perfil'/);
+  // RF4 (SPEC 007): 'sobre' entrou na lista — a página já tem o convite PIX no
+  // card de contribuição; dois botões para a mesma ação era duplicação.
+  assert.match(app, /const showPixPill = currentScreen !== 'chat'[\s\S]*?&& currentScreen !== 'templates-artes'[\s\S]*?&& currentScreen !== 'editor-perfil'[\s\S]*?&& currentScreen !== 'sobre'/);
+  assert.match(app, /&& currentScreen !== 'sobre'/, 'sobre saiu do pill (RF4: duplicação removida)');
   assert.match(app, /\{showPixPill && <FloatingPixButton/, 'pill só onde não há barra fixa de ação');
   assert.match(app, /showPixPill \? 'pb-\[152px\] md:pb-0' : ''/, 'main reserva a altura do pill (96+46+folga) no celular');
   const pix = await read('src/components/PixModal.tsx');
@@ -123,11 +126,10 @@ test('9 rótulos do seletor de tema não truncam: sem truncate, grid-cols-3', as
   assert.match(toggle, /grid grid-cols-3 gap-1 p-1/, 'radiogroup em 3 colunas iguais');
 });
 
-test('10 "Limpar cópia local" confirma em diálogo do tema — window.confirm saiu', async () => {
+test('10 (revisto 29/dez) "Limpar cópia local" saiu do Histórico — decisão do Kevinny (RF4)', async () => {
   const hist = await read('src/screens/HistoricoScreen.tsx');
-  assert.equal(/window\.confirm\(/.test(hist), false, 'window.confirm nativo removido');
-  assert.match(hist, /role="dialog"\s+aria-modal="true"\s+aria-label="Confirmar limpeza da cópia local"/);
-  assert.match(hist, /event\.key === 'Escape'/, 'ESC fecha a confirmação');
-  assert.match(hist, /e\.target === e\.currentTarget/, 'clique-fora fecha');
-  assert.match(hist, /confirmButtonRef\.current\?\.focus\(\)/, 'foco volta ao botão "Limpar cópia local"');
+  // O botão e o diálogo de confirmação foram REMOVIDOS junto com a cópia local.
+  assert.equal(/Limpar cópia local|window\.confirm\(/.test(hist), false, 'nada disso pode voltar');
+  // Contraste do item 10 continua valendo para o que restou: nenhum window.confirm nativo.
+  assert.equal(/window\.confirm\(/.test(hist), false, 'window.confirm nativo continua proibido');
 });

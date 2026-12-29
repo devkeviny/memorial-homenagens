@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Lock, EyeOff, Database, ShieldCheck } from 'lucide-react';
+import { Lock, EyeOff, Database, ShieldCheck } from 'lucide-react';
 import { ScreenId } from '../types';
+import { VoltarInicio } from '../components/VoltarInicio';
 
 interface PrivacidadeScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -8,16 +9,10 @@ interface PrivacidadeScreenProps {
 
 export const PrivacidadeScreen: React.FC<PrivacidadeScreenProps> = ({ onNavigate }) => {
   return (
-    <div className="flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-10 animate-fade-in select-none font-sans">
-      {/* Back Button */}
+    <div className="flex flex-col w-full max-w-4xl mx-auto px-4 sm:px-8 lg:px-12 py-6 sm:py-10 animate-fade-in select-none font-sans">
+      {/* Back Button — padrão único de navegação (RF4, SPEC 007) */}
       <div className="mb-6">
-        <button
-          onClick={() => onNavigate('home')}
-          className="min-h-11 inline-flex items-center gap-2 px-4 py-2 rounded-xl btn-tactile text-[13px] sm:text-sm font-medium text-secondary hover:text-primary transition-all active:scale-95 cursor-pointer font-sans"
-        >
-          <ArrowLeft className="w-4 h-4 text-accent-wine" />
-          <span>Voltar ao Início</span>
-        </button>
+        <VoltarInicio onNavigate={() => onNavigate('home')} />
       </div>
 
       {/* Header */}

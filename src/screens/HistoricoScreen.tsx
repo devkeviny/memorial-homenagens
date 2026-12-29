@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Radio, Trash2, Download, Play, Pause, ArrowLeft, RefreshCw, Loader2, AlertTriangle, Database as DbIcon } from 'lucide-react';
+import { Radio, Download, Play, Pause, RefreshCw, Loader2, Database as DbIcon } from 'lucide-react';
 import { ScreenId } from '../types';
 import { MemorialApi } from '../lib/memorialApi';
 import { formatDuration, jobView, describeError, JobView } from '../lib/chatState';
 import { asciiFilename } from '../lib/ux';
+import { VoltarInicio } from '../components/VoltarInicio';
 
 interface HistoricoScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -18,50 +19,10 @@ interface HistoryRow extends JobView {
   order: number;
 }
 
-interface CacheEnvelope {
-  cachedAt: string;
-  rows: HistoryRow[];
-}
-
-const CACHE_KEY = 'memorial_historico_cache_v2';
-
 const STATUS_TONE: Record<string, string> = {
   done: 'text-primary',
   failed: 'text-red-700 dark:text-red-400',
 };
-
-function readCache(): CacheEnvelope | null {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const envelope = parsed as Partial<CacheEnvelope>;
-    if (typeof envelope.cachedAt !== 'string' || !Array.isArray(envelope.rows)) return null;
-    return {
-      cachedAt: envelope.cachedAt,
-      rows: envelope.rows.filter((row): row is HistoryRow => Boolean(row) && typeof row === 'object' && typeof (row as HistoryRow).jobId === 'string'),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(rows: HistoryRow[]): void {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ cachedAt: new Date().toISOString(), rows } satisfies CacheEnvelope));
-  } catch { /* storage cheio/desabilitado: o histórico do servidor continua sendo a fonte */ }
-}
-
-function clearCache(): void {
-  try { localStorage.removeItem(CACHE_KEY); } catch { /* nada a limpar */ }
-}
-
-function formatCachedAt(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (!Number.isFinite(parsed)) return 'horário desconhecido';
-  return new Date(parsed).toLocaleString('pt-BR');
-}
 
 export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) => {
   const apiRef = useRef<MemorialApi | null>(null);
@@ -69,7 +30,6 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
 
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [source, setSource] = useState<RowSource | null>(null);
-  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -112,21 +72,12 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
       }));
       setRows(mapped);
       setSource('server');
-      setCachedAt(null);
-      writeCache(mapped);
     } catch (err) {
-      const cached = readCache();
-      if (cached && cached.rows.length > 0) {
-        setRows(cached.rows);
-        setSource('cache');
-        setCachedAt(cached.cachedAt);
-        setError(`Não conseguimos buscar suas homenagens agora. Mostrando a cópia guardada neste aparelho.`);
-      } else {
-        setRows([]);
-        setSource(null);
-        setCachedAt(null);
-        setError(`${describeError(err)} Não há cópia guardada neste aparelho para mostrar.`);
-      }
+      setRows([]);
+      setSource(null);
+      // RF4 (SPEC 007): a "cópia local" deixou de ser prometida ao usuário
+      // (decisão do Kevinny) — a fonte é o servidor, e a mensagem diz isso.
+      setError(`${describeError(err)}`);
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -193,84 +144,35 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
 
   /** Item 10: a confirmação sai do window.confirm nativo e vai para um
       diálogo do tema (role=dialog aria-modal, ESC e clique-fora fecham). */
-  const [confirmClear, setConfirmClear] = useState(false);
-  const confirmClearRef = useRef<HTMLDivElement | null>(null);
-  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  const handleClearCache = () => {
-    setConfirmClear(true);
-  };
-
-  useEffect(() => {
-    if (!confirmClear) return;
-    confirmClearRef.current?.querySelector<HTMLElement>('button')?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setConfirmClear(false);
-        confirmButtonRef.current?.focus();
-        return;
-      }
-      if (event.key !== 'Tab' || !confirmClearRef.current) return;
-      const focusables = Array.from(
-        confirmClearRef.current.querySelectorAll<HTMLElement>('button:not([disabled])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement as HTMLElement | null;
-      if (event.shiftKey && (active === first || !confirmClearRef.current.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [confirmClear]);
-
-  const performClearCache = () => {
-    clearCache();
-    if (source === 'cache') { setRows([]); setSource(null); setCachedAt(null); }
-    setConfirmClear(false);
-    confirmButtonRef.current?.focus();
-  };
-
   const badge = useMemo(() => {
     if (source === 'server') return { label: 'Minhas homenagens', tone: 'text-secondary' };
-    if (source === 'cache') return { label: 'Cópia guardada neste aparelho', tone: 'text-red-700 dark:text-red-400' };
     return { label: 'Sem dados', tone: 'text-secondary' };
   }, [source]);
 
   return (
-    <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 py-6 max-w-5xl mx-auto font-sans animate-fadeIn">
+    <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 lg:px-12 py-6 max-w-5xl mx-auto font-sans animate-fadeIn">
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-hairline">
-        <div>
-          <button
-            onClick={() => onNavigate('home')}
-            className="inline-flex items-center gap-1.5 text-xs text-secondary hover:text-primary transition-colors mb-2 cursor-pointer font-sans"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-accent-wine" />
-            <span>Voltar ao Início</span>
-          </button>
+        <div className="min-w-0">
+          <div className="mb-3">
+            <VoltarInicio onNavigate={() => onNavigate('home')} />
+          </div>
+          {/* RF4 (SPEC 007): badges do H1 quebram de forma controlada < 360px —
+              `min-w-0` no título (o texto encolhe antes de empurrar o badge) e
+              `truncate` para nunca estourar a linha. */}
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-primary tracking-tight font-sans inline-block">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-primary tracking-tight font-sans min-w-0 truncate">
               Meu Histórico de Homenagens
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-elevated border border-hairline text-secondary font-sans">
+            <span className="shrink-0 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-elevated border border-hairline text-secondary font-sans">
               {rows.length} {rows.length === 1 ? 'geração' : 'gerações'}
             </span>
-            <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
+            <span className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
               <DbIcon className="w-3 h-3" />
               <span>{badge.label}</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
-            Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente. Se não conseguirmos buscá-las agora, mostramos a cópia guardada neste aparelho.
+            Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente.
           </p>
         </div>
 
@@ -278,31 +180,15 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
           <button
             onClick={() => void loadFromServer(true)}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
+            className="min-h-11 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
             title="Buscar minhas homenagens"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>{isRefreshing ? 'Consultando...' : 'Atualizar'}</span>
           </button>
-          <button
-            ref={confirmButtonRef}
-            onClick={handleClearCache}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-red-600 dark:hover:text-red-400 btn-tactile transition-colors cursor-pointer font-sans"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Limpar cópia local</span>
-          </button>
         </div>
       </div>
 
-      {source === 'cache' && cachedAt && (
-        <div role="alert" className="mb-4 p-3.5 rounded-xl border border-amber-300 bg-surface text-xs text-secondary flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-          <span>
-            Cópia guardada neste aparelho em <strong className="text-primary">{formatCachedAt(cachedAt)}</strong> — pode estar desatualizada.
-          </span>
-        </div>
-      )}
       {error && <p role="alert" className="mb-4 p-3.5 rounded-xl border border-red-300 text-red-700 bg-surface text-xs sm:text-sm">{error}</p>}
       {audioError && <p role="alert" className="mb-4 p-3.5 rounded-xl border border-red-300 text-red-700 bg-surface text-xs sm:text-sm">{audioError}</p>}
 
@@ -403,52 +289,6 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
               </motion.div>
             );
           })}
-        </div>
-      )}
-
-      {/* Item 10: confirmação de limpeza no tema, como diálogo modal —
-          nada de window.confirm nativo. */}
-      {confirmClear && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/85 backdrop-blur-md animate-fadeIn"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setConfirmClear(false);
-              confirmButtonRef.current?.focus();
-            }
-          }}
-        >
-          <div
-            ref={confirmClearRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirmar limpeza da cópia local"
-            className="w-full max-w-sm p-6 rounded-2xl bg-surface border border-hairline card-tactile text-primary shadow-2xl"
-          >
-            <h2 className="text-base font-bold font-sans text-primary mb-2">Limpar cópia local?</h2>
-            <p className="text-sm text-secondary leading-relaxed font-sans mb-5">
-              A cópia guardada neste aparelho será apagada. Suas homenagens continuam guardadas por 7 dias no servidor.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmClear(false);
-                  confirmButtonRef.current?.focus();
-                }}
-                className="min-h-11 px-4 py-2.5 rounded-xl btn-tactile text-sm font-semibold text-secondary hover:text-primary transition-colors cursor-pointer font-sans"
-              >
-                Manter cópia
-              </button>
-              <button
-                type="button"
-                onClick={performClearCache}
-                className="min-h-11 px-4 py-2.5 rounded-xl btn-tactile-red text-sm font-bold transition-colors cursor-pointer font-sans"
-              >
-                Limpar cópia
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>
