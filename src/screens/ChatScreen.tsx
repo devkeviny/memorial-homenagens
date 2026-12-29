@@ -32,6 +32,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { VoiceNote } from '../components/VoiceNote';
 import { CHAT_PALETTE, CHAT_FONT } from '../lib/chatShell';
 import { ImageTouchModal } from '../components/ImageTouchModal';
+import { CHAT_CHOICES, CHAT_GREETING } from '../lib/chatGreeting';
 
 interface ChatScreenProps { onNavigate: (screen: ScreenId) => void; onOpenPix: () => void }
 
@@ -179,11 +180,39 @@ function speechRecognitionCtor(scope: unknown): SpeechRecognitionCtor | null {
   return typeof ctor === 'function' ? (ctor as SpeechRecognitionCtor) : null;
 }
 
+/**
+ * Primeira mensagem da tela (SPEC 007 RF1): a transcrição desta aba, quando
+ * existe e é válida (reload no meio do atendimento); senão a greeting PRONTA
+ * do servidor, já no primeiro paint — sem rede, sem LLM.
+ */
+const GREETING_ID = 1;
+function mensagemInicial(): Message[] {
+  try {
+    const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed) && parsed.length > 0) return [];
+  } catch { /* storage indisponível: segue com a greeting */ }
+  return [{
+    id: GREETING_ID,
+    sender: 'assistant',
+    text: CHAT_GREETING,
+    at: Date.now(),
+    choices: CHAT_CHOICES.map((choice) => ({ id: choice.id, label: choice.label })),
+  }];
+}
+
 export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix }) => {
   const apiRef = useRef<MemorialApi | null>(null);
   const getApi = () => (apiRef.current ??= new MemorialApi());
 
-  const [messages, setMessages] = useState<Message[]>([]);
+  /**
+   * Estado inicial (SPEC 007 RF1, 29/dez/2026): a abertura PRONTA do servidor
+   * já nasce no primeiro paint — sem esperar nenhuma chamada de rede. Se há
+   * transcrição desta aba (reload no meio do atendimento), ela entra no lugar
+   * e a greeting não se repete. O servidor só é procurado depois, para a fala
+   * da mesma greeting e para a hidratação.
+   */
+  const [messages, setMessages] = useState<Message[]>(() => mensagemInicial());
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -327,31 +356,45 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   }, [updateMessageAudio]);
 
   /**
-   * Abertura: texto do servidor (o mesmo que a fala lê) + escolhas de verdade.
-   * Só aparece quando não há conversa retomada nem card em andamento.
+   * Abertura (SPEC 007 RF1): o texto e os botões já estão na tela desde o
+   * primeiro paint (`mensagemInicial`). Esta chamada só CONFIRMA com o
+   * servidor e traz a fala (áudio) da mesma greeting — nunca acrescenta uma
+   * segunda saudação. Se o servidor cair, a abertura pronta já basta.
+   * RF2 (parcial): enquanto isso, o indicador "processando…" fica visível.
    */
   const greetingLoaded = useRef(false);
+  const [greetingLoading, setGreetingLoading] = useState(false);
   const loadGreeting = useCallback(async () => {
     if (greetingLoaded.current) return;
     greetingLoaded.current = true;
+    setGreetingLoading(true);
     try {
       const greeting = await getApi().getGreeting();
       const audio = audioStateFrom(greeting.reply_audio);
-      const id = append('assistant', greeting.reply, audio, greeting.choices);
-      setExample(readAgentExample((greeting as { example?: unknown }).example));
-      if (audio?.status === 'pending') void pollReplyAudio(audio.key, id);
+      // A greeting pronta tem id fixo (GREETING_ID): a fala entra nela.
+      const id = GREETING_ID;
+      if (audio) {
+        // A fala entra na greeting que já está na tela (mesmo texto do servidor).
+        setMessages(previous => previous.map((m) => (m.id === id ? { ...m, text: greeting.reply, choices: greeting.choices.length > 0 ? greeting.choices : m.choices, audio } : m)));
+        if (audio.status === 'pending') void pollReplyAudio(audio.key, id);
+      }
     } catch {
       greetingLoaded.current = false;
+    } finally {
+      setGreetingLoading(false);
     }
-  }, [append, pollReplyAudio]);
+  }, [pollReplyAudio]);
 
   /** Outra tela/navegação: para a nota de voz que estiver tocando. */
   const stopReplyAudio = useCallback(() => { setPlayingMessageId(null); }, []);
 
   // Guarda a conversa desta aba: se a página recarregar no meio do atendimento,
   // o visitante reencontra o que já conversou (o servidor mantém o progresso).
+  // SPEC 007 RF3: a abertura pronta SOZINHA não é conversa — gravá-la faria o
+  // reload seguinte dizer "Retomamos sua conversa" para quem só abriu o chat.
   useEffect(() => {
     if (messages.length === 0) return;
+    if (!messages.some((m) => m.sender === 'user')) return;
     try {
       const last = messages[messages.length - 1];
       if (last) window.sessionStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(messages.slice(-40)));
@@ -375,11 +418,29 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         const audio = restoreMessageAudio(record.audio);
         restored.push({ id: ++nextId.current, sender: record.sender, text: record.text, at, ...(audio ? { audio } : {}) });
       }
-      if (restored.length > 0) { setMessages(restored); return restored.length; }
+      if (restored.length > 0) {
+        // RF3 (SPEC 007): um transcript que só tem a abertura (sem nenhuma
+        // mensagem do visitante) não é conversa retomável — devolve 0 para a
+        // tela seguir com a greeting pronta e sem aviso falso de retomada.
+        if (!restored.some((m) => m.sender === 'user')) return 0;
+        setMessages(restored);
+        return restored.length;
+      }
       return 0;
     } catch {
       return 0;
     }
+  }, []);
+
+  /**
+   * Invalidação da transcrição (SPEC 007 RF3, 29/dez/2026): quando a sessão
+   * do servidor expirou (`invalid_session`), o histórico local desta aba não
+   * corresponde a mais nada — guardá-lo faria o recarregamento seguinte
+   * prometer "Retomamos sua conversa" para uma conversa que não existe mais.
+   * Sem storage, nada a fazer.
+   */
+  const invalidateTranscript = useCallback(() => {
+    try { window.sessionStorage.removeItem(TRANSCRIPT_KEY); } catch { /* aba sem storage */ }
   }, []);
 
   /**
@@ -489,8 +550,18 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           } catch { /* histórico é complementar; não inventa estado */ }
         } catch (err) {
           // Sessão expirada não é erro fatal: a próxima ação cria outra sessão.
-          if (!cancelled && err instanceof Error && !('code' in err && (err as { code?: string }).code === 'invalid_session')) {
-            setError(describeError(err));
+          // RF3 (SPEC 007): a transcrição local da aba também morre — ela
+          // pertence a uma sessão que não existe mais, e "Retomamos sua
+          // conversa" numa sessão nova seria mentira.
+          if (!cancelled) {
+            if ('code' in (err as { code?: string }) && (err as { code?: string }).code === 'invalid_session') {
+              // Transcrição pertence à sessão morta: some. E a tela volta à
+              // abertura pronta — nada de "Retomamos" para quem recomeça.
+              invalidateTranscript();
+              setMessages(mensagemInicial());
+            } else {
+              setError(describeError(err));
+            }
           }
         }
       }
@@ -502,7 +573,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     };
     void bootstrap();
     return () => { cancelled = true; };
-  }, [loadAudioFromArtifact, loadGreeting]);
+  }, [invalidateTranscript, loadAudioFromArtifact, loadGreeting]);
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -1095,11 +1166,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           </div>
         )}
 
-        {/* "processando…" só enquanto o AGENTE responde. Enquanto a voz gera, quem avisa
-            é a própria nota ("gravando áudio…") — sem duplicar o aviso. Pontos no
-            padrão do WhatsApp/Telegram pedido pelo Kevinny (28/12): aparece o 1º,
-            depois o 1º+2º, depois os 3 — e o ciclo recomeça. */}
-        {busy && (
+        {/* "processando…" enquanto o AGENTE responde OU a abertura carrega (RF2,
+            SPEC 007). Enquanto a voz gera, quem avisa é a própria nota ("gravando
+            áudio…") — sem duplicar o aviso. Pontos no padrão do WhatsApp/Telegram
+            pedido pelo Kevinny (28/12): aparece o 1º, depois o 1º+2º, depois os
+            3 — e o ciclo recomeça. */}
+        {(busy || greetingLoading) && (
           <div className="flex justify-start px-1" data-typing-indicator="agent">
             <div role="status" aria-live="polite" className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2`}>
               <span className="text-[13px] text-secondary">{CHAT_TYPING_LABEL}</span>

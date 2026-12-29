@@ -618,18 +618,17 @@ async function handle(
   }
 
   if (path === '/api/memorial/chat/greeting' && method === 'POST') {
-    // Abertura do atendimento (E2 do parecer do PR #9): quem fala é o AGENTE
-    // — apresentação, o que ele pode fazer e a primeira pergunta. A constante
-    // do servidor (`CHAT_GREETING`) fica só como reserva se o agente cair.
+    // Abertura PRONTA do servidor (SPEC 007 RF1, 29/dez/2026): texto e botões
+    // pré-definidos respondem no primeiro paint — alvo < 500 ms, ZERO
+    // dependência de LLM. O agente só assume DEPOIS do primeiro input do
+    // visitante (a conversa que ele abre vive no histórico da sessão). O
+    // enqueue da fala continua: o áudio pode ser gerado em background, mas o
+    // texto/botões nunca esperam por ele.
     const auth = requireToken(runtime.store, token);
-    const opening = await runtime.atendimento.opening(auth.session_id, token!);
     return send(200, {
-      reply: opening.reply,
-      reply_audio: runtime.chatVoice.enqueue(auth.session_id, opening.reply),
-      // Botões da abertura: os do agente quando válidos; senão os atalhos fixos.
-      choices: opening.choices ?? CHAT_CHOICES,
-      ...(opening.example ? { example: opening.example } : {}),
-      opened_by: opening.opened_by,
+      reply: CHAT_GREETING,
+      reply_audio: runtime.chatVoice.enqueue(auth.session_id, CHAT_GREETING),
+      choices: CHAT_CHOICES,
     });
   }
 

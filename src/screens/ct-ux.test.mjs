@@ -98,8 +98,10 @@ test('P0-5 (revisto 25/dez) o chat abre com escolhas de verdade e a ação da im
   assert.ok(chat.includes('IMAGE_ACTION_NOTICE'), 'sem dados, avisa em vez de abrir vazio');
   assert.ok(chat.includes("data-action=\"abrir-postagens\""), 'botão honesto de abrir Postagens');
   // As escolhas vêm do servidor (abertura) e mandam mensagem real pelo chat.
+  // SPEC 007 RF1 (29/dez/2026): a abertura é PRONTA (no 1º paint, sem rede) e
+  // a confirmação do servidor anexa a fala na greeting que já está na tela.
   assert.ok(chat.includes('getGreeting()'), 'abertura deve vir do servidor');
-  assert.ok(chat.includes("append('assistant', greeting.reply, audio, greeting.choices)"), 'os botões da abertura vão presos à mensagem');
+  assert.ok(chat.includes("useState<Message[]>(() => mensagemInicial())"), 'a greeting pronta nasce no 1º paint, sem esperar rede');
   assert.ok(chat.includes('data-choices-for='), 'botões por mensagem (pergunta fechada)');
   assert.ok(chat.includes('aria-label="Escolhas do atendimento"'));
   assert.match(chat, /const chooseOnMessage = \(messageId: number, choice: ChatChoice\) => \{[\s\S]{0,220}sendText\(choice\.label\)/, 'C3: clique envia o rótulo');

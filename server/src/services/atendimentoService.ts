@@ -10,7 +10,7 @@ import {
 import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { createHash } from 'node:crypto';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
-import { CHAT_GREETING } from './chatGreeting.js';
+import { CHAT_CHOICES, CHAT_GREETING, filtrarRotulosLeigos } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
 import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
@@ -451,11 +451,19 @@ export class AtendimentoService {
       // Botões e exemplo (25/dez/2026): opcionais e TOLERANTES — se vierem
       // inválidos (quantidade, tamanho, HTML), são descartados e a resposta
       // segue só com o texto. Botão mal formado nunca derruba o turno.
+      // Trava de rótulos leigos (SPEC 007 RF1 + R1): os botões que o agente
+      // mandar passam pela lista fechada do servidor. Sobrou menos de 2
+      // válidos ⇒ cai no default fixo (CHAT_CHOICES) — o turno nunca quebra.
+      const choicesDoAgente = parseAgentChoices(obj.choices);
+      const choicesFiltrados = choicesDoAgente ? filtrarRotulosLeigos(choicesDoAgente) : undefined;
+      const choices = choicesDoAgente === undefined
+        ? undefined // agente não mandou botões: turno de coleta aberto, sem botão
+        : (choicesFiltrados && choicesFiltrados.length >= 2 ? choicesFiltrados : [...CHAT_CHOICES]);
       return {
         reply: replyFinal,
         progress,
         data,
-        choices: parseAgentChoices(obj.choices),
+        choices,
         example: parseAgentExample(obj.example),
         correctNotice,
       };

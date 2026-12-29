@@ -5,6 +5,7 @@ import type { Server } from 'node:http';
 import { createMemorialRuntime, createMemorialServer, type MemorialRuntime } from '../src/app.js';
 import { plainSpeechText, chatAudioKey } from '../src/services/chatVoiceService.js';
 import { OPENING_KICKOFFS, openingKickoff } from '../src/services/atendimentoService.js';
+import { CHAT_CHOICES, CHAT_GREETING } from '../src/services/chatGreeting.js';
 import { PhononVoice } from '../src/services/phononVoice.js';
 import { loadConfig } from '../src/config/env.js';
 import type { AtendimentoPort } from '../src/services/atendimentoService.js';
@@ -262,11 +263,11 @@ test('abertura: a instrução de partida VARIA entre sessões e é estável na m
   assert.equal(new Set(OPENING_KICKOFFS).size, OPENING_KICKOFFS.length, 'formulações diferentes entre si');
 });
 
-test('abertura HTTP: duas sessões novas recebem instruções de partida diferentes', async t => {
-  const recebidas: string[] = [];
+test('abertura HTTP (SPEC 007 RF1): a abertura é pronta do servidor e NÃO chama o agente', async t => {
+  let chamadas = 0;
   const atendimento: AtendimentoPort = {
-    respond: async (mensagem: string) => {
-      recebidas.push(mensagem);
+    respond: async () => {
+      chamadas += 1;
       return { reply: 'Olá! Sou o assistente do Memorial. Qual é o **nome completo**?' };
     },
   };
@@ -284,13 +285,15 @@ test('abertura HTTP: duas sessões novas recebem instruções de partida diferen
   const base = `http://127.0.0.1:${address.port}`;
   for (let i = 0; i < 6; i += 1) {
     const criada = (await (await fetch(`${base}/api/memorial/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()) as { session_token: string };
-    await fetch(`${base}/api/memorial/chat/greeting`, {
+    const res = await fetch(`${base}/api/memorial/chat/greeting`, {
       method: 'POST', headers: { authorization: `Bearer ${criada.session_token}`, 'content-type': 'application/json' }, body: '{}',
     });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { reply: string; choices: Array<{ label: string }> };
+    assert.equal(body.reply, CHAT_GREETING, 'abertura pronta do servidor');
+    assert.deepEqual(body.choices.map(c => c.label), CHAT_CHOICES.map(c => c.label));
   }
-  assert.equal(recebidas.length, 6);
-  assert.ok(new Set(recebidas).size >= 2, `instruções distintas entre sessões: ${new Set(recebidas).size}`);
-  assert.equal(recebidas.every(m => OPENING_KICKOFFS.includes(m)), true);
+  assert.equal(chamadas, 0, 'a abertura não depende do agente');
 });
 
 async function setupRuntime(t: test.TestContext, voice: PhononVoice) {
