@@ -37,6 +37,16 @@ export interface AppConfig {
     readonly apiKey: string;
     readonly profile: string;
   };
+  /**
+   * Supabase do histórico por usuário (C3/SPEC 007 RF5). Ausente = porta
+   * desligada: as rotas de login/histórico do usuário respondem 503 e o
+   * fallback anônimo segue sozinho (fail-closed, sem quebrar o servidor).
+   */
+  readonly supabase?: {
+    readonly baseUrl: string;
+    readonly publishableKey: string;
+    readonly secretKey: string;
+  };
 }
 
 export type EnvInput = Readonly<Record<string, string | undefined>>;
@@ -218,6 +228,16 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
           baseUrl: (env.STT_BASE_URL.trim()).replace(/\/+$/, ''),
           apiKey: env.STT_API_KEY.trim(),
           model: env.STT_MODEL.trim(),
+        }
+      : undefined,
+    // C3/SPEC 007: Supabase do histórico por usuário. Os três juntos ligam;
+    // qualquer um ausente deixa a porta desligada (rotas 503) sem derrubar o
+    // servidor — login é um extra, não um pré-requisito (mesma regra do whisper).
+    supabase: env.SUPABASE_URL?.trim() && env.SUPABASE_PUBLISHABLE_KEY?.trim() && env.SUPABASE_SECRET_KEY?.trim()
+      ? {
+          baseUrl: env.SUPABASE_URL.trim().replace(/\/+$/, ''),
+          publishableKey: env.SUPABASE_PUBLISHABLE_KEY.trim(),
+          secretKey: env.SUPABASE_SECRET_KEY.trim(),
         }
       : undefined,
   };

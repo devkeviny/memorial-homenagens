@@ -167,7 +167,16 @@ export type ApiErrorCode =
   | 'invalid_override'
   | 'receipt_invalid'
   | 'job_failed'
-  | 'transcription_failed';
+  | 'transcription_failed'
+  // C3/SPEC 007 (RF5): login leve + histórico por usuário no Supabase.
+  | 'auth_unavailable'
+  | 'auth_send_failed'
+  | 'invalid_email'
+  | 'invalid_login'
+  | 'user_unauthenticated'
+  | 'user_history_unavailable'
+  | 'user_history_write_failed'
+  | 'job_not_done';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;

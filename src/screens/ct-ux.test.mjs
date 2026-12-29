@@ -264,7 +264,9 @@ test('P1-1 cabeçalho usa status humano e não fica preso em "generating"', asyn
   const chat = await read('screens/ChatScreen.tsx');
   assert.ok(chat.includes('humanStatus(status, job?.status)'));
   assert.equal(chat.includes('{status ? ` · ${status}` : \'\'}'), false, 'status cru no cabeçalho');
-  assert.match(chat, /if \(next\.status === 'done'\) setStatus\('done'\)/);
+  // C3 (29/dez): o ramo 'done' agora também salva no histórico da conta
+  // (best-effort) — o setStatus('done') continua sendo a primeira ação.
+  assert.match(chat, /if \(next\.status === 'done'\) \{\s*\n\s*setStatus\('done'\);/);
 });
 
 test('P1-2 jargão técnico escondido em "Detalhes técnicos"; rótulos humanos', async () => {

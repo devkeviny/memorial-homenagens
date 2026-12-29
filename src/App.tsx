@@ -11,6 +11,7 @@ import { TemplatesArtesScreen } from './screens/TemplatesArtesScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import { EditorPerfilScreen } from './screens/EditorPerfilScreen';
 import { HistoricoScreen } from './screens/HistoricoScreen';
+import { LoginLeveScreen } from './screens/LoginLeveScreen';
 import { SobreScreen } from './screens/SobreScreen';
 import { PrivacidadeScreen } from './screens/PrivacidadeScreen';
 
@@ -33,6 +34,8 @@ const VALID_SCREENS: Record<string, ScreenId> = {
   'foto-perfil-customizar': 'editor-perfil',
   'historico': 'historico',
   'meu-historico': 'historico',
+  'login': 'login',
+  'entrar': 'login',
   'sobre': 'sobre',
   'privacidade': 'privacidade',
 };
@@ -44,6 +47,7 @@ const SCREEN_HASH_MAP: Record<ScreenId, string> = {
   'chat': 'chat',
   'editor-perfil': 'foto-perfil',
   'historico': 'historico',
+  'login': 'entrar',
   'sobre': 'sobre',
   'privacidade': 'privacidade',
 };
@@ -145,6 +149,10 @@ export const App: React.FC = () => {
             onNavigate={handleNavigate}
             onOpenPix={() => setIsPixOpen(true)}
           />
+        )}
+
+        {currentScreen === 'login' && (
+          <LoginLeveScreen onNavigate={handleNavigate} />
         )}
 
         {currentScreen === 'sobre' && (

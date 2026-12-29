@@ -50,7 +50,7 @@ export interface HistoryItem {
   source?: 'local' | 'localStorage';
 }
 
-export type ScreenId = 'home' | 'artes-submenu' | 'templates-artes' | 'chat' | 'editor-perfil' | 'historico' | 'sobre' | 'privacidade';
+export type ScreenId = 'home' | 'artes-submenu' | 'templates-artes' | 'chat' | 'editor-perfil' | 'historico' | 'sobre' | 'privacidade' | 'login';
 
 export interface ChatMessage {
   id: string;

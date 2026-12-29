@@ -453,6 +453,72 @@ export class MemorialApi {
     return payload.jobs.map((job) => this.parseJob(job));
   }
 
+  /**
+   * Token da sessão corrente (opaco) — usado pelo cliente para provar posse
+   * do job ao salvar no histórico do usuário (C3: /user/vinhetas).
+   */
+  async getSessionToken(): Promise<string> {
+    const s = await this.createSession();
+    return s.session_token;
+  }
+
+  /**
+   * C3/SPEC 007 (RF5): histórico POR USUÁRIO (Supabase). Requer o JWT do
+   * usuário logado (login leve) no Authorization — não confunde com a sessão
+   * anônima. O fallback anônimo continua sendo getHistory().
+   */
+  async getUserHistory(userAccessToken: string): Promise<MemorialJob[]> {
+    if (typeof userAccessToken !== 'string' || !userAccessToken) {
+      throw new MemorialApiError('user_unauthenticated', 401, 'Faça login para ver seu histórico');
+    }
+    const payload = await this.request('/user/history', 'GET', undefined, {
+      session_id: 'user', session_token: userAccessToken,
+    } as Session);
+    if (!isRecord(payload) || !Array.isArray(payload.vinhetas)) throw invalidResponse();
+    return payload.vinhetas.map((row) => this.parseUserVinheta(row));
+  }
+
+  /**
+   * Salva no histórico do usuário uma vinheta concluída (job done da sessão
+   * corrente). Idempotente no servidor; sem efeito no fallback anônimo.
+   */
+  async saveUserVinheta(userAccessToken: string, input: {
+    job_id: string;
+    session_token: string;
+    title?: string;
+    artifact_url?: string | null;
+    duration_ms?: number | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<void> {
+    if (typeof userAccessToken !== 'string' || !userAccessToken) {
+      throw new MemorialApiError('user_unauthenticated', 401, 'Faça login para ver seu histórico');
+    }
+    await this.request('/user/vinhetas', 'POST', input, {
+      session_id: 'user', session_token: userAccessToken,
+    } as Session);
+  }
+
+  /** Converte uma linha de user_vinhetas no mesmo shape de job (view do histórico). */
+  private parseUserVinheta(value: unknown): MemorialJob {
+    if (!isRecord(value)) throw invalidResponse();
+    if (typeof value.job_id !== 'string') throw invalidResponse();
+    const artifactUrl = typeof value.artifact_url === 'string' ? validateArtifactUrl(value.artifact_url) : null;
+    const durationMs = typeof value.duration_ms === 'number' ? value.duration_ms : null;
+    const metadata = isRecord(value.metadata) ? value.metadata : {};
+    return {
+      job_id: value.job_id,
+      status: 'done',
+      error: null,
+      duration_ms: durationMs,
+      artifact_url: artifactUrl,
+      engine_used: typeof metadata.engine_used === 'string' ? metadata.engine_used : null,
+      adjustment_of: null,
+      metrics: null,
+      user_title: typeof value.title === 'string' ? value.title : undefined,
+      created_at: typeof value.created_at === 'string' ? value.created_at : undefined,
+    } as MemorialJob;
+  }
+
   /** Catálogo público de vozes homologadas (sem autenticação, sem pré-seleção). */
   async getVoices(): Promise<VoicesResponse> {
     const payload = await this.request('/voices', 'GET');

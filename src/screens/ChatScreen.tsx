@@ -6,6 +6,7 @@ import {
 
 import { ScreenId } from '../types';
 import { MemorialApi, MemorialCard, MemorialResponse, MemorialJob, VoicesResponse } from '../lib/memorialApi';
+import { UserAuth } from '../lib/userAuth';
 import {
   describeError, describeNetworkError, formatDuration, hydrateSession, jobView, nextPollDecision, readChatResponse, JobView,
 } from '../lib/chatState';
@@ -835,8 +836,26 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const applyJob = useCallback((next: JobView) => {
     setJob(next);
-    if (next.status === 'done') setStatus('done');
-    else if (next.status === 'failed') setStatus('failed');
+    if (next.status === 'done') {
+      setStatus('done');
+      // C3/SPEC 007 (RF5): usuário logado → a vinheta concluída entra no
+      // histórico da conta (Supabase). Sem login, nada muda (fallback anônimo).
+      // Falha aqui NÃO bloqueia a experiência: o áudio já está na tela.
+      const auth = new UserAuth();
+      if (auth.hasSession() && !auth.isExpired() && next.artifactUrl) {
+        const session = auth.getSession()!;
+        const api = new MemorialApi();
+        api.getSessionToken()
+          .then((sessionToken) => api.saveUserVinheta(session.access_token, {
+            job_id: next.jobId,
+            session_token: sessionToken,
+            artifact_url: next.artifactUrl ?? null,
+            duration_ms: next.durationSeconds !== null ? Math.round(next.durationSeconds * 1000) : null,
+            metadata: { engine_used: next.engineUsed, duck_measured_db: next.duckMeasuredDb, lufs: next.lufs },
+          }))
+          .catch(() => { /* best-effort: o histórico da sessão anônima continua fonte imediata */ });
+      }
+    } else if (next.status === 'failed') setStatus('failed');
     if (next.artifactUrl) {
       void loadAudioFromArtifact(next.artifactUrl);
     }
