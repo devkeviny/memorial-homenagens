@@ -233,12 +233,24 @@ export function loadConfig(env: EnvInput = process.env): AppConfig {
     // C3/SPEC 007: Supabase do histórico por usuário. Os três juntos ligam;
     // qualquer um ausente deixa a porta desligada (rotas 503) sem derrubar o
     // servidor — login é um extra, não um pré-requisito (mesma regra do whisper).
-    supabase: env.SUPABASE_URL?.trim() && env.SUPABASE_PUBLISHABLE_KEY?.trim() && env.SUPABASE_SECRET_KEY?.trim()
-      ? {
-          baseUrl: env.SUPABASE_URL.trim().replace(/\/+$/, ''),
-          publishableKey: env.SUPABASE_PUBLISHABLE_KEY.trim(),
-          secretKey: env.SUPABASE_SECRET_KEY.trim(),
-        }
-      : undefined,
+    // trimAspas: .env escritos à mão costumam ter valores entre aspas.
+    supabase: (() => {
+      const baseUrl = trimAspas(env.SUPABASE_URL);
+      const publishableKey = trimAspas(env.SUPABASE_PUBLISHABLE_KEY);
+      const secretKey = trimAspas(env.SUPABASE_SECRET_KEY);
+      return baseUrl && publishableKey && secretKey
+        ? { baseUrl: baseUrl.replace(/\/+$/, ''), publishableKey, secretKey }
+        : undefined;
+    })(),
   };
+}
+
+/** Remove aspas envolventes de um valor de .env ("valor" → valor). */
+function trimAspas(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  if (trimmed === undefined || trimmed === '') return undefined;
+  const dequoted = trimmed
+    .replace(/^"+|"+$/g, '')
+    .replace(/^'+|'+$/g, '');
+  return dequoted === '' ? undefined : dequoted;
 }

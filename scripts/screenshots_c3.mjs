@@ -27,11 +27,14 @@ const dir = mkdtempSync(join(tmpdir(), 'mem-c3-shots-'));
 const outDir = '/opt/projects/memorial-homenagens/.worktrees/t_894b9827/evidence/c3';
 mkdirSync(outDir, { recursive: true });
 
+const apiLog = [];
 const api = spawn('node', ['dist-server/server/src/server.js'], {
   cwd: '/opt/projects/memorial-homenagens/.worktrees/t_894b9827',
   env: { ...process.env, SUPABASE_URL: SUPABASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET, MEMORIAL_DB_PATH: join(dir, 'state.db'), MEMORIAL_ARTIFACT_DIR: join(dir, 'artifacts'), PORT: String(API_PORT), NODE_ENV: 'development', AUDIO_SERVICE_ENABLED: 'false' },
-  stdio: 'ignore',
+  stdio: ['ignore', 'pipe', 'pipe'],
 });
+api.stderr.on('data', (d) => apiLog.push(String(d)));
+api.stdout.on('data', (d) => apiLog.push(String(d)));
 const web = await startStaticWithProxy({ apiPort: API_PORT, port: WEB_PORT });
 const BASE = `http://127.0.0.1:${WEB_PORT}`;
 const email = `shots-c3-${Date.now().toString(36)}@example.com`;
@@ -63,7 +66,7 @@ try {
 
   // 2. Pedir o link (Supabase real envia; o rate limit default é 2/h, ok p/ 1)
   page.on('console', (m) => { if (m.type() === 'error') console.log('[console]', m.text().slice(0, 200)); });
-  page.on('response', async (r) => { if (r.url().includes('/api/memorial/auth')) console.log('[api]', r.status(), r.url().split('3001')[1]); });
+  page.on('response', async (r) => { if (r.url().includes('/api/memorial/auth')) { let t=''; try { t = (await r.text()).slice(0, 250); } catch {} console.log('[api]', r.status(), r.url().split('3001')[1], t); } });
   await page.click('button[type="submit"]');
   try {
     await page.waitForSelector('text=Link enviado', { timeout: 15000 });
@@ -101,6 +104,7 @@ try {
   process.exitCode = 1;
 } finally {
   if (userId) await admin(`/auth/v1/admin/users/${userId}`, 'DELETE');
+  console.log('--- API LOG (tail) ---\n' + apiLog.slice(-15).join(''));
   api.kill('SIGTERM');
   web.close();
   rmSync(dir, { recursive: true, force: true });

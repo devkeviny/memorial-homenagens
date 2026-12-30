@@ -81,6 +81,18 @@ export class SupabaseAuthService implements SupabaseAuthPort {
   }
 
   private async call(path: string, init: { method: string; body?: unknown; key: string; bearer?: string }): Promise<{ status: number; body: unknown }> {
+    try {
+      return await this.callOnce(path, init);
+    } catch (cause) {
+      // Rede oscilou (fetch failed): 1 retry após breve espera — falhas HTTP
+      // do Supabase (status != 2xx) NÃO caem aqui, viram { status, body }.
+      console.error('[supabase-auth] fetch falhou:', cause instanceof Error ? (cause.cause as { code?: string })?.code ?? cause.message : cause, '| hostname procurado visível no baseUrl do runtime');
+      await new Promise((r) => setTimeout(r, 400));
+      return await this.callOnce(path, init);
+    }
+  }
+
+  private async callOnce(path: string, init: { method: string; body?: unknown; key: string; bearer?: string }): Promise<{ status: number; body: unknown }> {
     const response = await prazo(
       this.fetcher(`${this.baseUrl}${path}`, {
         method: init.method,

@@ -993,6 +993,8 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
           if (error instanceof ApiError) {
             json(res, status, { error: { code: error.code, message: error.message } });
           } else {
+            // C3: o log leva a causa (o 500 sem causa é indepurável em produção).
+            console.error('[memorial-api] unhandled:', error instanceof Error ? (error.stack ?? error.message) : error);
             json(res, status, { error: { code: 'internal_error', message: 'Erro interno' } });
           }
           logger({ event: 'http.error', method, route: routePattern(path), status, duration_ms: Date.now() - started });
