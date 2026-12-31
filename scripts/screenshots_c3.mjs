@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStaticWithProxy } from './e2e_proxy_helper.mjs';
 // playwright vive no scratch do perfil (não é dependência do projeto):
-const { chromium } = await import('/opt/data/profiles/coder/cache/scratch/node_modules/playwright/index.mjs');
+const { chromium } = await import('/opt/data/profiles/coder/home/.npm/_npx/e41f203b7505f1fb/node_modules/playwright/index.mjs');
 
 const env = {};
 for (const line of readFileSync('/opt/data/.env', 'utf8').split('\n')) {

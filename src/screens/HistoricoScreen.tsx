@@ -307,7 +307,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                           <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cópia local</span>
                         )}
                       </div>
-                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.name}</h3>
+                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.userTitle || row.name}</h3>
                       <p className="text-[13px] text-muted break-all">Homenagem em áudio</p>
                     </div>
                   </div>
