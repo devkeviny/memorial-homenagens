@@ -74,6 +74,11 @@ async function main(): Promise<void> {
     replyVoice,
     atendimento,
     audioEnabled: config.audio.enabled,
+    // C3/SPEC 007: Supabase do histórico por usuário (RF5). Os três juntos
+    // ligam; ausentes, as rotas de usuário respondem 503 (fallback anônimo segue).
+    supabaseUrl: config.supabase?.baseUrl,
+    supabasePublishableKey: config.supabase?.publishableKey,
+    supabaseSecretKey: config.supabase?.secretKey,
     // Voz do visitante (spec 006 Task 5): transcrição Whisper Groq via
     // OmniRoute quando o ambiente traz STT_BASE_URL/STT_API_KEY/STT_MODEL.
     whisper: config.whisper

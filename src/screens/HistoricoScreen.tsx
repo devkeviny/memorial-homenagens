@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Radio, Download, Play, Pause, RefreshCw, Loader2, Database as DbIcon } from 'lucide-react';
+import { Radio, Download, Play, Pause, RefreshCw, Loader2, Database as DbIcon, LogIn, LogOut } from 'lucide-react';
 import { ScreenId } from '../types';
 import { MemorialApi } from '../lib/memorialApi';
+import { UserAuth } from '../lib/userAuth';
 import { formatDuration, jobView, describeError, JobView } from '../lib/chatState';
 import { asciiFilename } from '../lib/ux';
 import { VoltarInicio } from '../components/VoltarInicio';
@@ -13,10 +14,13 @@ interface HistoricoScreenProps {
 }
 
 type RowSource = 'server' | 'cache';
+export type UserSessionState = 'logged_in' | 'anonymous';
 
 interface HistoryRow extends JobView {
   name: string;
   order: number;
+  /** C3: título próprio da linha (vazio = sem título do usuário). */
+  userTitle?: string;
 }
 
 const STATUS_TONE: Record<string, string> = {
@@ -27,12 +31,17 @@ const STATUS_TONE: Record<string, string> = {
 export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) => {
   const apiRef = useRef<MemorialApi | null>(null);
   const getApi = useCallback(() => (apiRef.current ??= new MemorialApi()), []);
+  const userAuthRef = useRef<UserAuth | null>(null);
+  const getUserAuth = useCallback(() => (userAuthRef.current ??= new UserAuth()), []);
 
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [source, setSource] = useState<RowSource | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState('');
+  // C3: sessão do usuário (login leve). `null` = ainda hidratando do storage.
+  const [userSession, setUserSession] = useState<{ user_id: string; email: string | null } | null | undefined>(undefined);
+  const [userEmail, setUserEmail] = useState('');
 
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [audioBusyId, setAudioBusyId] = useState<string | null>(null);
@@ -57,8 +66,31 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
     if (isManual) setIsRefreshing(true); else setIsLoading(true);
     setError('');
     const api = getApi();
+    const userAuth = getUserAuth();
     try {
-      const history = await api.getHistory();
+      // C3/SPEC 007: logado → histórico por usuário (Supabase, todas as
+      // sessões); anônimo → histórico da sessão corrente (fallback de sempre).
+      const session = userAuth.hasSession() ? userAuth.getSession() : null;
+      setUserSession(session ? { user_id: session.user_id, email: session.email } : null);
+      let history: Awaited<ReturnType<typeof api.getHistory>>;
+      let userTitleFor: (jobId: string) => string | undefined = () => undefined;
+      if (session && !userAuth.isExpired()) {
+        const vinhetas = await api.getUserHistory(session.access_token);
+        history = vinhetas;
+        userTitleFor = (jobId) => vinhetas.find((job) => job.job_id === jobId && (job as { user_title?: string }).user_title !== undefined)
+          ? (vinhetas.find((job) => job.job_id === jobId) as { user_title?: string }).user_title
+          : undefined;
+        setSource('server');
+      } else {
+        if (userAuth.hasSession() && userAuth.isExpired()) {
+          // Sessão de usuário expirada no dispositivo: volta a anônima (o
+          // histórico remoto continua de pé — nada é apagado no Supabase).
+          userAuth.signOut();
+          setUserSession(null);
+        }
+        history = await api.getHistory();
+        setSource('server');
+      }
       let name = 'Homenagem';
       try {
         const state = await api.getState();
@@ -69,9 +101,9 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         ...jobView(job),
         name,
         order: index,
+        userTitle: userTitleFor(job.job_id),
       }));
       setRows(mapped);
-      setSource('server');
     } catch (err) {
       setRows([]);
       setSource(null);
@@ -82,7 +114,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [getApi]);
+  }, [getApi, getUserAuth]);
 
   useEffect(() => { void loadFromServer(false); }, [loadFromServer]);
 
@@ -145,9 +177,20 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
   /** Item 10: a confirmação sai do window.confirm nativo e vai para um
       diálogo do tema (role=dialog aria-modal, ESC e clique-fora fecham). */
   const badge = useMemo(() => {
+    if (userSession) return { label: 'Histórico da conta', tone: 'text-secondary' };
     if (source === 'server') return { label: 'Minhas homenagens', tone: 'text-secondary' };
     return { label: 'Sem dados', tone: 'text-secondary' };
-  }, [source]);
+  }, [userSession, source]);
+
+  const signOut = useCallback(() => {
+    // C3: logout limpa a sessão LOCAL do dispositivo; o histórico remoto do
+    // usuário permanece de pé no Supabase (aparece de novo no próximo login).
+    getUserAuth().signOut();
+    setUserSession(null);
+    void loadFromServer(true);
+  }, [getUserAuth, loadFromServer]);
+
+  const signIn = useCallback(() => onNavigate('login'), [onNavigate]);
 
   return (
     <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 lg:px-12 py-6 max-w-5xl mx-auto font-sans animate-fadeIn">
@@ -172,11 +215,33 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
             </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
-            Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente.
+            {userSession
+              ? `Homenagens da sua conta (${userSession.email ?? 'e-mail'}). Ficam guardadas por 7 dias.`
+              : 'Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
+          {userSession === undefined || userSession === null ? (
+            <button
+              onClick={signIn}
+              disabled={userSession === undefined}
+              className="min-h-11 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
+              title="Entrar com e-mail para ver as homenagens de todas as suas sessões"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Entrar</span>
+            </button>
+          ) : (
+            <button
+              onClick={signOut}
+              className="min-h-11 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans"
+              title="Sair: o histórico da sua conta continua de pé no servidor"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sair</span>
+            </button>
+          )}
           <button
             onClick={() => void loadFromServer(true)}
             disabled={isRefreshing}
@@ -242,7 +307,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                           <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cópia local</span>
                         )}
                       </div>
-                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.name}</h3>
+                      <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.userTitle || row.name}</h3>
                       <p className="text-[13px] text-muted break-all">Homenagem em áudio</p>
                     </div>
                   </div>

@@ -36,6 +36,18 @@ import { CHAT_VOICE_LIMITS, ChatVoiceService, type ReplyVoicePort } from './serv
 import { CHAT_CHOICES, CHAT_GREETING } from './services/chatGreeting.js';
 import { VinhetaService } from './services/vinhetaService.js';
 import { RetentionPurger } from './services/retentionPurge.js';
+import {
+  SupabaseAuthService,
+  DisabledSupabaseAuth,
+  type SupabaseAuthPort,
+  validEmail,
+  type SupabaseUser,
+} from './services/supabaseAuth.js';
+import {
+  SupabaseHistoryService,
+  DisabledSupabaseHistory,
+  type UserHistoryPort,
+} from './services/supabaseHistory.js';
 import { SqliteSessionStore } from './store/sqliteStore.js';
 import type { SessionStore } from './store/sessionStore.js';
 
@@ -49,6 +61,12 @@ export interface MemorialRuntimeOptions {
   audioAdapter?: AudioServiceJobAdapter;
   /** Chave escopada das ferramentas internas do agente (MCP). */
   toolsKey?: string;
+  /** Supabase do histórico por usuário (C3/SPEC 007); ausente = portas desligadas. */
+  supabaseAuth?: SupabaseAuthPort;
+  supabaseHistory?: UserHistoryPort;
+  supabaseUrl?: string;
+  supabasePublishableKey?: string;
+  supabaseSecretKey?: string;
   atendimento?: AtendimentoPort;
   atendimentoService?: AtendimentoService;
   /** Rate limits do chat e da criação de sessão (spec 006 Task 1; teste injeta). */
@@ -84,12 +102,15 @@ export interface MemorialRuntime {
   vinheta: VinhetaService;
   retention: RetentionPurger;
   audioEnabled: boolean;
+  /** Supabase do histórico por usuário (C3/SPEC 007); ausente = rotas 503. */
+  supabaseAuth: SupabaseAuthPort;
+  supabaseHistory: UserHistoryPort;
   /** Rate limiters do atendimento (spec 006 Task 1). */
   chatRate: RateLimiter;
   sessionsRate: RateLimiter;
-  /** Origem autorizada no CORS (spec 006 Task 2). */
+  /** Origem autorizada no CORS (spec 006, Task 2). */
   allowedOrigin?: string;
-  /** Transcritor do áudio do visitante (spec 006 Task 5). */
+  /** Transcritor do áudio do visitante (spec 006, Task 5). */
   whisper?: WhisperTranscriber;
   close(): void;
 }
@@ -263,6 +284,14 @@ function ownedArtifact(runtime: MemorialRuntime, sessionId: string, artifactId: 
     .some((job) => job.artifacts?.some((artifact) => artifact.artifact_id === artifactId) ?? false);
 }
 
+/** Validador do JWT do usuário do Supabase (rotas C3 de usuário). */
+async function requireUser(runtime: MemorialRuntime, token: string | undefined): Promise<SupabaseUser> {
+  if (!token) throw new ApiError('user_unauthenticated', 'Faça login para ver seu histórico', 401);
+  const user = await runtime.supabaseAuth.getUser(token);
+  if (!user) throw new ApiError('user_unauthenticated', 'Sessão de usuário inválida ou expirada', 401);
+  return user;
+}
+
 function routePattern(pathname: string): string {
   if (pathname === '/healthz') return '/healthz';
   if (pathname === '/api/memorial/voices') return '/api/memorial/voices';
@@ -272,6 +301,10 @@ function routePattern(pathname: string): string {
   if (pathname === '/api/memorial/chat/greeting') return '/api/memorial/chat/greeting';
   if (/^\/api\/memorial\/chat\/audio\/[A-Za-z0-9_]+$/.test(pathname)) return '/api/memorial/chat/audio/:key';
   if (pathname === '/api/memorial/history') return '/api/memorial/history';
+  if (pathname === '/api/memorial/auth/magiclink') return '/api/memorial/auth/magiclink';
+  if (pathname === '/api/memorial/auth/verify') return '/api/memorial/auth/verify';
+  if (pathname === '/api/memorial/user/history') return '/api/memorial/user/history';
+  if (pathname === '/api/memorial/user/vinhetas') return '/api/memorial/user/vinhetas';
   if (pathname === '/api/memorial/vinheta/generate') return '/api/memorial/vinheta/generate';
   if (pathname === '/api/memorial/music/catalog') return '/api/memorial/music/catalog';
   if (pathname === '/api/memorial/music/search') return '/api/memorial/music/search';
@@ -754,6 +787,104 @@ async function handle(
     return send(200, { jobs });
   }
 
+  // --- C3/SPEC 007 (RF5): login leve + histórico por usuário no Supabase ----
+
+  if (path === '/api/memorial/auth/magiclink' && method === 'POST') {
+    if (!runtime.supabaseAuth || runtime.supabaseAuth instanceof DisabledSupabaseAuth) {
+      throw new ApiError('auth_unavailable', 'Login indisponível neste ambiente', 503);
+    }
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const email = body.email;
+    if (!validEmail(email)) throw new ApiError('invalid_email', 'Informe um e-mail válido', 422);
+    // Rate limit por IP: o envio de e-mail é caro e a rota é anônima.
+    const limit = runtime.sessionsRate.take(`magiclink:${clientIp(req)}`);
+    if (!limit.allowed) { sendTooManyRequests(res, limit.retryAfterSeconds); return 429; }
+    const redirectTo = typeof body.redirect_to === 'string' && /^https:\/\//.test(body.redirect_to)
+      ? body.redirect_to
+      : undefined;
+    const sent = await runtime.supabaseAuth.sendMagicLink(email, redirectTo ?? '');
+    if (!sent) throw new ApiError('auth_send_failed', 'Não foi possível enviar o link agora. Tente novamente.', 502);
+    return send(200, { ok: true, message: 'Link enviado. Abra o e-mail e toque em "Entrar".' });
+  }
+
+  if (path === '/api/memorial/auth/verify' && method === 'POST') {
+    if (!runtime.supabaseAuth || runtime.supabaseAuth instanceof DisabledSupabaseAuth) {
+      throw new ApiError('auth_unavailable', 'Login indisponível neste ambiente', 503);
+    }
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const tokenHash = body.token_hash;
+    const type = body.type === 'signup' ? 'signup' : 'magiclink';
+    if (typeof tokenHash !== 'string' || !/^[A-Za-z0-9_-]{10,256}$/.test(tokenHash)) {
+      throw new ApiError('invalid_data', 'Token de login inválido', 422);
+    }
+    const session = await runtime.supabaseAuth.verifyOtpToken(tokenHash, type);
+    if (!session) throw new ApiError('invalid_login', 'Link de login inválido ou expirado', 401);
+    return send(200, {
+      user: session.user,
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      expires_at: session.expires_at,
+    });
+  }
+
+  if (path === '/api/memorial/user/history' && method === 'GET') {
+    if (!runtime.supabaseHistory || runtime.supabaseHistory instanceof DisabledSupabaseHistory) {
+      throw new ApiError('user_history_unavailable', 'Histórico por usuário indisponível neste ambiente', 503);
+    }
+    const user = await requireUser(runtime, token);
+    const vinhetas = await runtime.supabaseHistory.listVinhetas(user.user_id);
+    return send(200, { vinhetas });
+  }
+
+  if (path === '/api/memorial/user/vinhetas' && method === 'POST') {
+    if (!runtime.supabaseHistory || runtime.supabaseHistory instanceof DisabledSupabaseHistory) {
+      throw new ApiError('user_history_unavailable', 'Histórico por usuário indisponível neste ambiente', 503);
+    }
+    const user = await requireUser(runtime, token);
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const jobId = body.job_id;
+    if (typeof jobId !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(jobId)) {
+      throw new ApiError('invalid_data', 'job_id inválido', 422);
+    }
+    // Posse: o job concluído TEM que pertencer a uma sessão autenticada por
+    // Bearer local (session_token no corpo) — o Authorization é o JWT do
+    // usuário (Supabase). Sem posse, 403: nunca salvamos vinheta de sessão
+    // anônima de terceiros no histórico do usuário.
+    const sessionToken = body.session_token;
+    if (typeof sessionToken !== 'string' || !/^\S{10,256}$/.test(sessionToken)) {
+      throw new ApiError('invalid_data', 'session_token inválido', 422);
+    }
+    const auth = requireToken(runtime.store, sessionToken);
+    const job = runtime.store.getJob(jobId);
+    if (!job || job.session_id !== auth.session_id) {
+      throw new ApiError('forbidden', 'Job não pertence à sua sessão', 403);
+    }
+    if (job.status !== 'done') throw new ApiError('job_not_done', 'A vinheta ainda não está pronta', 409);
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : 'Homenagem em áudio';
+    const durationMs = typeof body.duration_ms === 'number' && Number.isFinite(body.duration_ms) ? Math.round(body.duration_ms) : null;
+    const metadata = typeof body.metadata === 'object' && body.metadata !== null && !Array.isArray(body.metadata)
+      ? body.metadata as Record<string, unknown>
+      : {};
+    // O artefato salvo é a URL canônica da API (o download continua autenticado
+    // por Bearer de sessão — nunca expõe bytes públicos).
+    const artifactUrl = typeof body.artifact_url === 'string' && /^\/api\/memorial\/artifacts\/artifact_[0-9a-f]{32}$/.test(body.artifact_url)
+      ? body.artifact_url
+      : null;
+    const saved = await runtime.supabaseHistory.saveVinheta({
+      user_id: user.user_id,
+      job_id: jobId,
+      title,
+      artifact_url: artifactUrl,
+      duration_ms: durationMs,
+      metadata,
+    });
+    if (!saved) throw new ApiError('user_history_write_failed', 'Não foi possível salvar no histórico agora', 502);
+    return send(201, { ok: true });
+  }
+
   if (artifactMatch && method === 'GET') {
     const auth = requireToken(runtime.store, token);
     const artifactId = artifactMatch[1]!;
@@ -827,6 +958,19 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
   const retention = new RetentionPurger(store, artifacts, {
     logger: (entry) => logger(entry),
   });
+  // C3/SPEC 007: Supabase do histórico por usuário. Ausente = portas desligadas.
+  const supabaseAuth = options.supabaseAuth
+    ?? (options.supabaseUrl && options.supabasePublishableKey && options.supabaseSecretKey
+      ? new SupabaseAuthService({
+          baseUrl: options.supabaseUrl,
+          publishableKey: options.supabasePublishableKey,
+          secretKey: options.supabaseSecretKey,
+        })
+      : new DisabledSupabaseAuth());
+  const supabaseHistory = options.supabaseHistory
+    ?? (options.supabaseUrl && options.supabaseSecretKey
+      ? new SupabaseHistoryService({ baseUrl: options.supabaseUrl, secretKey: options.supabaseSecretKey })
+      : new DisabledSupabaseHistory());
 
   const runtime: MemorialRuntime = {
     handler: (req, res) => {
@@ -849,6 +993,8 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
           if (error instanceof ApiError) {
             json(res, status, { error: { code: error.code, message: error.message } });
           } else {
+            // C3: o log leva a causa (o 500 sem causa é indepurável em produção).
+            console.error('[memorial-api] unhandled:', error instanceof Error ? (error.stack ?? error.message) : error);
             json(res, status, { error: { code: 'internal_error', message: 'Erro interno' } });
           }
           logger({ event: 'http.error', method, route: routePattern(path), status, duration_ms: Date.now() - started });
@@ -871,6 +1017,8 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     sessionsRate,
     allowedOrigin: options.allowedOrigin,
     whisper: options.whisper,
+    supabaseAuth,
+    supabaseHistory,
     close: () => {
       poller.stop();
       retention.stop();
