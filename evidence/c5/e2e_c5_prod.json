@@ -1,0 +1,52 @@
+{
+  "quando": "2027-01-01T16:10:58.067Z",
+  "base": "https://memorial-homenagens.vercel.app",
+  "resultados": [
+    {
+      "name": "PROD 1: chat abre direto em produção, sem login, com device-id criado",
+      "ok": true,
+      "detail": {
+        "aberturaMs": 638,
+        "device": "c755a42b-cb87…"
+      }
+    },
+    {
+      "name": "PROD 2: API de produção responde ao cliente pelo rewrite (/api/memorial/voices)",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "allow": null
+      }
+    },
+    {
+      "name": "PROD 3: histórico de produção SEM botões Entrar/Sair",
+      "ok": true,
+      "detail": {
+        "botoesLogin": false,
+        "amostra": "Memorial\nVoltar ao início\nMeu Histórico de Homenagens\n0 gerações\nMinhas homenagens\n\nSuas homenagens ficam guardadas neste navegador. O áudio também — dá para ouvir de novo mesmo de"
+      }
+    },
+    {
+      "name": "PROD 4: bundle publicado tem device-id + cache de áudio + header, e nenhum segredo",
+      "ok": true,
+      "detail": {
+        "nome": "assets/index-CRQd1W90.js",
+        "device": true,
+        "audio": true,
+        "header": true,
+        "segredo": false
+      }
+    },
+    {
+      "name": "PROD 5: zero erro de console no fluxo de produção",
+      "ok": true,
+      "detail": {
+        "errs": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 5,
+    "total": 5
+  }
+}

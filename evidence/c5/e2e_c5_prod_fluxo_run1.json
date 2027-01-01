@@ -1,0 +1,80 @@
+{
+  "quando": "2027-01-01T17:20:40.442Z",
+  "base": "https://memorial-homenagens.vercel.app",
+  "device": "05ed9b1e-4554…",
+  "resultados": [
+    {
+      "name": "PROD 1: chat abre em produção, sem login, com device-id anônimo",
+      "ok": true,
+      "detail": {
+        "device": "05ed9b1e-4554…"
+      }
+    },
+    {
+      "name": "PROD 6: agente real de produção responde à conversa",
+      "ok": false,
+      "detail": {
+        "etapa": "respondeu"
+      }
+    },
+    {
+      "name": "PROD 7: card de confirmação aparece em produção",
+      "ok": true,
+      "detail": {
+        "cardOk": true,
+        "temBotao": 1
+      }
+    },
+    {
+      "name": "PROD 8: vinheta gerada de verdade em produção (áudio real)",
+      "ok": true,
+      "detail": {
+        "geracaoMs": 36545,
+        "job": {
+          "job_id": "mem_job_d43efc59aee9471bbaba39423feab749",
+          "status": "done",
+          "artifact_url": "/api/memorial/artifacts/artifact_2c926453896671053fbb941b09eca87f"
+        }
+      }
+    },
+    {
+      "name": "PROD 9: áudio real guardado na Cache API do navegador",
+      "ok": true,
+      "detail": {
+        "entries": 7,
+        "bytes": 5515892
+      }
+    },
+    {
+      "name": "PROD 10: volta com a API fora — histórico e replay do áudio pelo cache local",
+      "ok": true,
+      "detail": {
+        "replay": {
+          "ok": true,
+          "ms": 84
+        },
+        "cache": {
+          "p50": 1,
+          "a": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "PROD 11: zero erro de console",
+      "ok": true,
+      "detail": {
+        "errs": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 6,
+    "total": 7
+  }
+}
