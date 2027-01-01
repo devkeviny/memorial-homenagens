@@ -277,11 +277,40 @@ function requireOwnedSession(
   return target;
 }
 
+/** UUID v4 canônico — formato do device-id anônimo (C5/SPEC 007). */
+const DEVICE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * C5/SPEC 007: identidade anônima do dispositivo (header `x-memorial-device-id`).
+ * Nunca é credencial: só âncora de correlação (sessão/conversa/jobs/artefatos
+ * do MESMO navegador). Valor fora do padrão UUID v4 é ignorado, jamais
+ * propagado (nem em log).
+ */
+function deviceFromRequest(req: IncomingMessage): string | undefined {
+  const raw = req.headers['x-memorial-device-id'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === 'string' && DEVICE_ID_RE.test(value) ? value : undefined;
+}
+
 function ownedArtifact(runtime: MemorialRuntime, sessionId: string, artifactId: string): boolean {
   if (runtime.store.sessionOwnsChatAudio(sessionId, artifactId)) return true;
   return runtime.store
     .listJobs(sessionId)
     .some((job) => job.artifacts?.some((artifact) => artifact.artifact_id === artifactId) ?? false);
+}
+
+/**
+ * C5: posse de artefato pelo DISPOSITIVO — todas as sessões ancoradas no mesmo
+ * device-id (o visitante que volta pelo mesmo navegador reencontra os áudios
+ * que criou, mesmo depois de a sessão antiga ter expirado). Só vale quando a
+ * sessão autenticada é do mesmo dispositivo do header (nunca de terceiros).
+ */
+function deviceOwnsArtifact(runtime: MemorialRuntime, deviceId: string, artifactId: string): boolean {
+  if (!deviceId) return false;
+  for (const session of runtime.store.listSessionsByDevice(deviceId)) {
+    if (ownedArtifact(runtime, session.session_id, artifactId)) return true;
+  }
+  return false;
 }
 
 /** Validador do JWT do usuário do Supabase (rotas C3 de usuário). */
@@ -492,7 +521,7 @@ async function handle(
     if (origin && origin === allowedOrigin) {
       res.setHeader('access-control-allow-origin', allowedOrigin);
       res.setHeader('vary', 'Origin');
-      res.setHeader('access-control-allow-headers', 'authorization, content-type');
+      res.setHeader('access-control-allow-headers', 'authorization, content-type, x-memorial-device-id');
       res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, OPTIONS');
     }
     if (req.method === 'OPTIONS') {
@@ -528,7 +557,7 @@ async function handle(
     // Rate limit por IP (spec 006, Task 1): rota anônima que cria linha no SQLite.
     const sessionsLimit = runtime.sessionsRate.take(`sessions:${clientIp(req)}`);
     if (!sessionsLimit.allowed) { sendTooManyRequests(res, sessionsLimit.retryAfterSeconds); return 429; }
-    const created = runtime.store.createSession();
+    const created = runtime.store.createSession(undefined, deviceFromRequest(req));
     return send(201, {
       session_id: created.session.session_id,
       session_token: created.session_token,
@@ -783,7 +812,25 @@ async function handle(
 
   if (path === '/api/memorial/history' && method === 'GET') {
     const auth = requireToken(runtime.store, token);
-    const jobs = runtime.store.listJobs(auth.session_id).map((job) => publicJob(job, runtime.artifacts));
+    // C5/SPEC 007: o histórico do navegador cobre TODAS as sessões ancoradas
+    // no mesmo device-id — não só a sessão corrente. Sem header (ou com valor
+    // inválido) o comportamento é o de antes: só a sessão autenticada.
+    const deviceId = deviceFromRequest(req);
+    const deviceSessions = deviceId && auth.device_id === deviceId
+      ? runtime.store.listSessionsByDevice(deviceId).map((session) => session.session_id)
+      : [];
+    const sessionIds = deviceSessions.includes(auth.session_id)
+      ? deviceSessions
+      : [auth.session_id, ...deviceSessions];
+    const seen = new Set<string>();
+    const jobs = sessionIds
+      .flatMap((id) => runtime.store.listJobs(id))
+      .filter((job) => {
+        if (seen.has(job.job_id)) return false;
+        seen.add(job.job_id);
+        return true;
+      })
+      .map((job) => publicJob(job, runtime.artifacts));
     return send(200, { jobs });
   }
 
@@ -890,7 +937,13 @@ async function handle(
     const artifactId = artifactMatch[1]!;
     const metadata = runtime.artifacts.getMetadata(artifactId);
     if (!metadata) throw new ApiError('artifact_not_found', 'Artefato não encontrado', 404);
-    if (!ownedArtifact(runtime, auth.session_id, artifactId)) throw new ApiError('forbidden', 'Posse de artefato não autorizada', 403);
+    const device = deviceFromRequest(req);
+    // C5: a posse pelo device-id só vale quando a própria sessão autenticada
+    // foi criada pelo MESMO dispositivo (o device-id não é credencial).
+    const ownsDeviceArtifacts = Boolean(device && auth.device_id === device && deviceOwnsArtifact(runtime, device, artifactId));
+    if (!ownsDeviceArtifacts && !ownedArtifact(runtime, auth.session_id, artifactId)) {
+      throw new ApiError('forbidden', 'Posse de artefato não autorizada', 403);
+    }
     const record = runtime.artifacts.get(artifactId);
     if (!record) throw new ApiError('artifact_not_found', 'Artefato não encontrado', 404);
     res.writeHead(200, {

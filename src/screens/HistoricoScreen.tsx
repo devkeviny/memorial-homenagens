@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Radio, Download, Play, Pause, RefreshCw, Loader2, Database as DbIcon, LogIn, LogOut } from 'lucide-react';
+import { Radio, Download, Play, Pause, RefreshCw, Loader2, Database as DbIcon, Smartphone } from 'lucide-react';
 import { ScreenId } from '../types';
 import { MemorialApi } from '../lib/memorialApi';
 import { UserAuth } from '../lib/userAuth';
 import { formatDuration, jobView, describeError, JobView } from '../lib/chatState';
 import { asciiFilename } from '../lib/ux';
+import { cachedAudioBytes } from '../lib/audioCache';
+import { mergeDeviceHistory, readDeviceHistory, saveDeviceHistory, DeviceHistoryRow } from '../lib/localHistory';
 import { VoltarInicio } from '../components/VoltarInicio';
 
 interface HistoricoScreenProps {
@@ -27,6 +29,39 @@ const STATUS_TONE: Record<string, string> = {
   done: 'text-primary',
   failed: 'text-red-700 dark:text-red-400',
 };
+
+/** Linha da tela → registro do histórico permanente do dispositivo. */
+function toDeviceRows(rows: HistoryRow[]): DeviceHistoryRow[] {
+  return rows.map((row) => ({
+    job_id: row.jobId,
+    status: row.status === 'failed' ? 'failed' : 'done',
+    artifact_url: row.artifactUrl,
+    name: row.name,
+    title: row.userTitle,
+    duration_s: row.durationSeconds,
+    engine_used: row.engineUsed,
+    error: row.error,
+  }));
+}
+
+/** Registro do dispositivo → linha da tela (sem servidor, o local é a fonte). */
+function fromDeviceRow(row: DeviceHistoryRow, order: number): HistoryRow {
+  return {
+    jobId: row.job_id,
+    status: row.status,
+    statusLabel: row.status === 'failed' ? 'Falha na geração' : 'Vinheta pronta',
+    error: row.error ?? null,
+    durationSeconds: row.duration_s ?? null,
+    duckMeasuredDb: null,
+    lufs: null,
+    engineUsed: row.engine_used ?? null,
+    artifactUrl: row.artifact_url,
+    adjustmentOf: null,
+    name: row.name ?? 'Homenagem',
+    order,
+    userTitle: row.title,
+  };
+}
 
 export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) => {
   const apiRef = useRef<MemorialApi | null>(null);
@@ -85,7 +120,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         if (userAuth.hasSession() && userAuth.isExpired()) {
           // Sessão de usuário expirada no dispositivo: volta a anônima (o
           // histórico remoto continua de pé — nada é apagado no Supabase).
-          userAuth.signOut();
+          userAuth.endLocalSession();
           setUserSession(null);
         }
         history = await api.getHistory();
@@ -104,7 +139,21 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
         userTitle: userTitleFor(job.job_id),
       }));
       setRows(mapped);
+      // C5/SPEC 007: o que o servidor entregou entra no histórico PERMANENTE
+      // do dispositivo (sem TTL para o próprio visitante). Se o servidor
+      // estiver fora (ou o TTL de 7 dias já apagou), o que o visitante criou
+      // naquele navegador ainda aparece — as referências locais completam a
+      // resposta do servidor (dedupe por job_id; servidor ganha quando diverge).
+      try { saveDeviceHistory(window.localStorage, toDeviceRows(mapped)); } catch { /* storage bloqueado */ }
     } catch (err) {
+      // C5: sem servidor, a resposta vem do dispositivo (histórico permanente).
+      const local = readDeviceHistory(window.localStorage);
+      if (local.length > 0) {
+        setRows(local.map((row, index) => ({ ...fromDeviceRow(row, index), name: row.name ?? 'Homenagem' })));
+        setSource('cache');
+        setError('');
+        return;
+      }
       setRows([]);
       setSource(null);
       // RF4 (SPEC 007): a "cópia local" deixou de ser prometida ao usuário
@@ -125,7 +174,9 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
     setAudioBusyId(row.jobId);
     setAudioError('');
     try {
-      const bytes = await getApi().fetchArtifactBytes(row.artifactUrl);
+      // C5/SPEC 007: o áudio fica salvo no navegador (Cache API) — replay sem
+      // servidor. Cache faltando = baixa autenticada de sempre (fallback).
+      const bytes = await cachedAudioBytes(row.artifactUrl, url => getApi().fetchArtifactBytes(url));
       const url = URL.createObjectURL(bytes);
       objectUrlsRef.current.push(url);
       const entry = { url, bytes };
@@ -179,18 +230,15 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
   const badge = useMemo(() => {
     if (userSession) return { label: 'Histórico da conta', tone: 'text-secondary' };
     if (source === 'server') return { label: 'Minhas homenagens', tone: 'text-secondary' };
+    if (source === 'cache') return { label: 'Neste navegador', tone: 'text-secondary' };
     return { label: 'Sem dados', tone: 'text-secondary' };
   }, [userSession, source]);
 
-  const signOut = useCallback(() => {
-    // C3: logout limpa a sessão LOCAL do dispositivo; o histórico remoto do
-    // usuário permanece de pé no Supabase (aparece de novo no próximo login).
-    getUserAuth().signOut();
-    setUserSession(null);
-    void loadFromServer(true);
-  }, [getUserAuth, loadFromServer]);
-
-  const signIn = useCallback(() => onNavigate('login'), [onNavigate]);
+  // C5/SPEC 007 (pedido do Kevinny): SEM login no fluxo visível. O visitante
+  // abre e conversa; o histórico é dele por estar no MESMO navegador
+  // (device-id + localStorage). A rota `#entrar` (C3) segue no código como
+  // opção futura, mas nada na UI principal a inicia — por isso não há mais
+  // botões "Entrar"/"Sair" aqui.
 
   return (
     <div className="flex flex-col w-full h-full min-h-[calc(100vh-120px)] md:min-h-[calc(100vh-80px)] px-4 sm:px-8 lg:px-12 py-6 max-w-5xl mx-auto font-sans animate-fadeIn">
@@ -210,38 +258,18 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
               {rows.length} {rows.length === 1 ? 'geração' : 'gerações'}
             </span>
             <span className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline font-sans ${badge.tone}`}>
-              <DbIcon className="w-3 h-3" />
+              {source === 'cache' ? <Smartphone className="w-3 h-3" /> : <DbIcon className="w-3 h-3" />}
               <span>{badge.label}</span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-secondary mt-1 font-sans">
             {userSession
-              ? `Homenagens da sua conta (${userSession.email ?? 'e-mail'}). Ficam guardadas por 7 dias.`
-              : 'Suas homenagens ficam guardadas por 7 dias e depois são apagadas automaticamente.'}
+              ? `Homenagens da sua conta (${userSession.email ?? 'e-mail'}).`
+              : 'Suas homenagens ficam guardadas neste navegador. O áudio também — dá para ouvir de novo mesmo depois de fechar a aba.'}
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
-          {userSession === undefined || userSession === null ? (
-            <button
-              onClick={signIn}
-              disabled={userSession === undefined}
-              className="min-h-11 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans disabled:opacity-50"
-              title="Entrar com e-mail para ver as homenagens de todas as suas sessões"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Entrar</span>
-            </button>
-          ) : (
-            <button
-              onClick={signOut}
-              className="min-h-11 flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-secondary hover:text-primary btn-tactile transition-colors cursor-pointer font-sans"
-              title="Sair: o histórico da sua conta continua de pé no servidor"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sair</span>
-            </button>
-          )}
           <button
             onClick={() => void loadFromServer(true)}
             disabled={isRefreshing}
@@ -304,7 +332,7 @@ export const HistoricoScreen: React.FC<HistoricoScreenProps> = ({ onNavigate }) 
                           {row.adjustmentOf ? 'Ajuste de outra geração' : 'Geração original'}
                         </span>
                         {source === 'cache' && (
-                          <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-red-700 dark:text-red-400">Cópia local</span>
+                          <span className="px-2 py-0.5 rounded-full text-[13px] font-bold bg-surface-elevated border border-hairline text-secondary">Salva neste navegador</span>
                         )}
                       </div>
                       <h3 className="text-lg sm:text-xl font-bold text-primary font-sans">{row.userTitle || row.name}</h3>

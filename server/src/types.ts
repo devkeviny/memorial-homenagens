@@ -80,6 +80,13 @@ export interface MemorialSession {
   data_version: number;
   status: SessionStatus;
   data?: CardData;
+  /**
+   * C5/SPEC 007: âncora anônima do dispositivo que criou a sessão
+   * (header `x-memorial-device-id`, UUID v4, sem login e sem PII). Amarra
+   * sessão/conversa/jobs/artefatos ao navegador de origem. Opcional:
+   * chamadas sem o header criam sessão sem vínculo.
+   */
+  device_id?: string;
   /** Hash SHA-256 do token de sessão; o valor bruto nunca é persistido. */
   session_token_hash: string;
   /** Hash SHA-256 do token de confirmação ativo; undefined quando não há confirmação válida. */

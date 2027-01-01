@@ -18,6 +18,7 @@ import { ImageTouchModal } from '../components/ImageTouchModal';
 import { MemorialApi } from '../lib/memorialApi';
 import { hydrateSession } from '../lib/chatState';
 import { artesPrefill, asciiFilename } from '../lib/ux';
+import { readDeviceArte, saveDeviceArte } from '../lib/localHistory';
 import {
   SOLEMN_TEMPLATES,
   TemplateItem,
@@ -57,6 +58,19 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   useEffect(() => {
     let cancelled = false;
     const api = new MemorialApi();
+    // C5/SPEC 007: "as imagens não precisa salvar a imagem em si, apenas o
+    // código" — o último código de arte (template + ratio + textos) fica no
+    // dispositivo; os campos voltam preenchidos para re-renderizar sob demanda.
+    const savedArte = readDeviceArte(window.localStorage);
+    if (savedArte) {
+      setNome(previous => previous || savedArte.nome);
+      setDatas(previous => previous || savedArte.datas);
+      setMensagem(previous => previous || savedArte.mensagem);
+      setCerimonia(previous => previous || savedArte.cerimonia);
+      const template = SOLEMN_TEMPLATES.find(item => item.id === savedArte.templateId);
+      if (template) setSelectedTemplate(template);
+      setPrefilled(true);
+    }
     if (!api.hasSession()) return;
     void (async () => {
       try {
@@ -140,6 +154,20 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
         rawDatas: datas,
         cerimoniaRaw: cerimonia
       });
+
+      // C5/SPEC 007: guarda só o CÓDIGO da arte (template, ratio e os textos
+      // usados), nunca a imagem — re-renderizável a qualquer momento; a foto
+      // escolhida pelo visitante não é copiada para o storage.
+      try {
+        saveDeviceArte(window.localStorage, {
+          templateId: selectedTemplate.id,
+          ratio: selectedTemplate.ratio,
+          nome,
+          datas,
+          mensagem,
+          cerimonia,
+        });
+      } catch { /* storage bloqueado: a arte sai mesmo assim */ }
 
       const link = document.createElement('a');
       link.download = `homenagem-${asciiFilename(nome, 'arte')}-${selectedTemplate.ratio === '9:16' ? 'stories' : 'feed'}.png`;
