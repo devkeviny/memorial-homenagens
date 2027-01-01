@@ -13,6 +13,13 @@ export const WHATSAPP_FONT_STACK =
 /** Rótulos do indicador de atividade do agente. */
 export const CHAT_TYPING_LABEL = 'processando…';
 export const CHAT_RECORDING_LABEL = 'gravando áudio…';
+/**
+ * Nome acessível do indicador de espera (RF6 do SPEC 007, ciclo C4): é o que
+ * leitor de tela anuncia enquanto o agente trabalha. A frase é a mesma que o
+ * Kevinny usa para descrever o indicador ("o agente está escrevendo…"); o
+ * texto visível da bolha continua curto (`CHAT_TYPING_LABEL`).
+ */
+export const CHAT_WRITING_LABEL = 'o agente está escrevendo…';
 
 export interface BoldSegment {
   text: string;

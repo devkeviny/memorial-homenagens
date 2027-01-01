@@ -22,7 +22,7 @@ import {
 } from '../lib/ux';
 import { renderSolemnArtAsync } from '../utils/canvasHelper';
 import {
-  CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, formatChatTime,
+  CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, CHAT_WRITING_LABEL, formatChatTime,
   isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readCorrectNotice, readReplyAudio,
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
@@ -30,6 +30,8 @@ import { DynamicOrb } from '../components/DynamicOrb';
 import { LinkPreviewCard } from '../components/LinkPreviewCard';
 import { extrairYoutubeUrl, resolverPreview, youtubeVideoId, type LinkPreviewData } from '../lib/linkPreview';
 import { motion, useReducedMotion } from 'framer-motion';
+import { CHAT_EASE, CHAT_MOTION, choiceDelaySeconds, msToSeconds } from '../lib/chatMotion';
+import { ChatTypingDots } from '../components/ChatTypingDots';
 import { VoiceNote } from '../components/VoiceNote';
 import { CHAT_PALETTE, CHAT_FONT } from '../lib/chatShell';
 import { ImageTouchModal } from '../components/ImageTouchModal';
@@ -277,6 +279,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const [playingMessageId, setPlayingMessageId] = useState<number | null>(null);
 
   const nextId = useRef(1);
+  /**
+   * Ids que já estavam na tela no 1º paint (a greeting pronta do servidor):
+   * eles NÃO animam — o RF1 promete a abertura pronta já no primeiro quadro e
+   * um fade de 200 ms atrasaria a leitura (alvo de abertura p50 < 100 ms).
+   * Quem CHEGA depois — bolha do visitante, resposta do agente — entra com
+   * slide+fade curto (RF6/C4).
+   */
+  const aberturaIds = useRef<Set<number> | null>(null);
+  if (aberturaIds.current === null) aberturaIds.current = new Set(messages.map(m => m.id));
   /**
    * C1 do parecer do PR #14: trava SÍNCRONA do clique em botão de escolha. O
    * `busy` só vira true depois do re-render — dois toques com 120 ms mandavam a
@@ -1109,12 +1120,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         {messages.map(message => {
           const isUser = message.sender === 'user';
           const tocando = playingMessageId === message.id;
+          /* Abertura (RF1): o balão que já nasceu no 1º paint aparece INTEIRO —
+             entrada instantânea, sem fade — para a leitura não atrasar.
+             Os balões seguintes (visitante, agente) entram com slide+fade. */
+          const ehAbertura = aberturaIds.current?.has(message.id) ?? false;
           return (
             <motion.div
               key={message.id}
               initial={reduzirMovimento ? false : { opacity: 0, y: 10, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              transition={ehAbertura ? { duration: 0 } : { duration: msToSeconds(CHAT_MOTION.bubble.durationMs), ease: CHAT_EASE }}
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} px-1`}
               data-failed={message.failed ? 'true' : undefined}
               data-message-id={message.id}
@@ -1173,13 +1188,24 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   aria-label="Escolhas do atendimento"
                   data-choices-for={message.id}
                 >
-                  {message.choices.map(choice => (
+                  {message.choices.map((choice, index) => (
                     <motion.button
                       key={choice.id}
                       type="button"
-                      disabled={busy}
-                      whileTap={reduzirMovimento ? undefined : { scale: 0.97 }}
-                      onClick={() => chooseOnMessage(message.id, choice)}
+                      /* RF6/C4: entrada em cascata curta (só transform+opacity) e
+                         hover/press sutis. Na abertura (1º paint) o botão já
+                         nasce inteiro — a promessa do RF1 é o primeiro quadro
+                         com o texto e os botões prontos. */
+                      initial={reduzirMovimento || ehAbertura ? false : { opacity: 0, y: CHAT_MOTION.choice.offsetY }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={reduzirMovimento || ehAbertura ? { duration: 0 } : {
+                        duration: msToSeconds(CHAT_MOTION.choice.durationMs),
+                        ease: CHAT_EASE,
+                        delay: choiceDelaySeconds(index),
+                      }}
+                      whileHover={reduzirMovimento || busy ? undefined : { y: CHAT_MOTION.choice.hoverLift }}
+                      whileTap={reduzirMovimento ? undefined : { scale: CHAT_MOTION.choice.pressScale }}
+                      disabled={busy} onClick={() => chooseOnMessage(message.id, choice)}
                       className={`min-h-11 px-4 py-2.5 rounded-full text-[15px] font-semibold border border-hairline transition-colors disabled:opacity-50 ${CHAT_PALETTE.agente} ${CHAT_PALETTE.foco}`}
                       data-choice={choice.id}
                     >
@@ -1234,29 +1260,16 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             3 — e o ciclo recomeça. */}
         {(busy || greetingLoading) && (
           <div className="flex justify-start px-1" data-typing-indicator="agent">
-            <div role="status" aria-live="polite" className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2`}>
-              <span className="text-[13px] text-secondary">{CHAT_TYPING_LABEL}</span>
-              {/* RF2 (SPEC 007): o ciclo de pontos vive num span único com key estável —
-                  re-renders do turno (hora do balão, prévia do link, polling da fala)
-                  não recriam o elemento nem reiniciam a animação; o indicador fica
-                  VISÍVEL e estável do início ao fim do turno. */}
-              <span className="flex items-end gap-0.5 h-3" aria-hidden="true" data-typing-dots>
-                {[0, 1, 2].map(dot => (
-                  <motion.span
-                    key={dot}
-                    className="w-1.5 h-1.5 rounded-full bg-secondary"
-                    initial={false}
-                    animate={reduzirMovimento ? undefined : { opacity: [0, 0, 1, 1], y: [0, 0, -3, 0] }}
-                    transition={{
-                      duration: 1.2,
-                      repeat: Infinity,
-                      delay: dot * 0.3,
-                      times: [0, 0.33, 0.66, 1],
-                      repeatDelay: 0.1,
-                    }}
-                  />
-                ))}
-              </span>
+            <div
+              className={`px-3 py-2 ${BUBBLE_ASSISTANT} flex items-center gap-2 chat-typing-bubble`}
+              data-typing-bubble
+            >
+              {/* RF6 (SPEC 007, C4): os três pontos pulsando em onda são o mesmo
+                  indicador de TODOS os estados de espera do chat (compõem
+                  ChatTypingDots, CSS puro, `chat-typing-dot` em index.css).
+                  `aria-label` é a frase que o RF6 nomeia; o texto visível segue
+                  curto (CHAT_TYPING_LABEL). */}
+              <ChatTypingDots label={CHAT_WRITING_LABEL} visibleLabel={CHAT_TYPING_LABEL} />
             </div>
           </div>
         )}
@@ -1423,6 +1436,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
             <p className="text-sm font-semibold">
               {job.status === 'done' ? 'Sua homenagem está pronta' : job.status === 'failed' ? 'Não conseguimos gerar o áudio' : 'Preparando sua homenagem…'}
             </p>
+            {job.status !== 'done' && job.status !== 'failed' && (
+              <ChatTypingDots label="Preparando sua homenagem…" />
+            )}
             <p className="text-[13px] text-secondary">
               {job.status === 'done' && job.durationSeconds ? `Duração: ${formatDuration(job.durationSeconds)}` : 'Leva cerca de 1 minuto. Pode continuar por aqui.'}
             </p>
@@ -1443,7 +1459,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                 <button type="button" onClick={() => setAutoPoll(false)} className="min-h-11 px-4 py-2 rounded-xl btn-tactile text-sm font-semibold">Parar de acompanhar</button>
               )}
             </div>
-            {audioBusy && <p className="text-[13px] text-secondary flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Carregando o áudio…</p>}
+            {audioBusy && (
+              <div className="text-[13px] text-secondary flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                Carregando o áudio
+                <ChatTypingDots label="Carregando o áudio…" />
+              </div>
+            )}
             {audioError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{audioError}</p>}
             <details className="pt-1">
               <summary className="min-h-11 flex items-center cursor-pointer text-[13px] text-secondary">Detalhes técnicos</summary>
