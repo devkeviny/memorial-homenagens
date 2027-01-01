@@ -1,0 +1,39 @@
+{
+  "base": "https://memorial-homenagens.vercel.app",
+  "quando": "2027-01-01T02:04:55.624Z",
+  "passos": {
+    "abertura_pronta": {
+      "ok": true,
+      "choices": 4,
+      "aberturaMs": 692,
+      "overflowPx": 0
+    },
+    "indicador_animado": {
+      "ok": true,
+      "animationName": "chat-typing-dot",
+      "animationDuration": "1.2s",
+      "dotCount": 3,
+      "bubbleAnimation": "chat-typing-in",
+      "ariaLabel": "o agente está escrevendo…"
+    },
+    "resposta_do_agente": {
+      "ok": true,
+      "textoNaTela": 342,
+      "indicadorAindaVisivel": 1
+    },
+    "reduced_motion_desliga": {
+      "ok": true,
+      "animationName": "none"
+    },
+    "sem_overflow_horizontal": {
+      "ok": true,
+      "overflowPx": 0
+    },
+    "sem_erros_de_console": {
+      "ok": true,
+      "erros": []
+    }
+  },
+  "erros": [],
+  "ok": true
+}

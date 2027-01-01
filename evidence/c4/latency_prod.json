@@ -1,0 +1,52 @@
+{
+  "medidoEm": "2027-01-01T01:51:59.265Z",
+  "alvo": {
+    "abertura_p50_ms": 100,
+    "abertura_p99_ms": 500
+  },
+  "rodadas": 10,
+  "aberturaDomMs": {
+    "amostras": [
+      325,
+      32,
+      27,
+      14,
+      37,
+      20,
+      8,
+      17,
+      19,
+      54
+    ],
+    "p50": 20,
+    "p95": 325,
+    "p99": 325,
+    "max": 325,
+    "min": 8
+  },
+  "greetingApiMs": {
+    "amostras": [
+      17,
+      8,
+      8,
+      10,
+      8,
+      4,
+      4,
+      6,
+      5,
+      0
+    ],
+    "p50": 6,
+    "p95": 17,
+    "p99": 17,
+    "status": [
+      200,
+      429
+    ]
+  },
+  "veredito": {
+    "p50_dentro_do_alvo": true,
+    "p99_dentro_do_alvo": true
+  }
+}
