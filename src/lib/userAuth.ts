@@ -155,4 +155,13 @@ export class UserAuth {
     this.session = undefined;
     try { this.storage?.removeItem(SESSION_KEY); } catch { /* fallback em memória */ }
   }
+
+  /**
+   * C5/SPEC 007: encerra a sessão local de usuário SEM oferecer login na UI.
+   * Usado só para descartar uma sessão expirada; a rota `#entrar` (C3) segue
+   * existindo no código como opção futura.
+   */
+  endLocalSession(): void {
+    this.signOut();
+  }
 }

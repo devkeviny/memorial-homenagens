@@ -90,11 +90,20 @@ export interface PurgeResult {
 
 export interface SessionStore {
   readonly kind: 'memory' | 'sqlite';
-  createSession(now?: string): CreateSessionResult;
+  /**
+   * C5/SPEC 007: `deviceId` é a âncora anônima do dispositivo (header
+   * `x-memorial-device-id`, já validado pelo chamador). Sempre opcional.
+   */
+  createSession(now?: string, deviceId?: string): CreateSessionResult;
   getSession(sessionId: string): import('../types.js').MemorialSession | undefined;
   authenticate(sessionId: string, sessionToken: string): boolean;
   /** Lookup por hash de token (Bearer opaco); não expõe hash. */
   findSessionByToken(tokenHash: string): import('../types.js').MemorialSession | undefined;
+  /**
+   * C5/SPEC 007: sessões ancoradas no mesmo dispositivo anônimo (mais
+   * recentes primeiro). Base do histórico permanente do navegador.
+   */
+  listSessionsByDevice(deviceId: string): import('../types.js').MemorialSession[];
   updateCardData(
     sessionId: string,
     sessionToken: string,

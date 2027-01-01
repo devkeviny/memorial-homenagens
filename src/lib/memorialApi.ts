@@ -1,4 +1,8 @@
 import type { ChatChoice, ReplyAudioView } from './whatsappChat';
+// C5/SPEC 007: device-id persistente do dispositivo. Import explícito do .ts
+// (allowImportingTsExtensions) para o módulo rodar direto no Node via
+// type-stripping — é o mesmo formato dos testes de src/lib/*.test.mjs.
+import { DEVICE_ID_HEADER, getDeviceId, isValidDeviceId } from './deviceId.ts';
 
 export class MemorialApiError extends Error {
   readonly code: string;
@@ -63,6 +67,16 @@ interface Options {
   storage?: StorageLike;
   /** Prazo do download de artefato (áudio); sem ele um fetch pendurado deixa o botão "Ouvir" morto. */
   artifactTimeoutMs?: number;
+  /**
+   * C5/SPEC 007: identidade anônima do dispositivo (UUID v4 canônico).
+   * Quando informado (ou lido do deviceStorage), vai em TODA chamada da API
+   * no header `x-memorial-device-id` — vínculo do navegador com a sessão,
+   * a conversa e os artefatos, sem login. Ausente/vazio → chamadas iguais às
+   * de antes do C5 (sem header).
+   */
+  deviceId?: string | null;
+  /** Storage do device-id; padrão: localStorage do navegador (persistente). */
+  deviceStorage?: StorageLike | null;
 }
 export interface Session { session_id: string; session_token: string }
 export type VoiceEngine = 'omnivoice' | 'fish';
@@ -267,6 +281,8 @@ export class MemorialApi {
   private readonly baseUrl: string;
   private readonly fetcher: FetchLike;
   private readonly storage?: StorageLike;
+  /** C5: identidade anônima do dispositivo (vai em toda chamada, sem login). */
+  private readonly deviceId: string;
   /** Prazo do download de artefato (padrão 20 s: cobre rede lenta sem deixar o botão morto). */
   private readonly artifactTimeoutMs: number;
   private session?: Session;
@@ -278,13 +294,31 @@ export class MemorialApi {
     this.baseUrl = (options.baseUrl ?? '/api/memorial').replace(/\/+$/, '');
     this.fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
     this.artifactTimeoutMs = options.artifactTimeoutMs ?? 20_000;
-    try { this.storage = options.storage ?? (typeof window !== 'undefined' ? window.sessionStorage : undefined); } catch { /* storage desabilitado */ }
+    // C5/SPEC 007: a sessão anônima passa a viver no localStorage — fechar a
+    // aba não perde mais o token (o histórico de 7 dias deixava de ficar
+    // órfão). `memorial_api_session` continua sendo a chave (migração suave).
+    try { this.storage = options.storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined); } catch { /* storage desabilitado */ }
+    // C5: device-id persistente (UUID v4 em localStorage). Sem storage → ''
+    // e nenhuma chamada leva o header (fluxo idêntico ao de antes do C5).
+    let deviceStorage: StorageLike | undefined;
+    try {
+      deviceStorage = options.deviceStorage === null
+        ? undefined
+        : (options.deviceStorage ?? (typeof window !== 'undefined' ? window.localStorage : undefined));
+    } catch { deviceStorage = undefined; }
+    const explicit = options.deviceId;
+    this.deviceId = isValidDeviceId(explicit) ? explicit : (deviceStorage ? getDeviceId(deviceStorage) : '');
     try {
       const saved = this.storage?.getItem(STORAGE_KEY);
       const parsed: unknown = saved ? JSON.parse(saved) : undefined;
       const usable = validSession(parsed) && !this.isRejected(parsed.session_token);
       if (usable) this.session = parsed;
     } catch { /* fallback em memória */ }
+  }
+
+  /** Device-id desta instância (vazio quando não há storage/dispositivo). */
+  getDeviceId(): string {
+    return this.deviceId;
   }
 
   /** true quando existe sessão em memória (permite hidratar sem criar uma nova). */
@@ -325,6 +359,9 @@ export class MemorialApi {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (session) headers.Authorization = `Bearer ${session.session_token}`;
+    // C5: toda chamada carrega o device-id do dispositivo (vínculo do
+    // navegador com sessão, conversa e artefatos — sem login e sem cookie).
+    if (this.deviceId) headers[DEVICE_ID_HEADER] = this.deviceId;
     const response = await this.fetcher(`${this.baseUrl}${path}`, {
       method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       ...(signal ? { signal } : {}),
@@ -569,7 +606,14 @@ export class MemorialApi {
       const s = await this.createSession(controller.signal);
       const response = await this.fetcher(`${this.baseUrl}/artifacts/${encodeURIComponent(artifactId)}`, {
         method: 'GET',
-        headers: { Accept: 'audio/*, application/octet-stream', Authorization: `Bearer ${s.session_token}` },
+        // C5/SPEC 007: o device-id vai junto — o servidor reconhece a posse
+        // do artefato por sessão ANTERIOR do mesmo navegador (a sessão nova
+        // autentica, o dispositivo prova que o áudio é dele).
+        headers: {
+          Accept: 'audio/*, application/octet-stream',
+          Authorization: `Bearer ${s.session_token}`,
+          ...(this.deviceId ? { [DEVICE_ID_HEADER]: this.deviceId } : {}),
+        },
         signal: controller.signal,
       });
       if (!response.ok) {

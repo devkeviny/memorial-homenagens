@@ -36,6 +36,8 @@ import { VoiceNote } from '../components/VoiceNote';
 import { CHAT_PALETTE, CHAT_FONT } from '../lib/chatShell';
 import { ImageTouchModal } from '../components/ImageTouchModal';
 import { CHAT_CHOICES, CHAT_GREETING } from '../lib/chatGreeting';
+import { cachedAudioBytes } from '../lib/audioCache';
+import { readDeviceConversation, saveDeviceConversation, saveDeviceHistory } from '../lib/localHistory';
 
 interface ChatScreenProps { onNavigate: (screen: ScreenId) => void; onOpenPix: () => void }
 
@@ -122,8 +124,19 @@ const fields: { key: keyof MemorialCard; label: string }[] = [
   { key: 'mensagem', label: 'Mensagem' },
 ];
 const DATE_KEYS: ReadonlySet<string> = new Set(['nascimento', 'falecimento']);
-/** Transcrição local da conversa desta aba (retomada honesta após reload/voltar). */
-const TRANSCRIPT_KEY = 'memorial_conversation_v1';
+/**
+ * Transcrição da conversa (retomada honesta após reload/voltar).
+ *
+ * C5/SPEC 007 (t_823c80d7): a conversa passa a viver no DISPOSITIVO —
+ * localStorage (`memorial_device_conversation_v1`) em vez do sessionStorage
+ * da aba. Fechar o navegador não apaga mais a conversa: o histórico é
+ * permanente para o próprio visitante. O nome `TRANSCRIPT_KEY` permanece por
+ * paridade com a retomada que já funcionava; o storage vem injetado (e o
+ * sessionStorage da aba é apagado na migração — nada fica duplicado).
+ */
+const TRANSCRIPT_KEY = 'memorial_device_conversation_v1';
+/** Chave legada da conversa por ABA (C1–C4): apagada uma única vez na migração. */
+const LEGACY_TRANSCRIPT_KEY = 'memorial_conversation_v1';
 const POLL_READABLE_CAP = 20;
 const AUTO_POLL_HUMAN_NOTICE = 'Estamos preparando sua homenagem — leva cerca de 1 minuto. Você pode fechar esta tela que continuamos por aqui.';
 
@@ -192,16 +205,37 @@ function speechRecognitionCtor(scope: unknown): SpeechRecognitionCtor | null {
 }
 
 /**
- * Primeira mensagem da tela (SPEC 007 RF1): a transcrição desta aba, quando
- * existe e é válida (reload no meio do atendimento); senão a greeting PRONTA
- * do servidor, já no primeiro paint — sem rede, sem LLM.
+ * Onde a conversa do dispositivo mora (C5): localStorage, com migração única
+ * do sessionStorage da aba (chave legada). Storage indisponível → `undefined`
+ * e a conversa vive só na tela (nada quebra).
+ */
+function transcriptArea(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
+  try {
+    if (typeof window === 'undefined') return undefined;
+    const area = window.localStorage;
+    try {
+      const legacy = window.sessionStorage.getItem(LEGACY_TRANSCRIPT_KEY);
+      if (legacy) {
+        if (!area.getItem(TRANSCRIPT_KEY)) area.setItem(TRANSCRIPT_KEY, legacy);
+        window.sessionStorage.removeItem(LEGACY_TRANSCRIPT_KEY);
+      }
+    } catch { /* sessionStorage bloqueado: segue só com o localStorage */ }
+    return area;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Primeira mensagem da tela (SPEC 007 RF1): a transcrição do dispositivo,
+ * quando existe e é válida (reload ou retorno no mesmo navegador); senão a
+ * greeting PRONTA do servidor, já no primeiro paint — sem rede, sem LLM.
  */
 const GREETING_ID = 1;
 function mensagemInicial(): Message[] {
   try {
-    const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed) && parsed.length > 0) return [];
+    const saved = readDeviceConversation(transcriptArea());
+    if (saved && saved.length > 0) return [];
   } catch { /* storage indisponível: segue com a greeting */ }
   return [{
     id: GREETING_ID,
@@ -418,25 +452,26 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   /** Outra tela/navegação: para a nota de voz que estiver tocando. */
   const stopReplyAudio = useCallback(() => { setPlayingMessageId(null); }, []);
 
-  // Guarda a conversa desta aba: se a página recarregar no meio do atendimento,
-  // o visitante reencontra o que já conversou (o servidor mantém o progresso).
+  // Guarda a conversa no DISPOSITIVO (C5/SPEC 007): fechar a aba ou o
+  // navegador não apaga mais a conversa — o visitante reencontra o que já
+  // conversou ao voltar pelo mesmo navegador (o servidor mantém o progresso).
   // SPEC 007 RF3: a abertura pronta SOZINHA não é conversa — gravá-la faria o
   // reload seguinte dizer "Retomamos sua conversa" para quem só abriu o chat.
   useEffect(() => {
     if (messages.length === 0) return;
     if (!messages.some((m) => m.sender === 'user')) return;
+    const area = transcriptArea();
+    if (!area) return;
     try {
       const last = messages[messages.length - 1];
-      if (last) window.sessionStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(messages.slice(-40)));
-    } catch { /* aba sem storage: a conversa vive só na tela */ }
+      if (last) saveDeviceConversation(area, messages.slice(-40));
+    } catch { /* storage lotado/bloqueado: a conversa vive só na tela */ }
   }, [messages]);
 
   const restoreTranscript = useCallback(() => {
     try {
-      const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
-      if (!raw) return 0;
-      const parsed: unknown = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return 0;
+      const parsed = readDeviceConversation(transcriptArea());
+      if (!parsed) return 0;
       const restored: Message[] = [];
       for (const item of parsed) {
         if (!item || typeof item !== 'object') continue;
@@ -468,13 +503,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   /**
    * Invalidação da transcrição (SPEC 007 RF3, 29/dez/2026): quando a sessão
-   * do servidor expirou (`invalid_session`), o histórico local desta aba não
-   * corresponde a mais nada — guardá-lo faria o recarregamento seguinte
-   * prometer "Retomamos sua conversa" para uma conversa que não existe mais.
-   * Sem storage, nada a fazer.
+   * do servidor expira (`invalid_session`), o transcript guardado NA ABA não
+   * vale mais.
+   *
+   * C5/SPEC 007 (01/jan/2027): a conversa do VISITANTE agora é permanente no
+   * navegador (localStorage do dispositivo, sem TTL de 7 dias) — o que ele
+   * criou naquele navegador fica. A expiração do servidor não apaga mais a
+   * conversa do dispositivo; só a chave legada do sessionStorage da aba é
+   * limpa (ela pertencia à sessão morta). A hidratação do card continua
+   * vindo do servidor (o progresso de 7 dias é dele).
    */
   const invalidateTranscript = useCallback(() => {
     try { window.sessionStorage.removeItem(TRANSCRIPT_KEY); } catch { /* aba sem storage */ }
+    try { window.sessionStorage.removeItem(LEGACY_TRANSCRIPT_KEY); } catch { /* aba sem storage */ }
   }, []);
 
   /** `invalid_session` em qualquer ponto do código (erro do servidor). */
@@ -489,9 +530,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const reconcilePendingAudio = useCallback(() => {
     let restored: Message[] = [];
     try {
-      const raw = window.sessionStorage.getItem(TRANSCRIPT_KEY);
-      const parsed: unknown = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(parsed)) restored = parsed as Message[];
+      const parsed = readDeviceConversation(transcriptArea());
+      if (parsed) restored = parsed as Message[];
     } catch { return; }
     const pending = restored.filter(
       message => (message?.audio?.status === 'pending' || message?.audio?.status === 'ready')
@@ -526,7 +566,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setAudioBusy(true);
     setAudioError('');
     try {
-      const bytes = await getApi().fetchArtifactBytes(artifactUrl);
+      // C5/SPEC 007: cache do dispositivo primeiro; a baixa autenticada
+      // continua sendo o fallback quando o cache falta.
+      const bytes = await cachedAudioBytes(artifactUrl, url => getApi().fetchArtifactBytes(url));
       // Os bytes mudaram: o player antigo aponta para a URL revogada; descartar
       // antes de trocar evita tocar uma object URL já revogada.
       if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
@@ -549,7 +591,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     let cancelled = false;
     const bootstrap = async () => {
       const api = getApi();
-      let hasConversation = false;
+      // C5/SPEC 007: a conversa do DISPOSITIVO volta ANTES de qualquer rede —
+      // mesmo sem sessão do servidor (token perdido ou TTL de 7 dias vencido),
+      // o que o visitante conversou naquele navegador continua na tela.
+      const restored = restoreTranscript();
+      let hasConversation = restored > 0;
+      if (restored > 0) {
+        // B4: o recarregamento não perde a fala que estava sendo gerada.
+        reconcilePendingAudio();
+      }
       try {
         const catalog = await api.getVoices();
         if (!cancelled) { setVoices(catalog); setVoicesError(''); }
@@ -561,11 +611,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           const state = await api.getState();
           if (cancelled) return;
           const hydrated = hydrateSession(state);
-          // Retomada honesta: devolve a conversa desta aba e diz o que já foi informado.
-          const restored = restoreTranscript();
           hasConversation = restored > 0 || Boolean(hydrated.card);
-          // B4: o recarregamento não perde a fala que estava sendo gerada.
-          if (restored > 0) reconcilePendingAudio();
           if (hydrated.card) {
             setCard(hydrated.card);
             setNotice(restored > 0
@@ -589,14 +635,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
           } catch { /* histórico é complementar; não inventa estado */ }
         } catch (err) {
           // Sessão expirada não é erro fatal: a próxima ação cria outra sessão.
-          // RF3 (SPEC 007): a transcrição local da aba também morre — ela
-          // pertence a uma sessão que não existe mais, e "Retomamos sua
-          // conversa" numa sessão nova seria mentira.
+          // C5/SPEC 007: a transcrição do DISPOSITIVO sobrevive à sessão — o
+          // servidor pode ter perdido a sessão (TTL 7 dias) sem perder o que
+          // o visitante conversou naquele navegador.
           if (!cancelled) {
             if (isInvalidSession(err)) {
-              // Transcrição pertence à sessão morta: some. E a tela volta à
-              // abertura pronta — nada de "Retomamos" para quem recomeça.
-              invalidateTranscript();
+              // C5: a conversa do DISPOSITIVO é permanente — a sessão morta
+              // não a apaga. A tela mostra o que o visitante criou naquele
+              // navegador e a PRÓXIMA mensagem cria uma sessão nova.
               setMessages(mensagemInicial());
             } else {
               setError(describeError(err));
@@ -847,6 +893,25 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
 
   const applyJob = useCallback((next: JobView) => {
     setJob(next);
+    // C5/SPEC 007: a geração entra no histórico PERMANENTE do dispositivo
+    // (referência do áudio + dados do card; sem bytes aqui) — mesmo que a
+    // sessão do servidor expire em 7 dias, o que o visitante criou naquele
+    // navegador continua no histórico. Best-effort: storage cheio/bloqueado
+    // não atrapalha a experiência.
+    if (next.status === 'done' || next.status === 'failed') {
+      try {
+        saveDeviceHistory(window.localStorage, [{
+          job_id: next.jobId,
+          status: next.status === 'failed' ? 'failed' : 'done',
+          artifact_url: next.artifactUrl,
+          name: card?.nome?.trim() || undefined,
+          duration_s: next.durationSeconds,
+          engine_used: next.engineUsed,
+          error: next.error,
+          created_at: new Date().toISOString(),
+        }]);
+      } catch { /* storage bloqueado: o histórico do servidor segue como fonte */ }
+    }
     if (next.status === 'done') {
       setStatus('done');
       // C3/SPEC 007 (RF5): usuário logado → a vinheta concluída entra no
@@ -870,7 +935,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (next.artifactUrl) {
       void loadAudioFromArtifact(next.artifactUrl);
     }
-  }, [loadAudioFromArtifact]);
+  }, [loadAudioFromArtifact, card]);
 
   const confirmAndGenerate = (currentVersion?: number | null) => {
     const baseVersion = currentVersion ?? version;
@@ -1171,7 +1236,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
                   <VoiceNote
                     id={`${message.id}`}
                     state={{ key: message.audio.key, status: message.audio.status, url: message.audio.url, durationS: message.audio.durationS, reason: message.audio.reason }}
-                    fetchBytes={url => getApi().fetchArtifactBytes(url)}
+                    fetchBytes={url => cachedAudioBytes(url, artifactUrl => getApi().fetchArtifactBytes(artifactUrl))}
                     playingId={playingMessageId === message.id ? `${message.id}` : null}
                     onPlayingChange={id => setPlayingMessageId(id ? Number(id) : null)}
                     onDuration={s => updateMessageAudio(message.id, { durationS: s })}

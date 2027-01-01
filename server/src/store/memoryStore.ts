@@ -59,7 +59,7 @@ export class MemorySessionStore implements SessionStore {
   /** Turnos da conversa (só o necessário para a abertura não se repetir). */
   private readonly chatRows = new Map<string, Array<{ role: 'user' | 'assistant'; content: string }>>();
 
-  createSession(now?: string): CreateSessionResult {
+  createSession(now?: string, deviceId?: string): CreateSessionResult {
     const timestamp = nowIso(now);
     const sessionToken = newSessionToken();
     const session: MemorialSession = {
@@ -67,6 +67,7 @@ export class MemorySessionStore implements SessionStore {
       data_version: 0,
       status: 'collecting',
       session_token_hash: hashToken(sessionToken),
+      ...(deviceId ? { device_id: deviceId } : {}),
       created_at: timestamp,
       updated_at: timestamp,
     };
@@ -90,6 +91,14 @@ export class MemorySessionStore implements SessionStore {
       if (safeEqual(session.session_token_hash, tokenHash)) return cloneSession(session);
     }
     return undefined;
+  }
+
+  listSessionsByDevice(deviceId: string): MemorialSession[] {
+    if (!deviceId) return [];
+    return [...this.sessions.values()]
+      .filter((session) => session.device_id === deviceId)
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+      .map(cloneSession);
   }
 
   updateCardData(

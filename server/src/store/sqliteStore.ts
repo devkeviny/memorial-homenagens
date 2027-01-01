@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS memorial_sessions (
   consumed_job_id TEXT,
   confirmation_receipt_id TEXT,
   consumed_receipt_id TEXT,
+  device_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -141,6 +142,7 @@ interface SessionRow {
   consumed_job_id: string | null;
   confirmation_receipt_id: string | null;
   consumed_receipt_id: string | null;
+  device_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -187,6 +189,7 @@ function rowToSession(row: SessionRow): MemorialSession {
     consumed_job_id: row.consumed_job_id ?? undefined,
     confirmation_receipt_id: row.confirmation_receipt_id ?? undefined,
     consumed_receipt_id: row.consumed_receipt_id ?? undefined,
+    device_id: row.device_id ?? undefined,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -228,6 +231,7 @@ function cloneJob(job: MemorialJob): MemorialJob {
 const MIGRATIONS: Array<[string, string]> = [
   ['memorial_sessions', 'confirmation_receipt_id TEXT'],
   ['memorial_sessions', 'consumed_receipt_id TEXT'],
+  ['memorial_sessions', 'device_id TEXT'],
   ['memorial_jobs', 'data_json TEXT'],
   ['memorial_jobs', 'overrides_json TEXT'],
   ['memorial_jobs', 'adjustment_of TEXT'],
@@ -315,7 +319,7 @@ export class SqliteSessionStore implements SessionStore {
     }
   }
 
-  createSession(now?: string): CreateSessionResult {
+  createSession(now?: string, deviceId?: string): CreateSessionResult {
     const timestamp = nowIso(now);
     const sessionId = newSessionId();
     const token = newSessionToken();
@@ -324,17 +328,18 @@ export class SqliteSessionStore implements SessionStore {
       data_version: 0,
       status: 'collecting',
       session_token_hash: hashToken(token),
+      ...(deviceId ? { device_id: deviceId } : {}),
       created_at: timestamp,
       updated_at: timestamp,
     };
     this.db
       .prepare(
         `INSERT INTO memorial_sessions (
-          session_id, data_version, status, data_json, session_token_hash,
+          session_id, data_version, status, data_json, session_token_hash, device_id,
           created_at, updated_at
-        ) VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`,
       )
-      .run(sessionId, 0, 'collecting', session.session_token_hash, timestamp, timestamp);
+      .run(sessionId, 0, 'collecting', session.session_token_hash, deviceId ?? null, timestamp, timestamp);
     return { session: { ...session }, session_token: token };
   }
 
@@ -358,6 +363,14 @@ export class SqliteSessionStore implements SessionStore {
       .prepare('SELECT * FROM memorial_sessions WHERE session_token_hash = ?')
       .get(tokenHash) as SessionRow | undefined;
     return row ? rowToSession(row) : undefined;
+  }
+
+  listSessionsByDevice(deviceId: string): MemorialSession[] {
+    if (!deviceId) return [];
+    const rows = this.db
+      .prepare('SELECT * FROM memorial_sessions WHERE device_id = ? ORDER BY created_at DESC')
+      .all(deviceId) as unknown as SessionRow[];
+    return rows.map(rowToSession);
   }
 
   listChat(sessionId: string, token: string): Array<{role: 'user' | 'assistant'; content: string}> {
