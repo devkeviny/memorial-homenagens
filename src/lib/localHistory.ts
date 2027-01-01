@@ -113,8 +113,13 @@ export function saveDeviceHistory(storage: StorageLike, rows: DeviceHistoryRow[]
   if (!storageAvailable(storage)) return;
   try {
     if (!Array.isArray(rows)) return;
+    const previous = readDeviceHistory(storage);
+    // Nada a guardar e nada guardado: não cria a chave (um dispositivo novo
+    // não ganha um histórico vazio — e a ausência dela é o sinal honesto de
+    // "este navegador ainda não gerou nada").
+    if (rows.length === 0 && previous.length === 0) return;
     const byId = new Map<string, DeviceHistoryRow>();
-    for (const row of readDeviceHistory(storage)) byId.set(row.job_id, row);
+    for (const row of previous) byId.set(row.job_id, row);
     for (const row of rows) {
       if (!row || typeof row.job_id !== 'string') continue;
       byId.set(row.job_id, row);

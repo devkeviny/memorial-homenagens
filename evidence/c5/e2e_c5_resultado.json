@@ -1,0 +1,144 @@
+{
+  "quando": "2027-01-01T16:02:26.431Z",
+  "base": "http://127.0.0.1:3013",
+  "resultados": [
+    {
+      "name": "A1: 1º acesso conversa direto, SEM login na tela",
+      "ok": true,
+      "detail": {
+        "aberturaMs": 1065,
+        "deviceId": "195737b4-96e0…",
+        "semLoginNaTela": true
+      }
+    },
+    {
+      "name": "A2: API responde ao cliente (CORS/allow-headers do device-id ok)",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "B: conversa coleta os dados e o card de confirmação aparece",
+      "ok": true,
+      "detail": {
+        "amostra": "z: Feminina\nCriar minha vinheta\nCorrigir dados\nVOZ DA HOMENAGEM\n\nA narração será feita com a nossa locução padrão, na voz feminina — exatamente a que você pediu no resumo.\n\nFOTO E ARTES DA HOMENAGEM\nAnexar foto\nGerar arte para o Feed\nGerar arte para os Stories"
+      }
+    },
+    {
+      "name": "C: vinheta gerada (job done) e referências salvas no dispositivo",
+      "ok": true,
+      "detail": {
+        "geracaoMs": 5057,
+        "vozModoDefault": true,
+        "linha": {
+          "job_id": "mem_job_13600c312981470f8d27e969acd4de70",
+          "status": "done",
+          "artifact_url": "/api/memorial/artifacts/artifact_e1cd79981ab2daa95c47d930852174ed"
+        }
+      }
+    },
+    {
+      "name": "D: bytes do áudio guardados na Cache API do navegador",
+      "ok": true,
+      "detail": {
+        "entries": 1,
+        "bytes": 4460,
+        "url": "http://127.0.0.1:3013/api/memorial/artifacts/artifact_e1cd79981ab2daa95c47d930852174ed"
+      }
+    },
+    {
+      "name": "D2: código da arte salvo no dispositivo (imagem NÃO é guardada)",
+      "ok": true,
+      "detail": {
+        "templateId": "gold-classic-feed",
+        "ratio": "3:4",
+        "semBytesDeImagem": true
+      }
+    },
+    {
+      "name": "E1: ao voltar, a conversa do dispositivo aparece (servidor bloqueado)",
+      "ok": true,
+      "detail": {
+        "deviceIgual": true,
+        "amostra": "Memorial\nAtendimento Solene\n\nPor mensagem\n\nOlá. Meus sentimentos pela sua perda. Eu preparo com você a vinheta narrada da homenagem: recolho os dados da cerimônia, você confere tudo antes de gerar e e"
+      }
+    },
+    {
+      "name": "E2: histórico volta do dispositivo (conversa + linha de geração), servidor fora",
+      "ok": true,
+      "detail": {
+        "amostra": "Memorial\nVoltar ao início\nMeu Histórico de Homenagens\n1 geração\nNeste navegador\n\nSuas homenagens ficam guardadas neste navegador. O áudio também — dá para ouvir de novo mesmo depois de fechar a aba.\n\nAtualizar\nHOMENAGEM EM ÁUDIO\nGeração original\nSalva neste na"
+      }
+    },
+    {
+      "name": "E3: replay do áudio pelo cache local, com o servidor fora (p50 < 100 ms)",
+      "ok": true,
+      "detail": {
+        "replay": {
+          "ok": true,
+          "ms": 92,
+          "erroNaTela": false
+        },
+        "cache": {
+          "ok": true,
+          "p50": 1,
+          "amostras": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "bytes": 4460
+        }
+      }
+    },
+    {
+      "name": "E4: código da arte continua no dispositivo para re-render",
+      "ok": true,
+      "detail": {
+        "templateId": "gold-classic-feed",
+        "ratio": "3:4"
+      }
+    },
+    {
+      "name": "F: dispositivo trocado = histórico novo (sem vazamento)",
+      "ok": true,
+      "detail": {
+        "deviceB": "3ee59503-4362…",
+        "conversa": 0,
+        "historico": null,
+        "arte": null
+      }
+    },
+    {
+      "name": "G: nenhuma credencial de serviço no cliente (localStorage + bundle publicado)",
+      "ok": true,
+      "detail": {
+        "chavesLocais": [
+          "memorial_device_v1",
+          "memorial_device_conversation_v1",
+          "memorial_device_history_v1",
+          "memorial_api_session",
+          "memorial_device_arte_v1"
+        ],
+        "bundlesChecados": 1,
+        "comSegredo": []
+      }
+    },
+    {
+      "name": "Zero erro de console na navegação principal",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 13,
+    "total": 13
+  },
+  "replay_cache_p50_ms": 1,
+  "geracao_ms": 5057
+}
