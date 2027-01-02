@@ -9,13 +9,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Layers,
-  Loader2,
-  ZoomIn,
-  ZoomOut
+  Loader2
 } from 'lucide-react';
 import { ScreenId } from '../types';
 import BlurText from '../components/BlurText/BlurText';
-import { ImageTouchModal } from '../components/ImageTouchModal';
+import { ImageTouchModal, type FramingModal } from '../components/ImageTouchModal';
 import { MemorialApi } from '../lib/memorialApi';
 import { artesPrefill, artesPrefillDaSessao, arteCodigoPrefill, asciiFilename } from '../lib/ux';
 import { readDeviceArte, saveDeviceArte } from '../lib/localHistory';
@@ -31,6 +29,7 @@ import {
   FRAMING_PADRAO,
   type VinhetaDiagnostico
 } from '../lib/vinhetaRender';
+import { clampZoom } from '../lib/cropMath';
 
 interface TemplatesArtesScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -58,7 +57,10 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [rawPhotoToCrop, setRawPhotoToCrop] = useState<string | null>(null);
   // SPEC 008: ajuste da foto DENTRO da caixa (zoom/posição) — vira código,
-  // nunca os pixels da imagem.
+  // nunca os pixels da imagem. Decisão da Sage (comentários 355 + 358): existe
+  // UM SÓ enquadramento, e ele vive no MODAL (arrastar + Aproximar/Afastar).
+  // `fotoZoom/fotoPosX/fotoPosY` continuam sendo a persistência (código da
+  // arte), atualizados quando o modal confirma.
   const [fotoZoom, setFotoZoom] = useState(FRAMING_PADRAO.zoom);
   const [fotoPosX, setFotoPosX] = useState(FRAMING_PADRAO.posX);
   const [fotoPosY, setFotoPosY] = useState(FRAMING_PADRAO.posY);
@@ -272,22 +274,39 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
     }
   };
 
+  // Enquadramento ÚNICO (decisão da Sage, comentários 355 + 358): o modal
+  // recebe o framing atual da tela (`fotoZoom`/posição) e abre JÁ nele — o
+  // zoom do modal É o da arte final. Nada de multiplicar modal × tela, e nada
+  // de zoom/arrasto fora do modal (a prévia da tela não é arrastável).
+  const framingAtual: FramingModal = { zoom: fotoZoom, posX: fotoPosX, posY: fotoPosY };
+  // Confirmação do modal: o crop vira a foto da prévia E o enquadramento
+  // escolhido vira o código da arte (fotoZoom/foto_pos_x/foto_pos_y).
+  const handleEnquadramentoConfirmado = (cropped: string, framing?: FramingModal) => {
+    setPhotoUrl(cropped);
+    if (framing) {
+      setFotoZoom(clampZoom(framing.zoom));
+      setFotoPosX(framing.posX);
+      setFotoPosY(framing.posY);
+    }
+    setRawPhotoToCrop(null);
+  };
+
   const templatePlaceholder = vinhetaAssetUrl(template.id, 'placeholder');
 
   return (
     <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn font-sans">
       {/* Touch Modal for Image Cropping — a moldura usa a caixa REAL do
           template (proporção, forma e raio), então o visitante enquadra
-          exatamente o espaço onde a foto vai (sem recorte duplo). */}
+          exatamente o espaço onde a foto vai (sem recorte duplo). O modal
+          abre JÁ no enquadramento atual (zoom único — sem compor) e, ao
+          confirmar, devolve o crop E o enquadramento que vira o código. */}
       <ImageTouchModal
         isOpen={Boolean(rawPhotoToCrop)}
         imageSrc={rawPhotoToCrop || ''}
         aspectRatio={template.foto.largura / template.foto.altura}
         frameShape={template.foto}
-        onConfirm={(cropped) => {
-          setPhotoUrl(cropped);
-          setRawPhotoToCrop(null);
-        }}
+        initialFraming={framingAtual}
+        onConfirm={handleEnquadramentoConfirmado}
         onClose={() => setRawPhotoToCrop(null)}
       />
 
@@ -525,7 +544,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-secondary hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer font-sans"
                         >
                           <Move className="w-3.5 h-3.5 text-accent-wine" />
-                          <span>Arrastar e enquadrar</span>
+                          <span>Enquadrar a foto</span>
                         </button>
                       )}
                     </div>
@@ -536,38 +555,15 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                 </div>
 
                 {/* Enquadramento leigo (nota do Kevinny 02/01/2027): nada de
-                    "Mover horizontal/vertical". A pessoa arrasta a foto dentro
-                    da moldura e aproxima/afasta — sem número de eixo na tela.
+                    "Mover horizontal/vertical" — e decisão da Sage (comentários
+                    355 + 358): o enquadramento vive SÓ no modal ("Enquadrar a
+                    foto"). A prévia da tela não é arrastável e não tem zoom
+                    aqui: o botão acima abre o modal já no enquadramento atual.
                     O código da arte segue guardando foto_pos_x/foto_pos_y. */}
                 {photoUrl && (
-                  <div className="mt-4 space-y-2 p-3 rounded-xl bg-surface-elevated border border-hairline">
-                    <p className="text-xs font-semibold text-secondary font-sans">
-                      Enquadramento da foto
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setFotoZoom((z) => Math.max(1, Math.round((z - 0.1) * 100) / 100))}
-                        aria-label="Afastar a foto"
-                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
-                      >
-                        <ZoomOut className="w-4 h-4 text-accent-wine" />
-                        <span>Afastar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFotoZoom((z) => Math.min(3, Math.round((z + 0.1) * 100) / 100))}
-                        aria-label="Aproximar a foto"
-                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
-                      >
-                        <ZoomIn className="w-4 h-4 text-accent-wine" />
-                        <span>Aproximar</span>
-                      </button>
-                    </div>
-                    <p className="text-[13px] text-muted font-sans">
-                      Arraste a foto para enquadrar dentro da moldura.
-                    </p>
-                  </div>
+                  <p className="mt-4 p-3 rounded-xl bg-surface-elevated border border-hairline text-[13px] text-secondary font-sans">
+                    Para ajustar o enquadramento (arrastar, aproximar ou afastar), toque em “Enquadrar a foto”.
+                  </p>
                 )}
               </div>
 

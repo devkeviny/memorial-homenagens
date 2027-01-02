@@ -327,6 +327,103 @@ try {
       Boolean(salvo?.templateId === modeloId) && typeof salvo?.fotoZoom === 'number' && !dispositivo.dataImage,
       { templateId: salvo?.templateId, fotoZoom: salvo?.fotoZoom, dataImage: dispositivo.dataImage });
 
+    // ---- F2: enquadramento único na REABERTURA (decisão Sage, c355+c358) ---
+    // Com fotoZoom=1.3 na tela (confirmado pelo modal), reabrir o modal mostra
+    // o slider JÁ em 1.3 — e nada de multiplicar modal × tela: probe 1.6 no
+    // modal não pode virar 2.08 na arte (o zoom do modal É o da arte final).
+    {
+      // Passo 1: confirma o modal em 1.3 — a tela passa a ter fotoZoom=1.3.
+      await page.getByRole('button', { name: 'Enquadrar a foto' }).click();
+      await page.waitForSelector('[data-moldura-foto]', { timeout: 30000 });
+      await page.waitForFunction(() => {
+        const img = document.querySelector('[data-preview-foto]');
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      }, null, { timeout: 30000 });
+      await page.evaluate(() => {
+        const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(slider, '1.3');
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        slider.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: /Confirmar Enquadramento/i }).click();
+      await page.waitForSelector('[data-moldura-foto]', { state: 'detached', timeout: 30000 });
+
+      // Passo 2: reabre o modal — ele tem que abrir JÁ no enquadramento da tela.
+      await page.waitForSelector('img[alt="Foto Selecionada"]', { timeout: 30000 });
+      await page.getByRole('button', { name: 'Enquadrar a foto' }).click();
+      await page.waitForSelector('[data-moldura-foto]', { timeout: 30000 });
+      await page.waitForFunction(() => {
+        const img = document.querySelector('[data-preview-foto]');
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      }, null, { timeout: 30000 });
+
+      // O slider do modal já nasce em 1.3 (sem compor com a tela).
+      const sliderNovo = await page.evaluate(() => {
+        const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+        const img = document.querySelector('[data-preview-foto]');
+        const m = document.querySelector('[data-moldura-foto]').getBoundingClientRect();
+        const r = img.getBoundingClientRect();
+        return { value: slider ? Number(slider.value) : null, w: r.width, h: r.height, boxW: m.width, boxH: m.height };
+      });
+      const razaoAbertura = sliderNovo.w * sliderNovo.h / (sliderNovo.boxW * sliderNovo.boxH);
+      check(`F2a ${modeloId}: modal REABERTO já abre no enquadramento atual (slider=1.3, preview cobre > 1× a caixa)`,
+        sliderNovo.value !== null && Math.abs(sliderNovo.value - 1.3) < 0.01 && razaoAbertura > 1.28, sliderNovo);
+
+      // Probe: aproximar até 1.6 no modal. O zoom da ARTE tem que ser 1.6
+      // (zoom único) — e NUNCA 2.08 (1.6 × 1.3 do código antigo).
+      await page.evaluate(() => {
+        const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(slider, '1.6');
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        slider.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.waitForTimeout(250);
+      const probeArte = await page.evaluate(() => {
+        const img = document.querySelector('[data-preview-foto]');
+        const m = document.querySelector('[data-moldura-foto]').getBoundingClientRect();
+        const r = img.getBoundingClientRect();
+        return { area: (r.width * r.height) / (m.width * m.height) };
+      });
+      await page.screenshot({ path: join(outDir, captura + '-3-modal-reaberto.png') });
+      // O zoom no modal (1.6) NÃO compõe com o da tela (1.3): área ≈ 1.6², não 2.08².
+      check(`F2b ${modeloId}: zoom do modal É o da arte final (probe 1.6 NÃO vira 2.08)`,
+        Math.abs(probeArte.area - 1.6 * 1.6) < 0.06 && probeArte.area < 2.08 * 2.08 - 0.5, probeArte);
+
+      // Confirma: a prévia da arte passa a usar o zoom do modal (1.6).
+      await page.getByRole('button', { name: /Confirmar Enquadramento/i }).click();
+      await page.waitForSelector('[data-moldura-foto]', { state: 'detached', timeout: 30000 });
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-previa-diagnostico]');
+        if (!el) return false;
+        try {
+          const d = JSON.parse(el.getAttribute('data-previa-diagnostico') || 'null');
+          return d && d.usouPlaceholder === false && Math.abs(d.framing.zoom - 1.6) < 0.01;
+        } catch { return false; }
+      }, null, { timeout: 30000 });
+      const framingFinal = await page.evaluate(() => {
+        const d = JSON.parse(document.querySelector('[data-previa-diagnostico]').getAttribute('data-previa-diagnostico'));
+        return d.framing;
+      });
+      check(`F2c ${modeloId}: após Confirmar, a arte usa o zoom do modal (1.6 — zoom único, sem compor)`,
+        Math.abs(framingFinal.zoom - 1.6) < 0.01 && framingFinal.zoom < 2.08, framingFinal);
+
+      // Reabre pelo botão "Enquadrar a foto": o modal tem que abrir em 1.6.
+      await page.waitForSelector('img[alt="Foto Selecionada"]', { timeout: 30000 });
+      await page.getByRole('button', { name: 'Enquadrar a foto' }).click();
+      await page.waitForSelector('[data-moldura-foto]', { timeout: 30000 });
+      const sliderReaberto = await page.evaluate(() => {
+        const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+        return slider ? Number(slider.value) : null;
+      });
+      check(`F2d ${modeloId}: botão "Enquadrar a foto" reabre o modal no enquadramento vigente (1.6)`,
+        sliderReaberto !== null && Math.abs(sliderReaberto - 1.6) < 0.01, { sliderReaberto });
+      await page.getByRole('button', { name: 'Cancelar' }).click();
+      await page.waitForSelector('[data-moldura-foto]', { state: 'detached', timeout: 30000 });
+    }
+
     // ---- F: nenhum eixo X/Y visível ---------------------------------------
     const eixos = await page.evaluate(() => {
       const txt = document.body.innerText;

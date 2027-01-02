@@ -14,11 +14,26 @@ import {
   type FotoCaixaShape,
 } from '../lib/cropMath';
 
+/** Enquadramento (zoom + posição) compartilhado entre a tela e o modal.
+ *  Decisão da Sage (comentários 355 + 358): EXISTE UM SÓ enquadramento — o do
+ *  modal. `initialFraming` recebe o framing atual da tela (`fotoZoom`/pos) e o
+ *  modal abre JÁ nele; `onConfirm` devolve o crop E o enquadramento escolhido
+ *  (que passa a ser o da arte final, sem multiplicar modal × tela). */
+export interface FramingModal {
+  /** Zoom do modal = zoom da arte final (1 = cobre a caixa; até ZOOM_MAX). */
+  zoom: number;
+  /** 0–100 (mesma escala do `object-position` do CSS), horizontal/vertical. */
+  posX: number;
+  posY: number;
+}
+
 interface ImageTouchModalProps {
   isOpen: boolean;
   onClose: () => void;
   imageSrc: string;
-  onConfirm: (croppedDataUrl: string) => void;
+  onConfirm: (croppedDataUrl: string, framing?: FramingModal) => void;
+  /** Enquadramento atual da tela: o modal ABRE nele (zoom único, sem compor). */
+  initialFraming?: FramingModal;
   /** Proporção da caixa (largura/altura) — ex.: 662/944 da caixa do template. */
   aspectRatio?: number;
   /** Caixa real do template (forma/raio/tamanho) para a moldura tracejada. */
@@ -31,6 +46,7 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
   onClose,
   imageSrc,
   onConfirm,
+  initialFraming,
   aspectRatio = 1,
   frameShape = null,
   title = 'Ajustar Enquadramento'
@@ -68,14 +84,24 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     return clampOffset(x, y, d.width, d.height, box.width, box.height);
   }, [natural.w, natural.h, box.width, box.height]);
 
-  // Reset when image changes
+  // Reset when image changes — abre JÁ no enquadramento atual da tela
+  // (`initialFraming`): zoom/posição do modal = enquadramento da arte final.
+  // Sem `initialFraming` (chat/primeira foto), começa no padrão (zoom 1).
+  const abertura = useMemo(() => {
+    const zoom = clampZoom(initialFraming?.zoom ?? ZOOM_MIN);
+    return {
+      zoom,
+      posX: Number.isFinite(initialFraming?.posX) ? initialFraming!.posX : 50,
+      posY: Number.isFinite(initialFraming?.posY) ? initialFraming!.posY : 50,
+    };
+  }, [initialFraming?.zoom, initialFraming?.posX, initialFraming?.posY]);
   useEffect(() => {
     if (isOpen) {
-      setScale(ZOOM_MIN);
+      setScale(abertura.zoom);
       setPosition({ x: 0, y: 0 });
       setNatural({ w: 0, h: 0 });
     }
-  }, [isOpen, imageSrc]);
+  }, [isOpen, imageSrc, abertura.zoom]);
 
   // Foto carregou: guarda o tamanho natural (e garante a foto no centro).
   useEffect(() => {
@@ -260,7 +286,13 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     ctx.restore();
 
     const cropped = canvas.toDataURL('image/jpeg', 0.92);
-    onConfirm(cropped);
+    // O enquadramento escolhido aqui É o da arte final (zoom único): devolve
+    // junto do crop para a tela persistir o enquadramento no código da arte.
+    onConfirm(cropped, {
+      zoom: clampZoom(scale),
+      posX: 50,
+      posY: 50,
+    });
     onClose();
   };
 

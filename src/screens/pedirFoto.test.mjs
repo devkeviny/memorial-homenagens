@@ -44,7 +44,17 @@ test('ChatScreen: foto da zona viaja como hoje (attachedPhoto → fotoUrl no pay
   assert.equal(/foto_pos_x|fotoPosX|pos_x/.test(chat), false, 'zero X/Y no chat');
   assert.equal(/type="range"/.test(chat), false, 'sem slider de posição no chat');
   assert.match(modal, /type="range"/, 'o modal tem o zoom');
-  assert.equal(/pos_x|pos_y|PosX|PosY/.test(modal), false, 'o modal não pede X/Y ao visitante');
+  // Enquadramento único (Sage, comentários 355 + 358): o modal transporta o
+  // `posX/posY` INTERNO (persistência foto_pos_x/y do código da arte), mas a
+  // UI continua leiga: zero rótulo X/Y para o visitante.
+  const modalLabels = [...modal.matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    modalLabels.filter((l) => /x|y|mover|posi/i.test(l) && !/aproximar/i.test(l)),
+    [],
+    'o modal não pede X/Y ao visitante (só Aproximar/Afastar e arrastar)',
+  );
+  assert.equal(/Mover horizontal|Mover vertical/i.test(modal), false, 'sem eixo X/Y no modal');
+  assert.equal(/pos_x|pos_y/.test(modal), false, 'o modal não expõe pos_x/pos_y — só campos internos');
 });
 
 test('ChatScreen: novo turno não carrega o pedido de foto do turno anterior', () => {
