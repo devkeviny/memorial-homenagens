@@ -119,6 +119,12 @@ export interface SessionState {
   data_version: number;
   status: string;
   data?: MemorialCard;
+  /**
+   * Progresso da conversa (SPEC 008 p2, 02/01/2027): o que o agente já coletou
+   * no atendimento, mesmo sem card completo. A página de personalização usa
+   * para preencher nome, datas, frase e cerimônia.
+   */
+  progress?: Record<string, unknown>;
   data_hash?: string;
   confirmed_at?: string;
   confirmation_expires_at?: string;

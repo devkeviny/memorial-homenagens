@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   DATE_FIELD_ERROR,
   artesPrefill,
+  artesPrefillDaSessao,
+  arteCodigoPrefill,
   VOZ_FEMININA,
   VOZ_MASCULINA,
   asciiFilename,
@@ -102,4 +104,77 @@ test('409 de versão é reconhecido pelo código do erro', () => {
   assert.equal(isVersionConflict({ code: 'invalid_data' }), false);
   assert.equal(isVersionConflict(null), false);
   assert.equal(isVersionConflict(new Error('x')), false);
+});
+
+test('prefill da sessão (SPEC 008 p2): dados do AGENTE (progresso) voltam mesmo sem card', () => {
+  // O agente coletou no chat, sem card completo (sem voz): o progresso da
+  // conversa alimenta a página "Personalizar Homenagem" — nome, datas, frase
+  // e cerimônia no mesmo lugar.
+  const prefill = artesPrefillDaSessao({
+    data: undefined,
+    progress: {
+      nome: 'Maria Aparecida Souza', nascimento: '03/04/1948', falecimento: '10/12/2026',
+      velorio: 'Capela Central, 12/12 9h', sepultamento: 'Cemitério Municipal, 12/12 15h',
+      mensagem: 'Saudades eternas.',
+    },
+  });
+  assert.equal(prefill.nome, 'Maria Aparecida Souza');
+  assert.equal(prefill.datas, '* 03/04/1948  † 10/12/2026');
+  assert.equal(prefill.mensagem, 'Saudades eternas.');
+  assert.equal(prefill.cerimonia, 'Capela Central, 12/12 9h — Cemitério Municipal, 12/12 15h');
+});
+
+test('prefill da sessão: card completo vence o progresso; sessão vazia não inventa nada', () => {
+  const comCard = artesPrefillDaSessao({
+    data: { nome: 'Ana', nascimento: '01/01/1950', falecimento: '02/02/2020', mensagem: 'Do card', velorio: 'Capela 1', sepultamento: 'Cemitério 2' },
+    progress: { nome: 'Outro' },
+  });
+  assert.equal(comCard.nome, 'Ana');
+  assert.equal(comCard.mensagem, 'Do card');
+  assert.match(comCard.cerimonia, /Capela 1 — Cemitério 2/);
+  assert.equal(artesPrefillDaSessao(null), null);
+  assert.equal(artesPrefillDaSessao(undefined), null);
+  assert.equal(artesPrefillDaSessao({}), null);
+  assert.equal(artesPrefillDaSessao({ data: {}, progress: {} }), null);
+  assert.equal(artesPrefillDaSessao({ progress: { nome: '   ' } }), null, 'só espaço não preenche');
+});
+
+test('código da arte salvo pelo agente volta com TODOS os campos (nome, datas, frase, cerimônia, modelo, enquadramento)', () => {
+  const codigo = arteCodigoPrefill({
+    template_id: 'estilo4-nota-de-pesar-preto',
+    nome: 'Maria Aparecida Souza',
+    datas: '* 03/04/1948 — † 10/12/2026',
+    frase: 'Saudades eternas.',
+    cerimonia: 'Capela Central — Cemitério Municipal',
+    foto_zoom: 1.4,
+    foto_pos_x: 60,
+    foto_pos_y: 40,
+    sessao_id: 'sess_abc',
+    device_id: '11111111-1111-4111-8111-111111111111',
+    gerada_em: '2027-01-02T10:00:00.000Z',
+  });
+  assert.equal(codigo.templateId, 'estilo4-nota-de-pesar-preto');
+  assert.equal(codigo.nome, 'Maria Aparecida Souza');
+  assert.equal(codigo.datas, '* 03/04/1948 — † 10/12/2026');
+  assert.equal(codigo.mensagem, 'Saudades eternas.', 'frase vira a mensagem da página');
+  assert.equal(codigo.cerimonia, 'Capela Central — Cemitério Municipal');
+  assert.equal(codigo.fotoZoom, 1.4);
+  assert.equal(codigo.fotoPosX, 60);
+  assert.equal(codigo.fotoPosY, 40);
+  assert.equal(/data:image/i.test(JSON.stringify(codigo)), false, 'nunca pixels no código');
+});
+
+test('código da arte: tolerante a campo ausente/tipo errado e vazio devolve null', () => {
+  const parcial = arteCodigoPrefill({ template_id: 'estilo1-classico-dourado', nome: 'Ana', foto_zoom: 'x', foto_pos_x: NaN });
+  assert.equal(parcial.nome, 'Ana');
+  assert.equal(parcial.templateId, 'estilo1-classico-dourado');
+  assert.equal(parcial.datas, '');
+  assert.equal(parcial.mensagem, '');
+  assert.equal(parcial.cerimonia, '');
+  assert.equal(parcial.fotoZoom, undefined, 'zoom inválido fica de fora');
+  assert.equal(parcial.fotoPosX, undefined, 'NaN fica de fora');
+  assert.equal(arteCodigoPrefill(null), null);
+  assert.equal(arteCodigoPrefill('texto'), null);
+  assert.equal(arteCodigoPrefill({}), null);
+  assert.equal(arteCodigoPrefill({ nome: '  ', frase: '' }), null);
 });

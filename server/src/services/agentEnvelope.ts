@@ -2,7 +2,7 @@
  * Leitura tolerante da resposta do agente `memorial-atendimento`.
  *
  * Contrato (specs/005-memorial-ptbr/atendimento.md §3): o agente responde com
- * UM objeto JSON `{ "reply": "...", "state": {…}, "choices": […], "example": "…", "correct": […] }`.
+ * UM objeto JSON `{ "reply": "...", "state": {…}, "choices": […], "example": "…", "correct": […], "pedir_foto": true }`.
  *
  * Na prática (25/dez/2026, rodada 21:14Z) o modelo às vezes devolve:
  * - **raciocínio vazado**: texto antes e/ou depois do objeto;
@@ -19,10 +19,13 @@
  * da mesma constante. Com duas listas, `correct` entrou só numa delas e todo
  * envelope com correção virava `campo_invalido` em produção (B1 do PR #20).
  *
- * `choices`, `example` e `correct` são opcionais e tolerantes: a chave é
- * aceita aqui, o valor é validado (e ignorado se malformado) por quem usa.
+ * `choices`, `example`, `correct` e `pedir_foto` são opcionais e tolerantes: a
+ * chave é aceita aqui, o valor é validado (e ignorado se malformado) por quem usa.
+ * `pedir_foto` (SPEC 008 p2, 02/01/2027) é o agente SUGERINDO a foto
+ * ("se você quiser, pode me enviar uma foto dele(a)") — o chat abre a zona de
+ * upload no fluxo; envelope antigo sem a chave segue igual.
  */
-export const ENVELOPE_KEYS: readonly string[] = ['reply', 'state', 'choices', 'example', 'correct'];
+export const ENVELOPE_KEYS: readonly string[] = ['reply', 'state', 'choices', 'example', 'correct', 'pedir_foto'];
 
 /** Chaves permitidas dentro de `state` (contrato do card; `musica` é ignorada depois). */
 export const STATE_KEYS: readonly string[] = [

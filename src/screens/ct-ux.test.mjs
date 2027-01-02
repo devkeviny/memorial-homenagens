@@ -332,7 +332,9 @@ test('P1-7 Postagens herdam os dados do atendimento (editáveis, sem redigitar)'
   const templates = await read('screens/TemplatesArtesScreen.tsx');
   assert.ok(templates.includes("import { MemorialApi } from '../lib/memorialApi'"));
   assert.ok(templates.includes('api.hasSession()'));
-  assert.ok(templates.includes('artesPrefill(card)'));
+  // SPEC 008 p2 (02/01/2027): o prefill vem do card OU do progresso do agente
+  // (`artesPrefillDaSessao` — dentro dela o `artesPrefill` de sempre).
+  assert.ok(templates.includes('artesPrefillDaSessao(state)'));
   assert.ok(templates.includes('setPrefilled(true)'));
   assert.ok(templates.includes('Preenchemos com os dados que você já contou no atendimento'));
   // Nada de nome/data falsos pré-preenchidos na arte.

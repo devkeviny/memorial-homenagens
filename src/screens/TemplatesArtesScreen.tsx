@@ -15,8 +15,7 @@ import { ScreenId } from '../types';
 import BlurText from '../components/BlurText/BlurText';
 import { ImageTouchModal } from '../components/ImageTouchModal';
 import { MemorialApi } from '../lib/memorialApi';
-import { hydrateSession } from '../lib/chatState';
-import { artesPrefill, asciiFilename } from '../lib/ux';
+import { artesPrefill, artesPrefillDaSessao, arteCodigoPrefill, asciiFilename } from '../lib/ux';
 import { readDeviceArte, saveDeviceArte } from '../lib/localHistory';
 import {
   VINHETA_TEMPLATES,
@@ -72,6 +71,9 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Preenche os campos com os dados que o visitante já contou no atendimento (P1-7).
+  // SPEC 008 p2 (02/01/2027): TODOS os campos preenchidos — pelo site (card)
+  // ou pelo agente (progresso da conversa, arte salvo) — voltam preenchidos
+  // num lugar só; a pessoa ajusta e gera sem redigir nada.
   useEffect(() => {
     let cancelled = false;
     const api = new MemorialApi();
@@ -96,34 +98,37 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
       try {
         const state = await api.getState();
         if (cancelled) return;
-        const card = hydrateSession(state).card;
-        if (!card) return;
-        const prefill = artesPrefill(card);
-        setNome(previous => previous || prefill.nome);
-        setDatas(previous => previous || prefill.datas);
-        setMensagem(previous => previous || prefill.mensagem);
-        setCerimonia(previous => previous || prefill.cerimonia);
-        setPrefilled(true);
+        // Card do site OU progresso coletado pelo agente — o que houver.
+        const prefill = artesPrefillDaSessao(state);
+        if (prefill) {
+          setNome(previous => previous || prefill.nome);
+          setDatas(previous => previous || prefill.datas);
+          setMensagem(previous => previous || prefill.mensagem);
+          setCerimonia(previous => previous || prefill.cerimonia);
+          setPrefilled(true);
+        }
       } catch { /* sem atendimento aberto: o visitante digita os dados */ }
       // SPEC 008: o servidor também guarda o CÓDIGO da arte (mesmo registro
-      // da conversa). Se o dispositivo não tinha código, restaura daqui.
+      // da conversa). Se o dispositivo não tinha código, restaura daqui —
+      // e com a arte salva pelo AGENTE (salvar_arte) TODOS os campos voltam:
+      // nome, datas, frase e cerimônia.
       try {
         const salvo = await api.getArte();
         if (cancelled || !salvo) return;
-        const arte = salvo.arte;
-        const templateId = typeof arte.template_id === 'string' ? arte.template_id : '';
-        if (templateId && !vinhetaTemplatePorId(templateId)) return;
-        setNome(previous => previous || (typeof arte.nome === 'string' ? arte.nome : ''));
-        setDatas(previous => previous || (typeof arte.datas === 'string' ? arte.datas : ''));
-        setMensagem(previous => previous || (typeof arte.frase === 'string' ? arte.frase : ''));
-        setCerimonia(previous => previous || (typeof arte.cerimonia === 'string' ? arte.cerimonia : ''));
+        const codigo = arteCodigoPrefill(salvo.arte);
+        if (!codigo) return;
+        const templateId = codigo.templateId && vinhetaTemplatePorId(codigo.templateId) ? codigo.templateId : '';
+        setNome(previous => previous || codigo.nome);
+        setDatas(previous => previous || codigo.datas);
+        setMensagem(previous => previous || codigo.mensagem);
+        setCerimonia(previous => previous || codigo.cerimonia);
         if (templateId) {
           const modelo = vinhetaModeloPorId(templateId);
           if (modelo) setSelectedTemplate(modelo);
         }
-        if (typeof arte.foto_zoom === 'number') setFotoZoom(arte.foto_zoom);
-        if (typeof arte.foto_pos_x === 'number') setFotoPosX(arte.foto_pos_x);
-        if (typeof arte.foto_pos_y === 'number') setFotoPosY(arte.foto_pos_y);
+        if (typeof codigo.fotoZoom === 'number') setFotoZoom(codigo.fotoZoom);
+        if (typeof codigo.fotoPosX === 'number') setFotoPosX(codigo.fotoPosX);
+        if (typeof codigo.fotoPosY === 'number') setFotoPosY(codigo.fotoPosY);
       } catch { /* offline: o código do dispositivo basta */ }
     })();
     return () => { cancelled = true; };

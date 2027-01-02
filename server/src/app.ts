@@ -214,12 +214,16 @@ function readBinary(req: IncomingMessage, limit: number): Promise<Buffer> {
   });
 }
 
-function plainSession(session: MemorialSession): Record<string, unknown> {
+function plainSession(session: MemorialSession, progress?: Partial<CardData>): Record<string, unknown> {
   return {
     session_id: session.session_id,
     data_version: session.data_version,
     status: session.status,
     data: session.data,
+    // Progresso da conversa (SPEC 008 p2, 02/01/2027): o que o agente já coletou
+    // no atendimento, mesmo sem o card completo — a página de personalização
+    // preenche TODOS os campos (nome, datas, frase, cerimônia) num lugar só.
+    ...(progress && Object.keys(progress).length > 0 ? { progress } : {}),
     data_hash: session.data ? computeDataHash(session.data) : undefined,
     confirmed_at: session.confirmed_at,
     confirmation_expires_at: session.confirmation_expires_at,
@@ -634,7 +638,7 @@ async function handle(
     if (result.status === 'version_conflict') {
       throw new ApiError('version_conflict', 'Versão dos dados mudou', 409, { current_version: result.current_version });
     }
-    return send(200, plainSession(result.session));
+    return send(200, plainSession(result.session, runtime.store.getChatProgress(sessionId, token!)));
   }
 
   if (sessionConfirmMatch && method === 'POST') {
@@ -661,7 +665,8 @@ async function handle(
 
   if (sessionMatch && method === 'GET') {
     requireOwnedSession(runtime.store, token, sessionMatch[1]!);
-    return send(200, plainSession(runtime.store.getSession(sessionMatch[1]!)!));
+    const session = runtime.store.getSession(sessionMatch[1]!)!;
+    return send(200, plainSession(session, runtime.store.getChatProgress(session.session_id, token!)));
   }
 
   // ===== SPEC 008: código da arte (foto é OPCIONAL — nunca no servidor) =====
