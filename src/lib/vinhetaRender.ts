@@ -13,6 +13,7 @@
  * (template + textos + framing), nunca a foto nem o PNG.
  */
 import { layoutZona, estilosDoTemplate } from './vinhetaEstilos';
+import { coverRect } from './cropMath';
 import { fonteDe, type LayoutZona, type Medidor } from './vinhetaLayout';
 import {
   vinhetaAssetUrl,
@@ -231,17 +232,15 @@ function desenharFoto(
   if (!larguraNatural || !alturaNatural) return;
 
   const { x, y, largura, altura } = template.foto;
-  const cobertura = Math.max(largura / larguraNatural, altura / alturaNatural) * framing.zoom;
-  const desenhoLargura = larguraNatural * cobertura;
-  const desenhoAltura = alturaNatural * cobertura;
-  const dx = x + (largura - desenhoLargura) * (framing.posX / 100);
-  const dy = y + (altura - desenhoAltura) * (framing.posY / 100);
+  // Mesma matemática do preview do modal (`coverRect`): zoom nunca < 1 e o
+  // posicionamento é sempre dentro da caixa — a foto cobre a caixa inteira.
+  const rect = coverRect(larguraNatural, alturaNatural, { x, y, largura, altura }, framing);
 
   ctx.save();
   caminhoDaCaixa(ctx, template);
   ctx.clip();
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(imagem, dx, dy, desenhoLargura, desenhoAltura);
+  ctx.drawImage(imagem, rect.dx, rect.dy, rect.width, rect.height);
   ctx.restore();
 }
 

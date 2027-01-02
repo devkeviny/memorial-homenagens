@@ -1,5 +1,5 @@
 {
-  "quando": "2027-01-02T15:40:40.653Z",
+  "quando": "2027-01-02T18:00:48.217Z",
   "base": "http://127.0.0.1:3015",
   "resultados": [
     {
@@ -33,7 +33,7 @@
         "temSliderX": false,
         "temSliderY": false,
         "sliders": [
-          ""
+          "Aproximar / Afastar"
         ],
         "temXP": false
       }

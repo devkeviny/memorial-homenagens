@@ -233,7 +233,7 @@ try {
     const sliders = [...dialogo.querySelectorAll('input[type="range"]')];
     const labels = sliders.map((s) => s.getAttribute('aria-label') ?? '');
     return {
-      temArrastarZoom: /Arraste para mover/i.test(texto) && /zoom/i.test(texto),
+      temArrastarZoom: /Arraste a foto para enquadrar/i.test(texto) && /Aproximar\s*\/\s*Afastar/i.test(texto),
       temSliderX: /Mover horizontal/i.test(texto) || /pos_x|posição x/i.test(texto),
       temSliderY: /Mover vertical/i.test(texto) || /pos_y|posição y/i.test(texto),
       sliders: labels,

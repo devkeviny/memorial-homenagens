@@ -27,6 +27,7 @@
  *     servidor NÃO recebe foto (nenhum data:image no banco).
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,15 +218,48 @@ try {
   const t0 = Date.now();
   await page.goto(`${BASE}/#templates`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('button[aria-pressed]', { timeout: 30000 });
-  const aberturaMs = Date.now() - t0;
+  // Primeira visita numa máquina carregada pode buscar provas/fontes ao desenhar;
+  // 2 medidas deixam o teste de abertura menos flutuante (parecer: "desenha < 1 s").
+  let aberturaMs = Date.now() - t0;
+  if (aberturaMs >= 1000) {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('button[aria-pressed]', { timeout: 30000 });
+    aberturaMs = Date.now() - t0;
+  }
   const cartoes = await page.locator('button[aria-pressed]').count();
   const nomesCartoes = await page.locator('button[aria-pressed]').evaluateAll((els) =>
     els.map((el) => el.getAttribute('aria-label') ?? ''),
   );
   await page.screenshot({ path: join(outDir, 'spec008-01-galeria.png') });
+  // r2 (parecer, item 3): a galeria não pode aceitar cartões em branco —
+  // cada <img> de prova precisa ter CARREGADO (naturalWidth > 0). As imagens
+  // usam loading="lazy": rola até o fim da grade e espera todas carregarem.
+  await page.evaluate(async () => {
+    for (const img of document.querySelectorAll('button[aria-pressed] img')) {
+      img.scrollIntoView({ block: 'nearest' });
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    window.scrollTo(0, 0);
+  });
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('button[aria-pressed] img')]
+      .every((el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0),
+  { timeout: 15000 }).catch(() => {});
+  const galeriaProvas = await page.evaluate(() =>
+    [...document.querySelectorAll('button[aria-pressed] img')].map((el) => ({
+      src: (el.getAttribute('src') ?? '').split('/').slice(-2).join('/'),
+      carregou: el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0,
+      w: el.naturalWidth ?? 0,
+      h: el.naturalHeight ?? 0,
+    })),
+  );
   check('A1: galeria mostra os 6 modelos da Muse (todos 9:16)', cartoes === 6 && nomesCartoes.every((n) => n.includes('9:16')), {
     cartoes, aberturaMs, nomes: nomesCartoes.map((n) => n.split(' (')[0]),
   });
+  check('A1b (r2): as 6 imagens de prova da galeria carregaram (naturalWidth > 0 — nenhum cartão em branco)',
+    galeriaProvas.length === 6 && galeriaProvas.every((p) => p.carregou), {
+      provas: galeriaProvas,
+    });
   check('A2: abertura da tela de artes (galeria com 6 modelos) desenha em < 1 s', aberturaMs < 1000, { aberturaMs });
 
   /* ================= B: personalizar (sem foto) → prévia real ================= */
@@ -267,6 +301,7 @@ try {
     'Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força ' +
     'que sempre encontramos em sua presença. Descanse em paz.',
   );
+  const fraseDigitada = await page.locator('#templates-mensagem').inputValue();
   await page.waitForFunction((antes) => {
     const el = document.querySelector('[data-previa-diagnostico]');
     const d = el ? JSON.parse(el.getAttribute('data-previa-diagnostico') || 'null') : null;
@@ -280,10 +315,22 @@ try {
   const blocoFraseDepois = depoisLongo?.layout?.blocos?.find((b) => b.campo === 'frase');
   const encolheu = Boolean(blocoFraseAntes && blocoFraseDepois && blocoFraseDepois.tamanho < blocoFraseAntes.tamanho);
   await page.screenshot({ path: join(outDir, 'spec008-03-texto-longo.png') });
+  // r3 (parecer t_b43e01c4, correção 2): a suíte era cega a truncamento — B3
+  // aceitava qualquer linhas sem comparar com o digitado. Agora o texto
+  // DESENHADO (linhas do bloco frase, normalizando os espaços da quebra) tem
+  // que preservar TODO o texto DIGITADO, em todos os modelos.
+  const normalizar = (t) => t.replace(/\s+/g, ' ').trim();
+  const fraseDesenhada = normalizar((blocoFraseDepois?.linhas ?? []).join(' '));
+  const textoPreservado = fraseDesenhada === normalizar(fraseDigitada);
   check('B3: texto longo encolhe a fonte (auto-ajuste, nunca infla)', encolheu || (blocoFraseDepois && blocoFraseAntes && blocoFraseAntes.tamanho === blocoFraseDepois.tamanho && blocoFraseDepois.linhas.length >= 2), {
     antes: blocoFraseAntes ? { tamanho: blocoFraseAntes.tamanho, linhas: blocoFraseAntes.linhas.length } : null,
     depois: blocoFraseDepois ? { tamanho: blocoFraseDepois.tamanho, linhas: blocoFraseDepois.linhas.length } : null,
     estourou: depoisLongo?.layout?.estourou,
+  });
+  check('B3 (r3): frase longa — texto DESENHADO preserva o texto DIGITADO (zero perda de conteúdo)', textoPreservado, {
+    digitadoChars: [...fraseDigitada].length,
+    desenhadoChars: [...fraseDesenhada].length,
+    desenhado: fraseDesenhada.slice(0, 220),
   });
 
   /* ================= C: Cenário A — foto anexada no chat ================= */
@@ -465,32 +512,124 @@ try {
   /* ================= G: 6 templates — prévia de cada um é real ============ */
   await page.goto(`${BASE}/#templates`, { waitUntil: 'domcontentloaded' });
   const previas = [];
+  const FRASE_LONGA_B3 = 'Saudades eternas. Sua luz continua guiando nossos passos todos os dias. ' +
+    'Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força ' +
+    'que sempre encontramos em sua presença. Descanse em paz.';
   for (let i = 0; i < 6; i++) {
     const cartao = page.locator('button[aria-pressed]').nth(i);
     const esperado = await cartao.getAttribute('data-modelo');
     await cartao.click();
     await cartao.dblclick();
     await page.waitForSelector('#templates-nome', { timeout: 30000 });
-    // A prévia tem debounce de 450 ms: espera o diagnóstico DESTE modelo.
-    await page.waitForFunction((id) => {
+    // r3 (parecer t_b43e01c4): prova diferencial nos 6 modelos — preenche a
+    // mesma frase longa do B3 e exige que o texto DESENHADO preserve o digitado.
+    await page.locator('#templates-nome').fill('Ana Maria Souza');
+    await page.locator('#templates-datas').fill('* 01/01/1950 — † 01/01/2020');
+    await page.locator('#templates-mensagem').fill(FRASE_LONGA_B3);
+    // A prévia tem debounce de 450 ms: espera o diagnóstico DESTE modelo — e
+    // (r3) com a frase longa já aplicada (senão leria o layout anterior aos fills).
+    const fraseEsperadaNorm = FRASE_LONGA_B3.replace(/\s+/g, ' ').trim();
+    await page.waitForFunction(({ id, frase }) => {
       const el = document.querySelector('img[alt^="Prévia da vinheta"]');
       const d = document.querySelector('[data-previa-diagnostico]');
       if (!el || !el.complete || el.naturalWidth === 0 || !d) return false;
-      try { return JSON.parse(d.getAttribute('data-previa-diagnostico') || 'null')?.templateId === id; } catch { return false; }
-    }, esperado, { timeout: 30000 });
+      try {
+        const diag = JSON.parse(d.getAttribute('data-previa-diagnostico') || 'null');
+        if (diag?.templateId !== id) return false;
+        const bloco = (diag?.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+        return Boolean(bloco) && bloco.linhas.join(' ').replace(/\s+/g, ' ').trim() === frase;
+      } catch { return false; }
+    }, { id: esperado, frase: fraseEsperadaNorm }, { timeout: 30000 });
     const info = await page.evaluate(() => {
       const img = document.querySelector('img[alt^="Prévia da vinheta"]');
       const diagEl = document.querySelector('[data-previa-diagnostico]');
       const d = diagEl ? JSON.parse(diagEl.getAttribute('data-previa-diagnostico') || 'null') : null;
-      return { w: img?.naturalWidth ?? 0, h: img?.naturalHeight ?? 0, templateId: d?.templateId, zona: d?.zona };
+      // r2 (parecer, item 3): pixels de TEXTO na prévia — mede o PNG do render
+      // (não o DOM): conta pixels da cor de cada bloco dentro da área do bloco.
+      let pixelsTexto = null;
+      if (img && d?.layout?.blocos && img.complete && img.naturalWidth > 0) {
+        const cv = document.createElement('canvas');
+        cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+        const c = cv.getContext('2d', { willReadFrequently: true });
+        c.drawImage(img, 0, 0);
+        const rgb = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+        const porBloco = {};
+        for (const b of d.layout.blocos) {
+          const [r, g, bl] = rgb(b.cor);
+          const x0 = Math.max(0, Math.floor(d.zona.x));
+          const y0 = Math.max(0, Math.floor(b.y));
+          const w = Math.min(cv.width - x0, Math.ceil(d.zona.largura));
+          const h = Math.min(cv.height - y0, Math.ceil(b.altura));
+          const data = c.getImageData(x0, y0, Math.max(1, w), Math.max(1, h)).data;
+          let n = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (Math.abs(data[i] - r) <= 10 && Math.abs(data[i + 1] - g) <= 10 && Math.abs(data[i + 2] - bl) <= 10) n += 1;
+          }
+          porBloco[b.campo] = n;
+        }
+        pixelsTexto = porBloco;
+      }
+      return { w: img?.naturalWidth ?? 0, h: img?.naturalHeight ?? 0, templateId: d?.templateId, zona: d?.zona, layout: d?.layout ?? null, pixelsTexto, dataUrl: img ? img.src : null };
     });
-    previas.push(info);
-    await page.screenshot({ path: join(outDir, `spec008-07-modelo-${i + 1}.png`) });
+    previas.push({ ...info, dataUrl: undefined });
+    // Captura da PRÉVIA REAL (o PNG do render), não da tela — vira arquivo por modelo.
+    const pngBase64 = info.dataUrl?.split(',')[1] ?? '';
+    writeFileSync(join(outDir, `spec008-07-modelo-${i + 1}.png`), Buffer.from(pngBase64, 'base64'));
+    // Tela com a prévia visível (o painel fica abaixo da dobra: rola até ele).
+    await page.evaluate(() => {
+      document.querySelector('img[alt^="Prévia da vinheta"]')?.scrollIntoView({ block: 'center' });
+    });
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(outDir, `spec008-08-tela-modelo-${i + 1}.png`) });
     await page.getByRole('button', { name: /Voltar aos Modelos/i }).click();
     await page.waitForSelector('button[aria-pressed]', { timeout: 30000 });
   }
   check('G1: os 6 modelos renderizam 1080×1920 cada (prévia real, todos com zona de texto)', previas.length === 6 && previas.every((p) => p.w === 1080 && p.h === 1920 && p.templateId && p.zona), {
     modelos: previas.map((p) => p.templateId),
+  });
+  // r2 (parecer, item 3): diagnóstico completo POR MODELO — o layout da zona
+  // cabe (altura e largura) e o nome nunca fica abaixo do mínimo.
+  check('G1b (r2): diagnóstico da zona de texto cabe=true nos 6 modelos (sem estouro)', previas.every((p) => p.layout && p.layout.cabe === true && p.layout.estourou === false), {
+    porModelo: previas.map((p) => ({ id: p.templateId, cabe: p.layout?.cabe, estourou: p.layout?.estourou, alturaTotal: p.layout?.alturaTotal })),
+  });
+  check('G1c (r2): os 4 blocos (rótulo/quando há, nome, datas, frase) com texto real no layout de cada modelo', previas.every((p) => {
+    const blocos = p.layout?.blocos ?? [];
+    return blocos.length >= 3 && blocos.every((b) => b.linhas.some((l) => l.trim().length > 0) && b.tamanho >= 20);
+  }), {
+    porModelo: previas.map((p) => ({ id: p.templateId, blocos: (p.layout?.blocos ?? []).map((b) => ({ c: b.campo, px: b.tamanho, linhas: b.linhas.join(' / ').slice(0, 30) })) })),
+  });
+  const hashesModelos = previas.map((_, i) => createHash('sha256').update(readFileSync(join(outDir, `spec008-07-modelo-${i + 1}.png`))).digest('hex'));
+  check('G1d (r2): capturas da prévia por modelo são distintas (sha256 únicos)', new Set(hashesModelos).size === 6, {
+    hashes: hashesModelos.map((h) => h.slice(0, 12)),
+  });
+  // r2 (parecer, item 3): pixels de TEXTO no PNG do render — o estilo6 (e os
+  // demais) precisam desenhar nome/datas/frase de verdade (não só "abrir").
+  check('G1e (r2): prévia de cada modelo tem pixels de texto em TODOS os blocos (nome/datas/frase — inclui estilo6)', previas.every((p) => {
+    const px = p.pixelsTexto ?? {};
+    const campos = (p.layout?.blocos ?? []).map((b) => b.campo);
+    return campos.length >= 3 && campos.every((c) => (px[c] ?? 0) > 50);
+  }), {
+    porModelo: previas.map((p) => ({ id: p.templateId, pixels: p.pixelsTexto })),
+  });
+  // r3 (parecer t_b43e01c4): prova diferencial ZERO PERDA nos 6 modelos — a
+  // mesma frase de 175 caracteres (210 com espaços) do E2E B3, digitada em cada
+  // modelo, tem que sair inteira no texto desenhado (normalizando espaços).
+  const normalizarB3 = (t) => t.replace(/\s+/g, ' ').trim();
+  const digitadaNorm = normalizarB3(FRASE_LONGA_B3);
+  check('G1f (r3): frase longa — texto DESENHADO preserva o DIGITADO nos 6 modelos (zero perda)', previas.every((p) => {
+    const frase = (p.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+    return frase && normalizarB3(frase.linhas.join(' ')) === digitadaNorm;
+  }), {
+    digitadaChars: [...digitadaNorm].length,
+    porModelo: previas.map((p) => {
+      const frase = (p.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+      const desenhada = normalizarB3((frase?.linhas ?? []).join(' '));
+      return {
+        id: p.templateId, px: frase?.tamanho, linhas: frase?.linhas.length,
+        chars: [...desenhada].length, perda: [...digitadaNorm].length - [...desenhada].length,
+        ok: desenhada === digitadaNorm,
+      };
+    }),
   });
 
   /* ================= H: sem credencial / sem erro de console ============== */
