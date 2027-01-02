@@ -48,6 +48,13 @@ import {
   DisabledSupabaseHistory,
   type UserHistoryPort,
 } from './services/supabaseHistory.js';
+import {
+  SupabaseArteService,
+  MemoryArteStore,
+  DisabledArteHistory,
+  type ArtePort,
+  type ArteCodigo,
+} from './services/arteHistory.js';
 import { SqliteSessionStore } from './store/sqliteStore.js';
 import type { SessionStore } from './store/sessionStore.js';
 
@@ -64,6 +71,8 @@ export interface MemorialRuntimeOptions {
   /** Supabase do histórico por usuário (C3/SPEC 007); ausente = portas desligadas. */
   supabaseAuth?: SupabaseAuthPort;
   supabaseHistory?: UserHistoryPort;
+  /** SPEC 008: persistência do CÓDIGO da arte (tabela `homenagens.artes`). */
+  arteHistory?: ArtePort;
   supabaseUrl?: string;
   supabasePublishableKey?: string;
   supabaseSecretKey?: string;
@@ -105,6 +114,8 @@ export interface MemorialRuntime {
   /** Supabase do histórico por usuário (C3/SPEC 007); ausente = rotas 503. */
   supabaseAuth: SupabaseAuthPort;
   supabaseHistory: UserHistoryPort;
+  /** SPEC 008: persistência do CÓDIGO da arte (template/textos/framing). */
+  arteHistory: ArtePort;
   /** Rate limiters do atendimento (spec 006 Task 1). */
   chatRate: RateLimiter;
   sessionsRate: RateLimiter;
@@ -335,6 +346,8 @@ function routePattern(pathname: string): string {
   if (pathname === '/api/memorial/user/history') return '/api/memorial/user/history';
   if (pathname === '/api/memorial/user/vinhetas') return '/api/memorial/user/vinhetas';
   if (pathname === '/api/memorial/vinheta/generate') return '/api/memorial/vinheta/generate';
+  if (/^\/api\/memorial\/arte$/.test(pathname)) return '/api/memorial/arte';
+  if (/^\/api\/memorial\/sessions\/[^/]+\/arte$/.test(pathname)) return '/api/memorial/sessions/:id/arte';
   if (pathname === '/api/memorial/music/catalog') return '/api/memorial/music/catalog';
   if (pathname === '/api/memorial/music/search') return '/api/memorial/music/search';
   if (pathname === '/api/memorial/music/confirm') return '/api/memorial/music/confirm';
@@ -502,6 +515,38 @@ async function handleTool(
       if (job.session_id !== sessionId) throw new ApiError('forbidden', 'Job não pertence à sessão', 403);
       return send(200, { ok: true, result: publicJob(job, runtime.artifacts) });
     }
+    // ===== SPEC 008: código da arte via agente (foto é OPCIONAL) =====
+    case 'salvar_arte': {
+      const arte = body.arte;
+      if (!arte || typeof arte !== 'object' || Array.isArray(arte)) {
+        throw new ApiError('invalid_data', 'arte é obrigatório', 400);
+      }
+      const raw = arte as Record<string, unknown>;
+      const templateId = raw.template_id;
+      if (typeof templateId !== 'string' || !templateId.trim()) {
+        throw new ApiError('invalid_data', 'template_id é obrigatório', 400);
+      }
+      const codigo: ArteCodigo = {
+        template_id: templateId.trim(),
+        nome: typeof raw.nome === 'string' ? raw.nome : '',
+        datas: typeof raw.datas === 'string' ? raw.datas : '',
+        frase: typeof raw.frase === 'string' ? raw.frase : '',
+        ...(typeof raw.cerimonia === 'string' && raw.cerimonia ? { cerimonia: raw.cerimonia } : {}),
+        ...(typeof raw.foto_zoom === 'number' && Number.isFinite(raw.foto_zoom) ? { foto_zoom: raw.foto_zoom } : {}),
+        ...(typeof raw.foto_pos_x === 'number' && Number.isFinite(raw.foto_pos_x) ? { foto_pos_x: raw.foto_pos_x } : {}),
+        ...(typeof raw.foto_pos_y === 'number' && Number.isFinite(raw.foto_pos_y) ? { foto_pos_y: raw.foto_pos_y } : {}),
+      };
+      const ok = await runtime.arteHistory.saveArte({
+        sessionId,
+        deviceId: session.device_id ?? null,
+        arte: codigo,
+      });
+      return send(200, { ok: true, result: { arte: codigo, persistido: ok } });
+    }
+    case 'consultar_arte': {
+      const salvo = await runtime.arteHistory.getArte(sessionId);
+      return send(200, { ok: true, result: { arte: salvo } });
+    }
     default:
       return send(404, { error: { code: 'not_found', message: 'Ferramenta não encontrada' } });
   }
@@ -617,6 +662,50 @@ async function handle(
   if (sessionMatch && method === 'GET') {
     requireOwnedSession(runtime.store, token, sessionMatch[1]!);
     return send(200, plainSession(runtime.store.getSession(sessionMatch[1]!)!));
+  }
+
+  // ===== SPEC 008: código da arte (foto é OPCIONAL — nunca no servidor) =====
+  // O visitante grava o CÓDIGO da arte (template, textos, framing de
+  // zoom/posição) no MESMO registro da conversa (tabela `homenagens`, coluna
+  // `artes jsonb`, vínculo por sessão dentro do JSON). Sem foto: quando não
+  // há foto, a vinheta é gerada igual com o placeholder do template — a
+  // ausência nunca bloqueia. O PNG nunca é guardado; a imagem é re-renderizada.
+  const arteMatch = /^\/api\/memorial\/sessions\/([^/]+)\/arte$/.exec(path);
+  if (arteMatch && method === 'PUT') {
+    const sessionId = arteMatch[1]!;
+    const session = requireOwnedSession(runtime.store, token, sessionId);
+    const body = (await readJson(req)) as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError('invalid_data', 'Corpo inválido', 400);
+    const rawArte = body.arte;
+    if (!rawArte || typeof rawArte !== 'object' || Array.isArray(rawArte)) {
+      throw new ApiError('invalid_data', 'arte é obrigatório', 400);
+    }
+    const arte = rawArte as Record<string, unknown>;
+    const templateId = arte.template_id;
+    if (typeof templateId !== 'string' || !templateId.trim()) {
+      throw new ApiError('invalid_data', 'template_id é obrigatório', 400);
+    }
+    const codigo: ArteCodigo = {
+      template_id: templateId.trim(),
+      nome: typeof arte.nome === 'string' ? arte.nome : '',
+      datas: typeof arte.datas === 'string' ? arte.datas : '',
+      frase: typeof arte.frase === 'string' ? arte.frase : '',
+      ...(typeof arte.cerimonia === 'string' && arte.cerimonia ? { cerimonia: arte.cerimonia } : {}),
+      ...(typeof arte.foto_zoom === 'number' && Number.isFinite(arte.foto_zoom) ? { foto_zoom: arte.foto_zoom } : {}),
+      ...(typeof arte.foto_pos_x === 'number' && Number.isFinite(arte.foto_pos_x) ? { foto_pos_x: arte.foto_pos_x } : {}),
+      ...(typeof arte.foto_pos_y === 'number' && Number.isFinite(arte.foto_pos_y) ? { foto_pos_y: arte.foto_pos_y } : {}),
+    };
+    const ok = await runtime.arteHistory.saveArte({
+      sessionId,
+      deviceId: session.device_id ?? null,
+      arte: codigo,
+    });
+    return send(200, { ok: true, arte: codigo, persistido: ok });
+  }
+  if (arteMatch && method === 'GET') {
+    requireOwnedSession(runtime.store, token, arteMatch[1]!);
+    const salvo = await runtime.arteHistory.getArte(arteMatch[1]!);
+    return send(200, { ok: true, arte: salvo });
   }
 
   if (path === '/api/memorial/chat' && method === 'POST') {
@@ -1024,6 +1113,14 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     ?? (options.supabaseUrl && options.supabaseSecretKey
       ? new SupabaseHistoryService({ baseUrl: options.supabaseUrl, secretKey: options.supabaseSecretKey })
       : new DisabledSupabaseHistory());
+  // SPEC 008: persistência do CÓDIGO da arte (tabela `homenagens.artes`).
+  // Teste pode injetar a porta; produção usa o Supabase (secret key =
+  // service_role — a RLS só abre UPDATE para service_role); dev/E2E sem
+  // Supabase usa memória (o contrato das rotas continua provado).
+  const arteHistory = options.arteHistory
+    ?? (options.supabaseUrl && options.supabaseSecretKey
+      ? new SupabaseArteService({ baseUrl: options.supabaseUrl, secretKey: options.supabaseSecretKey })
+      : new MemoryArteStore());
 
   const runtime: MemorialRuntime = {
     handler: (req, res) => {
@@ -1072,6 +1169,7 @@ export function createMemorialRuntime(options: MemorialRuntimeOptions = {}): Mem
     whisper: options.whisper,
     supabaseAuth,
     supabaseHistory,
+    arteHistory,
     close: () => {
       poller.stop();
       retention.stop();

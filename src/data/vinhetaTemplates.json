@@ -1,0 +1,471 @@
+{
+  "versao": "008",
+  "fonte": "specs/008-templates-vinheta/templates/*/template.json",
+  "templates": [
+    {
+      "id": "estilo1-classico-dourado",
+      "nome": "Clássico Dourado",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder.jpg"
+      },
+      "foto": {
+        "x": 209,
+        "y": 251,
+        "largura": 662,
+        "altura": 944,
+        "raio": "50%",
+        "forma": "oval",
+        "medida_alpha": "alpha<10: x 209–870, y 251–1194",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "rotulo",
+          "padrao": "Em memória de",
+          "editavel": false,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "30px",
+          "cor": "#97814f",
+          "posicao": "zona de texto x=110 y=1255 860x585px"
+        },
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Great Vibes",
+          "tamanho": "104px",
+          "cor": "#7d6234",
+          "posicao": "zona de texto x=110 y=1255 860x585px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "42px",
+          "cor": "#5d5142",
+          "posicao": "zona de texto x=110 y=1255 860x585px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Cormorant Garamond italic 500",
+          "tamanho": "39px",
+          "cor": "#6b5f4e",
+          "posicao": "zona de texto x=110 y=1255 860x585px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 110,
+        "y": 1255,
+        "largura": 860,
+        "altura": 585,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    },
+    {
+      "id": "estilo2-foto-inteira-pb",
+      "nome": "Foto Inteira P&B",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder-pb.jpg"
+      },
+      "foto": {
+        "x": 0,
+        "y": 0,
+        "largura": 1080,
+        "altura": 1920,
+        "raio": "0",
+        "forma": "foto inteira (canvas todo, gradiente escuro na base)",
+        "medida_alpha": "alpha<10: x 0–1079, y 0–1044; gradiente até a base (alpha<250 até y 1891)",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "rotulo",
+          "padrao": "Em memória de",
+          "editavel": false,
+          "fonte": "Montserrat 500",
+          "tamanho": "28px",
+          "cor": "#e8e8e8",
+          "posicao": "zona de texto x=90 y=1300 900x565px"
+        },
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Great Vibes",
+          "tamanho": "116px",
+          "cor": "#ffffff",
+          "posicao": "zona de texto x=90 y=1300 900x565px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Montserrat 500",
+          "tamanho": "36px",
+          "cor": "#f0f0f0",
+          "posicao": "zona de texto x=90 y=1300 900x565px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Cormorant Garamond italic 500",
+          "tamanho": "40px",
+          "cor": "#ececec",
+          "posicao": "zona de texto x=90 y=1300 900x565px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 90,
+        "y": 1300,
+        "largura": 900,
+        "altura": 565,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    },
+    {
+      "id": "estilo3-luto-moderno",
+      "nome": "Luto Moderno",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder.jpg"
+      },
+      "foto": {
+        "x": 215,
+        "y": 487,
+        "largura": 650,
+        "altura": 970,
+        "raio": "56px",
+        "forma": "retângulo arredondado",
+        "medida_alpha": "alpha<10: x 215–864, y 487–1456 (sombra suave desde y 462)",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Playfair Display 700",
+          "tamanho": "72px",
+          "cor": "#1c1c1c",
+          "posicao": "zona de texto x=90 y=1540 900x325px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Montserrat 500",
+          "tamanho": "36px",
+          "cor": "#555555",
+          "posicao": "zona de texto x=90 y=1540 900x325px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Montserrat 400",
+          "tamanho": "34px",
+          "cor": "#666666",
+          "posicao": "zona de texto x=90 y=1540 900x325px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 90,
+        "y": 1540,
+        "largura": 900,
+        "altura": 325,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    },
+    {
+      "id": "estilo4-nota-de-pesar-preto",
+      "nome": "Nota de Pesar Preto",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder-pb.jpg"
+      },
+      "foto": {
+        "x": 257,
+        "y": 295,
+        "largura": 567,
+        "altura": 756,
+        "raio": "50%",
+        "forma": "oval",
+        "medida_alpha": "alpha<10: x 257–823, y 295–1050",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "rotulo",
+          "padrao": "Nota de Pesar",
+          "editavel": false,
+          "fonte": "Playfair Display 800",
+          "tamanho": "96px",
+          "cor": "#ffffff",
+          "posicao": "zona de texto x=80 y=1245 920x620px"
+        },
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Great Vibes",
+          "tamanho": "104px",
+          "cor": "#e9e2d4",
+          "posicao": "zona de texto x=80 y=1245 920x620px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Montserrat 500",
+          "tamanho": "35px",
+          "cor": "#cfcfcf",
+          "posicao": "zona de texto x=80 y=1245 920x620px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Montserrat 400",
+          "tamanho": "35px",
+          "cor": "#d8d8d8",
+          "posicao": "zona de texto x=80 y=1245 920x620px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 80,
+        "y": 1245,
+        "largura": 920,
+        "altura": 620,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    },
+    {
+      "id": "estilo5-nuvem-suave",
+      "nome": "Nuvem Suave",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder.jpg"
+      },
+      "foto": {
+        "x": 0,
+        "y": 0,
+        "largura": 1080,
+        "altura": 1190,
+        "raio": "0",
+        "forma": "máscara suave irregular (nuvem) no topo",
+        "medida_alpha": "alpha<10: y 0–921; transição parcial até y 1189 (alpha<250)",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "rotulo",
+          "padrao": "Em memória de",
+          "editavel": false,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "31px",
+          "cor": "#8a7a5c",
+          "posicao": "zona de texto x=90 y=1165 900x700px"
+        },
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Great Vibes",
+          "tamanho": "122px",
+          "cor": "#7d6234",
+          "posicao": "zona de texto x=90 y=1165 900x700px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "43px",
+          "cor": "#5d5142",
+          "posicao": "zona de texto x=90 y=1165 900x700px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Cormorant Garamond italic 500",
+          "tamanho": "40px",
+          "cor": "#6b5f4e",
+          "posicao": "zona de texto x=90 y=1165 900x700px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 90,
+        "y": 1165,
+        "largura": 900,
+        "altura": 700,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    },
+    {
+      "id": "estilo6-lirio-lateral",
+      "nome": "Lírio Lateral",
+      "canvas": {
+        "largura": 1080,
+        "altura": 1920
+      },
+      "arquivos": {
+        "html": "index.html",
+        "overlay": "overlay.png",
+        "prova": "prova.png",
+        "placeholder": "foto-placeholder.jpg"
+      },
+      "foto": {
+        "x": 0,
+        "y": 0,
+        "largura": 856,
+        "altura": 1237,
+        "raio": "0",
+        "forma": "máscara suave irregular lateral (foto à esquerda)",
+        "medida_alpha": "alpha<10: x 0–659, y 0–918; transição parcial até x 855 / y 1236 (alpha<250)",
+        "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+      },
+      "textos": [
+        {
+          "campo": "rotulo",
+          "padrao": "Em memória de",
+          "editavel": false,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "32px",
+          "cor": "#8a7a5c",
+          "posicao": "zona de texto x=355 y=1015 675x850px"
+        },
+        {
+          "campo": "nome",
+          "padrao": "Maria das Graças Silva",
+          "editavel": true,
+          "fonte": "Great Vibes",
+          "tamanho": "112px",
+          "cor": "#7d6234",
+          "posicao": "zona de texto x=355 y=1015 675x850px"
+        },
+        {
+          "campo": "datas",
+          "padrao": "12.03.1948 — 28.12.2026",
+          "editavel": true,
+          "fonte": "Cormorant Garamond 600",
+          "tamanho": "45px",
+          "cor": "#5d5142",
+          "posicao": "zona de texto x=355 y=1015 675x850px"
+        },
+        {
+          "campo": "frase",
+          "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+          "editavel": true,
+          "fonte": "Cormorant Garamond italic 500",
+          "tamanho": "44px",
+          "cor": "#6b5f4e",
+          "posicao": "zona de texto x=355 y=1015 675x850px"
+        }
+      ],
+      "config": [
+        "foto",
+        "fotoZoom",
+        "fotoPosX",
+        "fotoPosY",
+        "rotulo",
+        "nome",
+        "datas",
+        "frase"
+      ],
+      "zona_texto": {
+        "x": 355,
+        "y": 1015,
+        "largura": 675,
+        "altura": 850,
+        "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+      }
+    }
+  ]
+}

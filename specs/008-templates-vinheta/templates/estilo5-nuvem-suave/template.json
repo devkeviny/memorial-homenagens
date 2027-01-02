@@ -1,0 +1,79 @@
+{
+  "id": "estilo5-nuvem-suave",
+  "nome": "Nuvem Suave",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder.jpg"
+  },
+  "foto": {
+    "x": 0,
+    "y": 0,
+    "largura": 1080,
+    "altura": 1190,
+    "raio": "0",
+    "forma": "máscara suave irregular (nuvem) no topo",
+    "medida_alpha": "alpha<10: y 0–921; transição parcial até y 1189 (alpha<250)",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "rotulo",
+      "padrao": "Em memória de",
+      "editavel": false,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "31px",
+      "cor": "#8a7a5c",
+      "posicao": "zona de texto x=90 y=1165 900x700px"
+    },
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Great Vibes",
+      "tamanho": "122px",
+      "cor": "#7d6234",
+      "posicao": "zona de texto x=90 y=1165 900x700px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "43px",
+      "cor": "#5d5142",
+      "posicao": "zona de texto x=90 y=1165 900x700px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Cormorant Garamond italic 500",
+      "tamanho": "40px",
+      "cor": "#6b5f4e",
+      "posicao": "zona de texto x=90 y=1165 900x700px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 90,
+    "y": 1165,
+    "largura": 900,
+    "altura": 700,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}

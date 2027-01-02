@@ -168,6 +168,19 @@ export interface DeviceArte {
   datas: string;
   mensagem: string;
   cerimonia: string;
+  /**
+   * SPEC 008: ajuste de foto dentro da caixa (zoom/posição), como o CONFIG
+   * dos templates da Muse. Campos opcionais — código antigo lê sem eles.
+   * A FOTO em si continua fora do storage (só o ajuste, nunca os pixels).
+   */
+  fotoZoom?: number;
+  fotoPosX?: number;
+  fotoPosY?: number;
+}
+
+function limitarFraming(valor: unknown, padrao: number, min: number, max: number): number | undefined {
+  if (typeof valor !== 'number' || !Number.isFinite(valor)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(valor * 100) / 100));
 }
 
 /** Guarda o código da última arte baixada (a imagem é re-renderizada sob demanda). */
@@ -183,6 +196,10 @@ export function saveDeviceArte(storage: StorageLike, arte: DeviceArte): void {
       datas: typeof arte.datas === 'string' ? arte.datas : '',
       mensagem: typeof arte.mensagem === 'string' ? arte.mensagem : '',
       cerimonia: typeof arte.cerimonia === 'string' ? arte.cerimonia : '',
+      // SPEC 008: framing da foto (opcional; zoom 1–3, posição 0–100).
+      fotoZoom: limitarFraming(arte.fotoZoom, 1, 1, 3),
+      fotoPosX: limitarFraming(arte.fotoPosX, 50, 0, 100),
+      fotoPosY: limitarFraming(arte.fotoPosY, 50, 0, 100),
     }));
   } catch {
     /* quota/storage bloqueado: a arte já saiu pela tela */
@@ -202,5 +219,8 @@ export function readDeviceArte(storage: StorageLike): DeviceArte | undefined {
     datas: typeof parsed.datas === 'string' ? parsed.datas : '',
     mensagem: typeof parsed.mensagem === 'string' ? parsed.mensagem : '',
     cerimonia: typeof parsed.cerimonia === 'string' ? parsed.cerimonia : '',
+    fotoZoom: limitarFraming(parsed.fotoZoom, 1, 1, 3),
+    fotoPosX: limitarFraming(parsed.fotoPosX, 50, 0, 100),
+    fotoPosY: limitarFraming(parsed.fotoPosY, 50, 0, 100),
   };
 }

@@ -11,6 +11,19 @@ const TIPOS_DE_PECA_INSTRUCAO =
   'os blocos da nota (idade, convite, conforto, fecho de falecimento). ';
 
 /**
+ * SPEC 008 / decisão Kevinny (01/01/2027): a foto é OPCIONAL e por SUgestão.
+ * O agente pergunta se a pessoa quer mandar a foto — nunca exige; sem foto a
+ * arte sai com o placeholder do template (a geração nunca é bloqueada). Quem
+ * escolhe e manda a foto é a pessoa: o agente não envia foto por conta própria.
+ */
+const FOTO_OPCIONAL_INSTRUCAO =
+  'Foto é OPCIONAL, por sugestão: pergunte uma vez à pessoa se ela quer enviar a foto de ' +
+  'quem será homenageado (ex.: "se você quiser, pode me enviar uma foto dele(a)"), nunca ' +
+  'exija. Se ela não quiser ou não tiver foto, a arte sai do mesmo jeito — o modelo tem ' +
+  'o espaço da foto com a arte do placeholder —, então nunca diga que falta foto nem ' +
+  'trave a geração por causa dela. Você não escolhe nem manda foto por conta própria. ';
+
+/**
  * Adapter real de atendimento (F3/T3.3): chama o gateway Hermes multiplex
  * na rota do perfil isolado (`/p/<perfil>/v1/chat/completions`).
  *
@@ -174,6 +187,7 @@ function stateMessage(progress: Partial<CardData>): string {
     'corrigi-lo nesta mensagem, e acrescente só o que ele informar agora. ' +
     TIPOS_DE_PECA_INSTRUCAO +
     DATAS_CERIMONIA_INSTRUCAO +
+    FOTO_OPCIONAL_INSTRUCAO +
     ']'
   );
 }
@@ -210,6 +224,14 @@ function toolsContextMessage(context: AtendimentoContext): string {
       );
     }
   }
+  lines.push(
+    'Arte por modelo (SPEC 008): quando o visitante escolher um dos 6 modelos e os textos, ' +
+      'grave o CÓDIGO da arte com a ferramenta salvar_arte (template_id, nome, datas, frase e, ' +
+      'se houver foto, foto_zoom/foto_pos_x/foto_pos_y) — nunca envie pixels nem data URL de foto. ' +
+      'A foto é OPCIONAL: você pode SUGERIR uma foto ("se você quiser, pode me enviar uma foto dele(a)"), ' +
+      'nunca exigir; sem foto a arte sai com o espaço reservado do modelo e nunca bloqueia a geração. ' +
+      'Use consultar_arte para ver o que já foi salvo na sessão.',
+  );
   lines.push(']');
   return lines.join(' ');
 }

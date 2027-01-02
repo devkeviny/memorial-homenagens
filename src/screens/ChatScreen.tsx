@@ -20,7 +20,9 @@ import {
   VERSION_CONFLICT_NOTICE, VOZ_FEMININA, VOZ_MASCULINA, asciiFilename, collectedFieldLabels,
   dateFieldError, humanStatus, isVersionConflict, maskDateBR, resumeNotice, voiceGenderFromVoz, voiceGenderLabel,
 } from '../lib/ux';
-import { renderSolemnArtAsync } from '../utils/canvasHelper';
+import { renderVinheta } from '../lib/vinhetaRender';
+import { VINHETA_MODELOS } from '../lib/vinhetaGaleria';
+import { saveDeviceArte } from '../lib/localHistory';
 import {
   CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, CHAT_WRITING_LABEL, formatChatTime,
   isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readCorrectNotice, readReplyAudio,
@@ -1078,22 +1080,37 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     if (!card || artBusy) return;
     setArtBusy(true); setArtError('');
     void (async () => {
+      // SPEC 008: a arte sai sempre na formatação retrato (9:16) com um dos 6 modelos da Muse.
+      // A foto é OPCIONAL — sem foto, entra o espaço reservado do modelo.
+      const modelo = VINHETA_MODELOS.find(m => m.id === (ratio === '3:4' ? 'estilo1-classico-dourado' : 'estilo6-lirio-lateral')) ?? VINHETA_MODELOS[0];
       try {
-        const dataUrl = await renderSolemnArtAsync({
-          ratio,
-          templateId: ratio === '3:4' ? 'gold-classic-feed' : 'candle-light-story',
-          data: {
+        const { dataUrl } = await renderVinheta({
+          templateId: modelo.template.id,
+          dados: {
             nome: card.nome,
-            nascimento: card.nascimento,
-            falecimento: card.falecimento,
-            velorio: card.velorio,
-            sepultamento: card.sepultamento,
-            mensagem: card.mensagem,
-            cidade: card.cidade,
+            datas: [card.nascimento, card.falecimento].filter(Boolean).join(' — '),
+            frase: card.mensagem,
           },
-          photoUrl: attachedPhoto,
+          fotoUrl: attachedPhoto,
         });
         if (ratio === '3:4') setArtFeed(dataUrl); else setArtStory(dataUrl);
+        saveDeviceArte(window.localStorage, {
+          templateId: modelo.template.id,
+          ratio: '9:16',
+          nome: card.nome,
+          datas: [card.nascimento, card.falecimento].filter(Boolean).join(' — '),
+          mensagem: card.mensagem,
+          cerimonia: [card.velorio, card.sepultamento].filter(Boolean).join(' • '),
+        });
+        // SPEC 008: o MESMO código vai para o registro da conversa no
+        // servidor (tabela `homenagens.artes`). A foto nunca vai — e a
+        // falha de rede não desqualifica a arte que já está na tela.
+        void getApi().saveArte({
+          template_id: modelo.template.id,
+          nome: card.nome,
+          datas: [card.nascimento, card.falecimento].filter(Boolean).join(' — '),
+          frase: card.mensagem,
+        }).catch(() => undefined);
       } catch {
         setArtError('Não foi possível renderizar a arte neste navegador.');
       } finally {

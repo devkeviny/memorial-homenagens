@@ -1,0 +1,70 @@
+{
+  "id": "estilo3-luto-moderno",
+  "nome": "Luto Moderno",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder.jpg"
+  },
+  "foto": {
+    "x": 215,
+    "y": 487,
+    "largura": 650,
+    "altura": 970,
+    "raio": "56px",
+    "forma": "retângulo arredondado",
+    "medida_alpha": "alpha<10: x 215–864, y 487–1456 (sombra suave desde y 462)",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Playfair Display 700",
+      "tamanho": "72px",
+      "cor": "#1c1c1c",
+      "posicao": "zona de texto x=90 y=1540 900x325px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Montserrat 500",
+      "tamanho": "36px",
+      "cor": "#555555",
+      "posicao": "zona de texto x=90 y=1540 900x325px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Montserrat 400",
+      "tamanho": "34px",
+      "cor": "#666666",
+      "posicao": "zona de texto x=90 y=1540 900x325px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 90,
+    "y": 1540,
+    "largura": 900,
+    "altura": 325,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}
