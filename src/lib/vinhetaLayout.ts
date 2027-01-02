@@ -8,6 +8,12 @@
  *
  *  - rótulo / nome / datas são LINHA ÚNICA (`white-space:nowrap`): encolhem
  *    até a largura da zona (mínimos 20 / 40 / 20 px);
+ *  - POLÍTICA (parecer r2, item 5): o nome NUNCA fica abaixo de 40 px nem
+ *    ultrapassa a largura da zona. Se no mínimo (40 px) uma linha só ainda
+ *    não cabe, o nome QUEBRA em linhas (e, se uma palavra sozinha ainda for
+ *    larga demais, é cortada por caractere) — o que crescer de altura é
+ *    refletido no `cabe`/`estourou` (diagnóstico honesto), nunca em clip
+ *    silencioso de largura;
  *  - frase quebra em linhas e para em 3 linhas (mínimo 22 px);
  *  - se o bloco ainda estoura a altura da zona, encolhe na ordem
  *    frase → nome → datas → rótulo, de 2 em 2 px;
@@ -150,6 +156,48 @@ function textoFinalCampo(campo: CampoZona, textos: TextosZona, estilo: EstiloTex
   return estilo.maiusculo ? aparado.toUpperCase() : aparado;
 }
 
+/** Quebra uma linha larga demais em pedaços por caractere (nunca deixa linha > largura da zona). */
+function cortarLonga(linha: string, estilo: EstiloTexto, tamanho: number, larguraMax: number, medir: Medidor): string[] {
+  if (larguraLinha(linha, estilo, tamanho, medir) <= larguraMax) return [linha];
+  const pedacos: string[] = [];
+  let pedaco = '';
+  for (const caractere of [...linha]) {
+    const candidato = pedaco + caractere;
+    if (pedaco && larguraLinha(candidato, estilo, tamanho, medir) > larguraMax) {
+      pedacos.push(pedaco);
+      pedaco = caractere === ' ' ? '' : caractere;
+    } else {
+      pedaco = candidato;
+    }
+  }
+  if (pedaco) pedacos.push(pedaco);
+  return pedacos.length > 0 ? pedacos : [''];
+}
+
+/** Envolve por palavra e corta por caractere o que for largo demais (sem clip silencioso de largura). */
+function envolverComCorte(texto: string, estilo: EstiloTexto, tamanho: number, larguraMax: number, medir: Medidor): string[] {
+  const linhas = quebrarLinhas(texto, estilo, tamanho, larguraMax, medir)
+    .flatMap((linha) => cortarLonga(linha, estilo, tamanho, larguraMax, medir));
+  return linhas.length > 0 ? linhas : [''];
+}
+
+/**
+ * Linhas efetivas de um campo num tamanho dado.
+ * `permitirQuebra` só é true no mínimo do campo (política r2): em linha única o
+ * campo encolhe primeiro; se nem a 40 px couber, quebra em vez de exceder a zona.
+ */
+function linhasPara(campo: CampoZona, textoFinal: string, estilo: EstiloTexto, tamanho: number, larguraMax: number, medir: Medidor, permitirQuebra: boolean): string[] {
+  if (campo === 'frase') {
+    const linhas = quebrarLinhas(textoFinal, estilo, tamanho, larguraMax, medir)
+      .flatMap((linha) => cortarLonga(linha, estilo, tamanho, larguraMax, medir));
+    return linhas.slice(0, estilo.maxLinhas ?? 3);
+  }
+  if (permitirQuebra) {
+    return envolverComCorte(textoFinal, estilo, tamanho, larguraMax, medir);
+  }
+  return [textoFinal];
+}
+
 /**
  * Ajusta um campo à largura da zona.
  * Rótulo/nome/datas são linha única (`white-space:nowrap`); frase quebra.
@@ -162,21 +210,27 @@ function ajustarCampo(
   medir: Medidor,
 ): CampoAjustado {
   const textoFinal = textoFinalCampo(campo, textos, estilo);
-  const unicaLinha = campo !== 'frase';
-  const maxLinhas = estilo.maxLinhas ?? (unicaLinha ? 1 : 3);
+  const maxLinhas = estilo.maxLinhas ?? (campo === 'frase' ? 3 : 1);
   let tamanho = estilo.tamanho;
-  let linhas = unicaLinha ? [textoFinal] : quebrarLinhas(textoFinal, estilo, tamanho, larguraMax, medir);
-
-  const recalculo = (novoTamanho: number) => {
-    tamanho = novoTamanho;
-    linhas = unicaLinha ? [textoFinal] : quebrarLinhas(textoFinal, estilo, tamanho, larguraMax, medir);
+  let linhas: string[];
+  // Linha única: mantém 1 linha enquanto couber; se não couber no mínimo,
+  // quebra (política do parecer r2 — o nome nunca é clipado na largura).
+  const encolheuAte = (alvo: number) => {
+    tamanho = alvo;
+    linhas = linhasPara(campo, textoFinal, estilo, tamanho, larguraMax, medir, tamanho <= estilo.minTamanho);
   };
+  linhas = linhasPara(campo, textoFinal, estilo, tamanho, larguraMax, medir, false);
 
   // 1) Encolhe até caber na largura / no teto de linhas (nunca aumenta).
   while (tamanho > estilo.minTamanho) {
     const larga = linhas.some((linha) => larguraLinha(linha, estilo, tamanho, medir) > larguraMax);
-    if (!larga && linhas.length <= maxLinhas) break;
-    recalculo(Math.max(estilo.minTamanho, tamanho - 2));
+    const fraseTetada = campo === 'frase' && linhas.length > maxLinhas;
+    if (!larga && !fraseTetada) break;
+    encolheuAte(Math.max(estilo.minTamanho, tamanho - 2));
+  }
+  if (tamanho <= estilo.minTamanho && linhas.some((linha) => larguraLinha(linha, estilo, tamanho, medir) > larguraMax)) {
+    // No mínimo e ainda larga: quebra/corta em vez de deixar largura maior que a zona.
+    encolheuAte(estilo.minTamanho);
   }
 
   const largura = Math.max(...linhas.map((linha) => larguraLinha(linha, estilo, tamanho, medir)), 0);
@@ -264,9 +318,7 @@ export function montarZona(
       alvo.ajustado.fonte = fonteDe(estilo, novoTamanho);
       alvo.ajustado.espacoPx = estilo.espacoEm * novoTamanho;
       alvo.ajustado.entrelinhaPx = estilo.entrelinha * novoTamanho;
-      alvo.ajustado.linhas = campo === 'frase'
-        ? quebrarLinhas(textoFinal, estilo, novoTamanho, larguraMax, medir)
-        : [textoFinal];
+      alvo.ajustado.linhas = linhasPara(campo, textoFinal, estilo, novoTamanho, larguraMax, medir, novoTamanho <= estilo.minTamanho);
       alvo.ajustado.altura = alturaBloco(estilo, novoTamanho, alvo.ajustado.linhas.length);
       alvo.ajustado.largura = Math.max(
         ...alvo.ajustado.linhas.map((linha) => larguraLinha(linha, estilo, novoTamanho, medir)),

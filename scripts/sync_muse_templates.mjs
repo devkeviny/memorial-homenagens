@@ -58,10 +58,18 @@ for (const id of ids) {
   const directions = join(OUT_ASSETS, id);
   mkdirSync(directions, { recursive: true });
 
-  // 1) arte do pacote: overlay + placeholders (bytes idênticos aos da Muse)
+  // 1) arte do pacote: overlay + provas + placeholders (bytes idênticos aos da Muse)
   const png = readFileSync(join(src, 'overlay.png'));
   writeFileSync(join(directions, 'overlay.png'), png);
   arte[id] = { overlay_sha256: sha256(png) };
+  // prova.png: a prova oficial do modelo (1080×1920) usada na galeria do site
+  // (TemplatesArtesScreen renderiza vinhetaAssetUrl(id, 'prova')) — r2 do parecer.
+  const prova = join(src, 'prova.png');
+  if (existsSync(prova)) {
+    const bytes = readFileSync(prova);
+    writeFileSync(join(directions, 'prova.png'), bytes);
+    arte[id]['prova.png'] = { sha256: sha256(bytes), bytes: bytes.length };
+  }
   for (const file of readdirSync(src)) {
     if (/^foto-placeholder.*\.jpg$/.test(file)) {
       const bytes = readFileSync(join(src, file));
@@ -85,11 +93,34 @@ for (const id of ids) {
     }
   }
 
-  // 3) template.json = fonte da verdade (verbatim)
-  const tplText = readFileSync(join(src, 'template.json'), 'utf8');
+  // 3) template.json = fonte da verdade (verbatim, exceto a normalização
+  //    documentada de `tamanho`: o pacote da Muse traz
+  //    "112px (encolhe p/ caber na zona)" no estilo6-lirio-lateral, que fazia
+  //    parseFonte virar NaN e o modelo não desenhar texto nenhum (parecer r2,
+  //    item 2). O valor numérico extraído é o mesmo do pacote.)
+  const tplText = normalizarTamanhos(readFileSync(join(src, 'template.json'), 'utf8'), id);
   mkdirSync(join(OUT_SPECS, id), { recursive: true });
   writeFileSync(join(OUT_SPECS, id, 'template.json'), tplText);
   templateJson.push(JSON.parse(tplText));
+}
+
+/** Mantém `tamanho` em "Npx"/número; extrai o 1º número de valores com nota. */
+function normalizarTamanhos(tplText, id) {
+  const tpl = JSON.parse(tplText);
+  let mudou = false;
+  for (const grupo of [tpl.textos ?? [], tpl.texto ?? []]) {
+    for (const campo of grupo) {
+      if (campo && typeof campo.tamanho === 'string' && !/^\d+(\.\d+)?(px)?$/.test(campo.tamanho.trim())) {
+        const numero = String(campo.tamanho).match(/\d+(?:\.\d+)?/)?.[0];
+        if (numero) {
+          console.log(`normalizado ${id} ${campo.campo}.tamanho: ${JSON.stringify(campo.tamanho)} → ${numero}px`);
+          campo.tamanho = `${numero}px`;
+          mudou = true;
+        }
+      }
+    }
+  }
+  return mudou ? JSON.stringify(tpl, null, 2) + '\n' : tplText;
 }
 
 // 4) JSON único que o site e a API leem (array dos 6 template.json, verbatim)

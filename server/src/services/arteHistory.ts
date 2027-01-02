@@ -95,6 +95,10 @@ export class SupabaseArteService implements ArtePort {
       const text = await response.text();
       if (text) { try { body = JSON.parse(text); } catch { /* segue nulo */ } }
       return { status: response.status, body };
+    } catch {
+      // Rede/Supabase fora do ar ou timeout: devolve status 0 e deixa o
+      // chamador decidir (false/null) — a arte nunca bloqueia por causa disso.
+      return { status: 0, body: null };
     } finally {
       clearTimeout(timer);
     }

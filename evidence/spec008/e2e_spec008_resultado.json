@@ -1,5 +1,5 @@
 {
-  "quando": "2027-01-02T03:49:26.949Z",
+  "quando": "2027-01-02T06:13:39.770Z",
   "base": "http://127.0.0.1:3014",
   "resultados": [
     {
@@ -7,7 +7,7 @@
       "ok": true,
       "detail": {
         "cartoes": 6,
-        "aberturaMs": 531,
+        "aberturaMs": 393,
         "nomes": [
           "CLÁSSICO DOURADO",
           "FOTO INTEIRA P&B",
@@ -19,10 +19,54 @@
       }
     },
     {
+      "name": "A1b (r2): as 6 imagens de prova da galeria carregaram (naturalWidth > 0 — nenhum cartão em branco)",
+      "ok": true,
+      "detail": {
+        "provas": [
+          {
+            "src": "estilo1-classico-dourado/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo2-foto-inteira-pb/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo3-luto-moderno/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo4-nota-de-pesar-preto/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo5-nuvem-suave/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo6-lirio-lateral/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          }
+        ]
+      }
+    },
+    {
       "name": "A2: abertura da tela de artes (galeria com 6 modelos) desenha em < 1 s",
       "ok": true,
       "detail": {
-        "aberturaMs": 531
+        "aberturaMs": 393
       }
     },
     {
@@ -49,7 +93,7 @@
           "linhas": 2
         },
         "depois": {
-          "tamanho": 33,
+          "tamanho": 39,
           "linhas": 3
         },
         "estourou": false
@@ -60,7 +104,7 @@
       "ok": true,
       "detail": {
         "greetingMs": {
-          "ms": 21,
+          "ms": 17,
           "ok": true
         }
       }
@@ -78,7 +122,7 @@
       "name": "C2: a sessão do visitante existe e o código foi salvo no servidor (PUT /arte)",
       "ok": true,
       "detail": {
-        "sessao": "mem_sess_c…",
+        "sessao": "mem_sess_a…",
         "sessaoExtra": true
       }
     },
@@ -127,7 +171,7 @@
         "status": 200,
         "template": "estilo4-nota-de-pesar-preto",
         "salvo": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\"},\"persistido\":true}}",
-        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_c4350c5b46c566",
+        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_af27832344bd42",
         "erro": null
       }
     },
@@ -146,6 +190,248 @@
       }
     },
     {
+      "name": "G1b (r2): diagnóstico da zona de texto cabe=true nos 6 modelos (sem estouro)",
+      "ok": true,
+      "detail": {
+        "porModelo": [
+          {
+            "id": "estilo1-classico-dourado",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 327.95
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 337.2
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 259.5
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 317.75
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 353.1
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "cabe": true,
+            "estourou": false,
+            "alturaTotal": 348.8
+          }
+        ]
+      }
+    },
+    {
+      "name": "G1c (r2): os 4 blocos (rótulo/quando há, nome, datas, frase) com texto real no layout de cada modelo",
+      "ok": true,
+      "detail": {
+        "porModelo": [
+          {
+            "id": "estilo1-classico-dourado",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 104,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 42,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 39,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 116,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 36,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 40,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 72,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 36,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 34,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 104,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 35,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 35,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 122,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 43,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 40,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "blocos": [
+              {
+                "c": "nome",
+                "px": 112,
+                "linhas": "José da Silva"
+              },
+              {
+                "c": "datas",
+                "px": 45,
+                "linhas": "* 02/02/1940 — † 03/03/2021"
+              },
+              {
+                "c": "frase",
+                "px": 44,
+                "linhas": "Descanse em paz."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "G1d (r2): capturas da prévia por modelo são distintas (sha256 únicos)",
+      "ok": true,
+      "detail": {
+        "hashes": [
+          "b248044878ba",
+          "a28d2af5eb86",
+          "04bd099e8829",
+          "7e37f16d5b53",
+          "522bf7f334d8",
+          "b89a7d315860"
+        ]
+      }
+    },
+    {
+      "name": "G1e (r2): prévia de cada modelo tem pixels de texto em TODOS os blocos (nome/datas/frase — inclui estilo6)",
+      "ok": true,
+      "detail": {
+        "porModelo": [
+          {
+            "id": "estilo1-classico-dourado",
+            "pixels": {
+              "nome": 5812,
+              "datas": 1712,
+              "frase": 591
+            }
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "pixels": {
+              "nome": 7635,
+              "datas": 2739,
+              "frase": 609
+            }
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "pixels": {
+              "nome": 6591,
+              "datas": 2787,
+              "frase": 1034
+            }
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "pixels": {
+              "nome": 5759,
+              "datas": 2648,
+              "frase": 1080
+            }
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "pixels": {
+              "nome": 8443,
+              "datas": 1768,
+              "frase": 639
+            }
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "pixels": {
+              "nome": 6923,
+              "datas": 1944,
+              "frase": 825
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "H1: nenhuma credencial de serviço no bundle publicado",
       "ok": true,
       "detail": {}
@@ -159,8 +445,8 @@
     }
   ],
   "resumo": {
-    "pass": 15,
-    "total": 15
+    "pass": 20,
+    "total": 20
   },
-  "abertura_ms": 531
+  "abertura_ms": 393
 }

@@ -1,6 +1,10 @@
 {
   "estilo1-classico-dourado": {
     "overlay_sha256": "5cdad9e67e50cb1b8c6fed51ba2ba7ef84b7e0ff49312eec5eec9aaa7999cc6e",
+    "prova.png": {
+      "sha256": "d436be38b8b9af93bc110b8f107bab3e469a684028207be4b09c651ec4ee3ab3",
+      "bytes": 1964698
+    },
     "foto-placeholder.jpg": {
       "sha256": "16cef4351f5c7b36354c562f9cb2f90feab2d4aee7d7f49a7e0a2bf502737271",
       "bytes": 43242
@@ -8,6 +12,10 @@
   },
   "estilo2-foto-inteira-pb": {
     "overlay_sha256": "b3425dff4180bf638b2fe5ec8f56871bd5e5f5f5a53c7b3f0aae16f474f58344",
+    "prova.png": {
+      "sha256": "cf41ffba94a2d60176faeb1afde0a7394ffdbc39c00266a19139a3185b84b4fd",
+      "bytes": 490364
+    },
     "foto-placeholder-pb.jpg": {
       "sha256": "39929054875181e291a604ee914bc8ee2b4cd39e8b0416f328615642330db359",
       "bytes": 40236
@@ -15,6 +23,10 @@
   },
   "estilo3-luto-moderno": {
     "overlay_sha256": "797db1b693a5683f85907ea28288b7a5061a9fbf7e4aabdfc34ae463d3789224",
+    "prova.png": {
+      "sha256": "cf3734e13358984342fbea18319646be553e257f29337f5fc8b3e7e847317cc8",
+      "bytes": 1211280
+    },
     "foto-placeholder.jpg": {
       "sha256": "16cef4351f5c7b36354c562f9cb2f90feab2d4aee7d7f49a7e0a2bf502737271",
       "bytes": 43242
@@ -22,6 +34,10 @@
   },
   "estilo4-nota-de-pesar-preto": {
     "overlay_sha256": "87b95ab73795bbd38bfb6629b89d3afb03f42de2e0ed3793730f341b96430682",
+    "prova.png": {
+      "sha256": "917c746a9c5b6746d60bcbf21e813e93b3b246c71d5917d57799d5321a85c70a",
+      "bytes": 1722977
+    },
     "foto-placeholder-pb.jpg": {
       "sha256": "39929054875181e291a604ee914bc8ee2b4cd39e8b0416f328615642330db359",
       "bytes": 40236
@@ -29,6 +45,10 @@
   },
   "estilo5-nuvem-suave": {
     "overlay_sha256": "b85744ee5fa7f7a791dc5c6037188acbc4550e7a1f64c0f1b2e1c1d67bb30826",
+    "prova.png": {
+      "sha256": "413af5cf169892d0aa67d7ed390281ad20d5a686d9ca297cda4fe9a325586415",
+      "bytes": 953049
+    },
     "foto-placeholder.jpg": {
       "sha256": "16cef4351f5c7b36354c562f9cb2f90feab2d4aee7d7f49a7e0a2bf502737271",
       "bytes": 43242
@@ -36,6 +56,10 @@
   },
   "estilo6-lirio-lateral": {
     "overlay_sha256": "472702d6fd889813dbf9d00d384e362ea327c3202c980de8e0577fa239a15bd3",
+    "prova.png": {
+      "sha256": "3ba32bdf77577f6779c4bee58c122c56f968062b15c2ac6f163c7e5a151049c4",
+      "bytes": 1800772
+    },
     "foto-placeholder.jpg": {
       "sha256": "16cef4351f5c7b36354c562f9cb2f90feab2d4aee7d7f49a7e0a2bf502737271",
       "bytes": 43242
