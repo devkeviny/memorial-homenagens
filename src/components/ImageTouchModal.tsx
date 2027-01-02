@@ -1,13 +1,28 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { X, ZoomIn, ZoomOut, RotateCcw, Check, Move } from 'lucide-react';
-import { coverDrawSize } from '../lib/cropMath';
+import {
+  ZOOM_MIN,
+  ZOOM_MAX,
+  aspectSeguro,
+  clampOffset,
+  clampZoom,
+  coverDisplaySize,
+  coverDrawSize,
+  cropOutputSize,
+  frameBorderRadius,
+  frameBoxSize,
+  type FotoCaixaShape,
+} from '../lib/cropMath';
 
 interface ImageTouchModalProps {
   isOpen: boolean;
   onClose: () => void;
   imageSrc: string;
   onConfirm: (croppedDataUrl: string) => void;
-  aspectRatio?: number; // e.g. 1 for square (avatar), 3/4 for feed, 9/16 for story
+  /** Proporção da caixa (largura/altura) — ex.: 662/944 da caixa do template. */
+  aspectRatio?: number;
+  /** Caixa real do template (forma/raio/tamanho) para a moldura tracejada. */
+  frameShape?: FotoCaixaShape | null;
   title?: string;
 }
 
@@ -17,23 +32,57 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
   imageSrc,
   onConfirm,
   aspectRatio = 1,
+  frameShape = null,
   title = 'Ajustar Enquadramento'
 }) => {
-  const [scale, setScale] = useState(1);
+  const ratio = aspectSeguro(aspectRatio);
+  const [scale, setScale] = useState(ZOOM_MIN);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragStart = useRef({ x: 0, y: 0 });
   const lastTouchDist = useRef<number | null>(null);
+  // Tamanho natural da foto: o preview em cover depende dele (mesma matemática
+  // do `coverDrawSize`/`desenharFoto` do render — nunca "contain").
+  const [natural, setNatural] = useState({ w: 0, h: 0 });
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
+  // Moldura com a forma/raio e a proporção REAIS da caixa do template.
+  const box = useMemo(() => frameBoxSize(ratio), [ratio]);
+  const borderRadius = useMemo(
+    () => frameBorderRadius(frameShape, box.width),
+    [frameShape, box.width],
+  );
+
+  // Tamanho do desenho em cover (com o zoom do visitante, nunca < 1).
+  const desenho = useMemo(() => {
+    if (!natural.w || !natural.h) return null;
+    return coverDisplaySize(natural.w, natural.h, box.width, box.height, scale);
+  }, [natural.w, natural.h, box.width, box.height, scale]);
+
+  const limitar = useCallback((x: number, y: number, zoom: number) => {
+    if (!natural.w || !natural.h) return { x, y };
+    const d = coverDisplaySize(natural.w, natural.h, box.width, box.height, zoom);
+    return clampOffset(x, y, d.width, d.height, box.width, box.height);
+  }, [natural.w, natural.h, box.width, box.height]);
+
   // Reset when image changes
   useEffect(() => {
     if (isOpen) {
-      setScale(1);
+      setScale(ZOOM_MIN);
       setPosition({ x: 0, y: 0 });
+      setNatural({ w: 0, h: 0 });
+    }
+  }, [isOpen, imageSrc]);
+
+  // Foto carregou: guarda o tamanho natural (e garante a foto no centro).
+  useEffect(() => {
+    if (!isOpen) return;
+    const img = imageRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setNatural({ w: img.naturalWidth, h: img.naturalHeight });
     }
   }, [isOpen, imageSrc]);
 
@@ -68,6 +117,15 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  // Zoom sempre clampado (>= 1): ao aproximar, o arrasto é re-clampado.
+  const aplicarZoom = useCallback((novo: number) => {
+    setScale((prev) => {
+      const z = clampZoom(novo);
+      setPosition((p) => limitar(p.x, p.y, z));
+      return z;
+    });
+  }, [limitar]);
+
   // Touch handlers for mobile pan & pinch-to-zoom
   const handleTouchStart = (e: React.TouchEvent) => {
     if (e.touches.length === 1) {
@@ -88,17 +146,18 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
 
   const handleTouchMove = (e: React.TouchEvent) => {
     if (e.touches.length === 1 && isDragging) {
-      setPosition({
-        x: e.touches[0].clientX - dragStart.current.x,
-        y: e.touches[0].clientY - dragStart.current.y
-      });
+      setPosition(limitar(
+        e.touches[0].clientX - dragStart.current.x,
+        e.touches[0].clientY - dragStart.current.y,
+        scale,
+      ));
     } else if (e.touches.length === 2 && lastTouchDist.current !== null) {
       const dist = Math.hypot(
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY
       );
       const factor = dist / lastTouchDist.current;
-      setScale((prev) => Math.min(Math.max(prev * factor, 0.8), 4));
+      aplicarZoom(scale * factor);
       lastTouchDist.current = dist;
     }
   };
@@ -120,11 +179,12 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
 
   const handleMouseMove = useCallback((e: MouseEvent) => {
     if (!isDragging) return;
-    setPosition({
-      x: e.clientX - dragStart.current.x,
-      y: e.clientY - dragStart.current.y
-    });
-  }, [isDragging]);
+    setPosition(limitar(
+      e.clientX - dragStart.current.x,
+      e.clientY - dragStart.current.y,
+      scale,
+    ));
+  }, [isDragging, limitar, scale]);
 
   const handleMouseUp = useCallback(() => {
     setIsDragging(false);
@@ -141,7 +201,8 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     };
   }, [isDragging, handleMouseMove, handleMouseUp]);
 
-  // Handle Export / Crop using Canvas
+  // Handle Export / Crop using Canvas — mesma proporção e mesma matemática
+  // de cover do preview (e do render da arte).
   const handleApply = () => {
     if (!imageRef.current || !containerRef.current) {
       onConfirm(imageSrc);
@@ -153,9 +214,10 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     const container = containerRef.current;
     const containerRect = container.getBoundingClientRect();
 
-    // Canvas size
-    const outWidth = 800;
-    const outHeight = Math.round(800 / aspectRatio);
+    // Canvas size na proporção REAL da caixa do template (ex.: 662×944).
+    const out = cropOutputSize(ratio);
+    const outWidth = out.width;
+    const outHeight = out.height;
     const canvas = document.createElement('canvas');
     canvas.width = outWidth;
     canvas.height = outHeight;
@@ -180,10 +242,19 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     const naturalWidth = img.naturalWidth || img.width;
     const naturalHeight = img.naturalHeight || img.height;
     const { drawW, drawH } = coverDrawSize(naturalWidth, naturalHeight, outWidth, outHeight);
+    // Arrasto clampado nas bordas: o export também nunca abre folga.
+    const posicao = clampOffset(
+      position.x * ratioX,
+      position.y * ratioY,
+      drawW * scale,
+      drawH * scale,
+      outWidth,
+      outHeight,
+    );
 
     ctx.save();
     ctx.translate(outWidth / 2, outHeight / 2);
-    ctx.translate(position.x * ratioX, position.y * ratioY);
+    ctx.translate(posicao.x, posicao.y);
     ctx.scale(scale, scale);
     ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
@@ -194,6 +265,30 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
   };
 
   if (!isOpen) return null;
+
+  // Preview em COVER: a foto sempre cobre a moldura inteira (nunca "contain").
+  const previewStyle: React.CSSProperties = desenho
+    ? {
+      position: 'absolute',
+      left: '50%',
+      top: '50%',
+      width: `${desenho.width}px`,
+      height: `${desenho.height}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+      transform: `translate(calc(-50% + ${position.x}px), calc(-50% + ${position.y}px))`,
+    }
+    : {
+      position: 'absolute',
+      left: '50%',
+      top: '50%',
+      width: '100%',
+      height: '100%',
+      maxWidth: 'none',
+      maxHeight: 'none',
+      objectFit: 'cover',
+      transform: `translate(calc(-50% + ${position.x}px), calc(-50% + ${position.y}px)) scale(${scale})`,
+    };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/85 backdrop-blur-md animate-fadeIn select-none font-sans">
@@ -212,27 +307,40 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
           </div>
           <button
             onClick={onClose}
+            aria-label="Fechar"
             className="p-1.5 text-secondary hover:text-primary rounded-xl hover:bg-surface transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Framing Instructions */}
+        {/* Framing Instructions — texto leigo: arrastar a foto, sem eixos. */}
         <div className="px-6 py-2 bg-surface-elevated/70 border-b border-hairline flex items-center justify-between text-xs text-secondary font-sans">
-          <span>Arraste para mover • Pinça ou botões para zoom</span>
-          <span className="text-accent-wine font-mono font-bold">Zoom: {Math.round(scale * 100)}%</span>
+          <span>Arraste a foto para enquadrar</span>
+          <span className="text-accent-wine font-bold">Aproximar / Afastar</span>
         </div>
 
         {/* Viewport Area */}
-        <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[300px] select-none touch-none">
-          {/* Aspect Ratio Box Mask */}
+        <div
+          className="relative flex-1 bg-black flex items-center justify-center overflow-hidden min-h-[300px] select-none touch-none"
+          data-viewport-recorte
+          style={{ padding: 12 }}
+        >
+          {/* Moldura: forma/raio e proporção REAIS da caixa do template.
+              A caixa de recorte (containerRef) tem exatamente box.width ×
+              box.height e o mesmo aspecto do export; a borda tracejada é um
+              anel por dentro (inset 0, border 3px) para não encolher a caixa
+              — o offset/zoom do visitante mapeiam 1:1 no canvas do export. */}
           <div
             ref={containerRef}
-            className="relative overflow-hidden border-2 border-dashed border-red-500/70 rounded-xl shadow-[0_0_25px_rgba(220,38,38,0.25)]"
+            data-moldura-foto
+            data-box-ratio={String(ratio)}
+            className="relative overflow-hidden"
             style={{
-              width: aspectRatio >= 1 ? '280px' : `${280 * aspectRatio}px`,
-              height: aspectRatio >= 1 ? `${280 / aspectRatio}px` : '320px',
+              width: `${box.width}px`,
+              height: `${box.height}px`,
+              borderRadius,
+              boxShadow: '0 0 25px rgba(220,38,38,0.25)',
             }}
             onMouseDown={handleMouseDown}
             onTouchStart={handleTouchStart}
@@ -243,15 +351,24 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
               ref={imageRef}
               src={imageSrc}
               alt="Ajuste"
+              data-preview-foto
               draggable={false}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                  setNatural({ w: el.naturalWidth, h: el.naturalHeight });
+                }
+              }}
               className="absolute pointer-events-none transition-transform duration-75 max-w-none"
+              style={previewStyle}
+            />
+            <div
+              aria-hidden
+              data-moldura-borda
+              className="pointer-events-none absolute inset-0"
               style={{
-                transform: `translate(calc(-50% + ${position.x}px), calc(-50% + ${position.y}px)) scale(${scale})`,
-                left: '50%',
-                top: '50%',
-                maxHeight: '100%',
-                maxWidth: '100%',
-                objectFit: 'contain'
+                borderRadius,
+                border: '3px dashed rgba(239,68,68,0.75)',
               }}
             />
           </div>
@@ -261,35 +378,39 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
         <div className="p-4 sm:p-5 bg-surface-elevated border-t border-hairline flex flex-col space-y-3 font-sans">
           <div className="flex items-center space-x-3">
             <button
-              onClick={() => setScale((s) => Math.max(s - 0.15, 0.6))}
+              onClick={() => aplicarZoom(scale - 0.15)}
+              aria-label="Afastar"
               className="p-2 btn-tactile text-secondary hover:text-primary rounded-xl cursor-pointer"
-              title="Diminuir Zoom"
+              title="Afastar"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
             <input
               type="range"
-              min="0.6"
-              max="3"
+              aria-label="Aproximar / Afastar"
+              min={ZOOM_MIN}
+              max={ZOOM_MAX}
               step="0.05"
               value={scale}
-              onChange={(e) => setScale(parseFloat(e.target.value))}
+              onChange={(e) => aplicarZoom(parseFloat(e.target.value))}
               className="flex-1 accent-red-600 cursor-pointer h-2 bg-surface rounded-lg"
             />
             <button
-              onClick={() => setScale((s) => Math.min(s + 0.15, 3))}
+              onClick={() => aplicarZoom(scale + 0.15)}
+              aria-label="Aproximar"
               className="p-2 btn-tactile text-secondary hover:text-primary rounded-xl cursor-pointer"
-              title="Aumentar Zoom"
+              title="Aproximar"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
             <button
               onClick={() => {
-                setScale(1);
+                setScale(ZOOM_MIN);
                 setPosition({ x: 0, y: 0 });
               }}
+              aria-label="Voltar ao enquadramento inicial"
               className="p-2 btn-tactile text-secondary hover:text-primary rounded-xl cursor-pointer"
-              title="Resetar"
+              title="Voltar ao enquadramento inicial"
             >
               <RotateCcw className="w-4 h-4" />
             </button>

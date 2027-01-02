@@ -9,7 +9,9 @@ import {
   ArrowRight,
   CheckCircle2,
   Layers,
-  Loader2
+  Loader2,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 import { ScreenId } from '../types';
 import BlurText from '../components/BlurText/BlurText';
@@ -269,11 +271,14 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
 
   return (
     <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn font-sans">
-      {/* Touch Modal for Image Cropping */}
+      {/* Touch Modal for Image Cropping — a moldura usa a caixa REAL do
+          template (proporção, forma e raio), então o visitante enquadra
+          exatamente o espaço onde a foto vai (sem recorte duplo). */}
       <ImageTouchModal
         isOpen={Boolean(rawPhotoToCrop)}
         imageSrc={rawPhotoToCrop || ''}
-        aspectRatio={1}
+        aspectRatio={template.foto.largura / template.foto.altura}
+        frameShape={template.foto}
         onConfirm={(cropped) => {
           setPhotoUrl(cropped);
           setRawPhotoToCrop(null);
@@ -287,6 +292,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
         ref={fileInputRef}
         onChange={handlePhotoSelect}
         accept="image/*"
+        aria-label="Carregar foto da pessoa homenageada"
         className="hidden"
       />
 
@@ -514,7 +520,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-secondary hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer font-sans"
                         >
                           <Move className="w-3.5 h-3.5 text-accent-wine" />
-                          <span>Ajustar Toque</span>
+                          <span>Arrastar e enquadrar</span>
                         </button>
                       )}
                     </div>
@@ -524,51 +530,38 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Ajuste da foto DENTRO da caixa (só com foto anexada) */}
+                {/* Enquadramento leigo (nota do Kevinny 02/01/2027): nada de
+                    "Mover horizontal/vertical". A pessoa arrasta a foto dentro
+                    da moldura e aproxima/afasta — sem número de eixo na tela.
+                    O código da arte segue guardando foto_pos_x/foto_pos_y. */}
                 {photoUrl && (
                   <div className="mt-4 space-y-2 p-3 rounded-xl bg-surface-elevated border border-hairline">
-                    <label htmlFor="templates-zoom" className="block text-xs font-semibold text-secondary font-sans">
-                      Ajuste da foto dentro da caixa
-                    </label>
-                    <div>
-                      <input
-                        id="templates-zoom"
-                        type="range"
-                        aria-label="Zoom da imagem"
-                        min={1}
-                        max={3}
-                        step={0.1}
-                        value={fotoZoom}
-                        onChange={(e) => setFotoZoom(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
+                    <p className="text-xs font-semibold text-secondary font-sans">
+                      Enquadramento da foto
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFotoZoom((z) => Math.max(1, Math.round((z - 0.1) * 100) / 100))}
+                        aria-label="Afastar a foto"
+                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
+                      >
+                        <ZoomOut className="w-4 h-4 text-accent-wine" />
+                        <span>Afastar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFotoZoom((z) => Math.min(3, Math.round((z + 0.1) * 100) / 100))}
+                        aria-label="Aproximar a foto"
+                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
+                      >
+                        <ZoomIn className="w-4 h-4 text-accent-wine" />
+                        <span>Aproximar</span>
+                      </button>
                     </div>
-                    <div>
-                      <input
-                        id="templates-posx"
-                        type="range"
-                        aria-label="Mover horizontal"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={fotoPosX}
-                        onChange={(e) => setFotoPosX(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
-                    </div>
-                    <div>
-                      <input
-                        id="templates-posy"
-                        type="range"
-                        aria-label="Mover vertical"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={fotoPosY}
-                        onChange={(e) => setFotoPosY(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
-                    </div>
+                    <p className="text-[13px] text-muted font-sans">
+                      Arraste a foto para enquadrar dentro da moldura.
+                    </p>
                   </div>
                 )}
               </div>
