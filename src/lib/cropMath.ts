@@ -188,6 +188,53 @@ export function coverDisplaySize(
   return { width: drawW * z, height: drawH * z, baseScale: baseScale * z };
 }
 
+/**
+ * Offset (px, a partir do centro da moldura) que reproduz o enquadramento
+ * `posX`/`posY` (0–100, a mesma convenção do `coverRect` do render) para um
+ * desenho de tamanho `drawW × drawH` numa moldura `boxW × boxH`.
+ *
+ * É a INVERSA de `framingFromOffset` e tem paridade exata com `coverRect`:
+ * o canto superior esquerdo do preview do modal (`box.x + boxW/2 - drawW/2 +
+ * offset.x`) é igual ao `dx` do render (`box.x + (boxW - drawW)·posX/100`).
+ */
+export function offsetFromFraming(
+  boxW: number,
+  boxH: number,
+  drawW: number,
+  drawH: number,
+  posX: number | undefined,
+  posY: number | undefined,
+): { x: number; y: number } {
+  const sobraX = Math.max(0, positive(drawW) - positive(boxW));
+  const sobraY = Math.max(0, positive(drawH) - positive(boxH));
+  const px = clamp01((Number.isFinite(Number(posX)) ? Number(posX) : 50) / 100);
+  const py = clamp01((Number.isFinite(Number(posY)) ? Number(posY) : 50) / 100);
+  return clampOffset(sobraX * (0.5 - px), sobraY * (0.5 - py), drawW, drawH, boxW, boxH);
+}
+
+/**
+ * Enquadramento (zoom/posX/posY 0–100) correspondente a um offset em px a
+ * partir do centro da moldura — usado pelo modal para REPORTAR o enquadramento
+ * que o visitante escolheu (o export assa esse framing no JPEG e o modal
+ * reabre exatamente nele). Eixo sem sobra (zoom 1) reporta 50 (centrado).
+ */
+export function framingFromOffset(
+  boxW: number,
+  boxH: number,
+  drawW: number,
+  drawH: number,
+  offsetX: number,
+  offsetY: number,
+  zoom: number,
+): FramingFoto {
+  const sobraX = positive(drawW) - positive(boxW);
+  const sobraY = positive(drawH) - positive(boxH);
+  const pct = (v: number): number => (Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 50);
+  const posX = sobraX > 1e-6 ? pct(50 - (100 * offsetX) / sobraX) : 50;
+  const posY = sobraY > 1e-6 ? pct(50 - (100 * offsetY) / sobraY) : 50;
+  return { zoom: clampZoom(zoom), posX, posY };
+}
+
 /* --------------------- cover com posição (mesma do render) ---------------- */
 
 export interface FotoCaixa {
@@ -253,4 +300,21 @@ export function coverRect(
     cobertura: coverFraction(width, height, largura, altura),
     cobre,
   };
+}
+
+/**
+ * Offset px (estilo modal: deslocamento do centro) → porcentagem 0–100 no
+ * formato `coverRect`/`foto_pos` do render. É a inversa exata do
+ * `dx = box.x + (largura - width) * posX` (box.x = 0 na exportação).
+ * Comentário 355: um só enquadramento — o que o modal devolve É o framing
+ * da arte, sem composição.
+ */
+export function coverPosPct(offsetPx: number, drawSizePx: number, boxSizePx: number): number {
+  const deslocavel = Math.max(0, drawSizePx - boxSizePx);
+  if (deslocavel <= 0) return 50;
+  // modal: offset do centro ∈ [-deslocavel/2, +deslocavel/2]
+  // render: dx = -deslocavel * posX/100  (dx=0 → esquerda/topo cobre a caixa)
+  // centro do modal (offset 0) = dx -deslocavel/2 = posX 50
+  const dx = offsetPx - deslocavel / 2;
+  return Math.min(100, Math.max(0, (-dx / deslocavel) * 100));
 }

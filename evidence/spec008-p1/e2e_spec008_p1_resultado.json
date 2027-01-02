@@ -1,5 +1,5 @@
 {
-  "quando": "2027-01-02T17:51:49.463Z",
+  "quando": "2027-01-02T18:30:36.863Z",
   "base": "http://127.0.0.1:3015",
   "resultados": [
     {
@@ -147,6 +147,30 @@
       }
     },
     {
+      "name": "G1 estilo1-classico-dourado: modal REABRE no enquadramento atual (slider já em 1.3, não em 1)",
+      "ok": true,
+      "detail": {
+        "noModal": 1.3,
+        "reaberto": 1.3
+      }
+    },
+    {
+      "name": "G2 estilo1-classico-dourado: re-confirmar sem mexer NÃO muda a arte (sem compor zoom modal × tela)",
+      "ok": true,
+      "detail": {
+        "igual": true
+      }
+    },
+    {
+      "name": "G3 estilo1-classico-dourado: texto enganoso fora e controles de zoom fora da tela (só a chamada do modal)",
+      "ok": true,
+      "detail": {
+        "temArraste": false,
+        "zoomNaTela": 0,
+        "chamada": true
+      }
+    },
+    {
       "name": "A1 estilo2-foto-inteira-pb: modal abre com a proporção REAL da caixa (0.5625)",
       "ok": true,
       "detail": {
@@ -289,10 +313,34 @@
       "detail": {
         "consoleErrors": []
       }
+    },
+    {
+      "name": "G1 estilo2-foto-inteira-pb: modal REABRE no enquadramento atual (slider já em 1.3, não em 1)",
+      "ok": true,
+      "detail": {
+        "noModal": 1.3,
+        "reaberto": 1.3
+      }
+    },
+    {
+      "name": "G2 estilo2-foto-inteira-pb: re-confirmar sem mexer NÃO muda a arte (sem compor zoom modal × tela)",
+      "ok": true,
+      "detail": {
+        "igual": true
+      }
+    },
+    {
+      "name": "G3 estilo2-foto-inteira-pb: texto enganoso fora e controles de zoom fora da tela (só a chamada do modal)",
+      "ok": true,
+      "detail": {
+        "temArraste": false,
+        "zoomNaTela": 0,
+        "chamada": true
+      }
     }
   ],
   "resumo": {
-    "pass": 26,
-    "total": 26
+    "pass": 32,
+    "total": 32
   }
 }

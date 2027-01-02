@@ -8,6 +8,7 @@ import {
   clampZoom,
   coverDisplaySize,
   coverDrawSize,
+  coverPosPct,
   cropOutputSize,
   frameBorderRadius,
   frameBoxSize,
@@ -18,9 +19,12 @@ interface ImageTouchModalProps {
   isOpen: boolean;
   onClose: () => void;
   imageSrc: string;
-  onConfirm: (croppedDataUrl: string) => void;
+  onConfirm: (croppedDataUrl: string, framing?: { zoom: number; posX: number; posY: number }) => void;
   /** Proporção da caixa (largura/altura) — ex.: 662/944 da caixa do template. */
   aspectRatio?: number;
+  /** Enquadramento atual da tela: o modal abre JÁ nele (comentário 355 —
+   *  um só enquadramento: o zoom do modal É o zoom da arte final, sem compor). */
+  initialFraming?: { zoom?: number; posX?: number; posY?: number };
   /** Caixa real do template (forma/raio/tamanho) para a moldura tracejada. */
   frameShape?: FotoCaixaShape | null;
   title?: string;
@@ -32,6 +36,7 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
   imageSrc,
   onConfirm,
   aspectRatio = 1,
+  initialFraming,
   frameShape = null,
   title = 'Ajustar Enquadramento'
 }) => {
@@ -68,23 +73,41 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     return clampOffset(x, y, d.width, d.height, box.width, box.height);
   }, [natural.w, natural.h, box.width, box.height]);
 
-  // Reset when image changes
+  // Reset when image changes — abertura REINICIA no enquadramento atual da
+  // tela (initialFraming, comentário 355): zoom do modal = zoom da arte.
   useEffect(() => {
     if (isOpen) {
-      setScale(ZOOM_MIN);
+      setScale(clampZoom(initialFraming?.zoom ?? ZOOM_MIN));
       setPosition({ x: 0, y: 0 });
       setNatural({ w: 0, h: 0 });
     }
+    // posX/posY iniciais: aplicados no load da foto (posicionamento por
+    // porcentagem, como coverRect do render).
   }, [isOpen, imageSrc]);
 
   // Foto carregou: guarda o tamanho natural (e garante a foto no centro).
+  // Abertura no enquadramento da tela: aplica posX/posY como porcentagem do
+  // DESLOCAMENTO disponível (mesma matemática do coverRect do render).
   useEffect(() => {
     if (!isOpen) return;
     const img = imageRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
+    if (img && img.complete && img.naturalWidth > 0 && (natural.w !== img.naturalWidth || natural.h !== img.naturalHeight)) {
       setNatural({ w: img.naturalWidth, h: img.naturalHeight });
+      const px = Number.isFinite(initialFraming?.posX) ? Math.min(100, Math.max(0, initialFraming!.posX!)) : 50;
+      const py = Number.isFinite(initialFraming?.posY) ? Math.min(100, Math.max(0, initialFraming!.posY!)) : 50;
+      if (px !== 50 || py !== 50) {
+        // aplica no próximo tick, quando `natural` atualizar coverDisplaySize
+        requestAnimationFrame(() => {
+          setPosition((p) => {
+            const d = coverDisplaySize(img.naturalWidth, img.naturalHeight, box.width, box.height, scale);
+            const maxX = (d.width - box.width) / 2;
+            const maxY = (d.height - box.height) / 2;
+            return clampOffset((px / 100) * 2 * maxX - maxX + p.x * 0, (py / 100) * 2 * maxY - maxY, d.width, d.height, box.width, box.height);
+          });
+        });
+      }
     }
-  }, [isOpen, imageSrc]);
+  }, [isOpen, imageSrc, natural.w, natural.h, initialFraming, box.width, box.height, scale]);
 
   // Acessibilidade do modal (P2): ESC fecha, foco preso dentro do diálogo.
   useEffect(() => {
@@ -260,7 +283,14 @@ export const ImageTouchModal: React.FC<ImageTouchModalProps> = ({
     ctx.restore();
 
     const cropped = canvas.toDataURL('image/jpeg', 0.92);
-    onConfirm(cropped);
+    // Um só enquadramento (comentário 355): devolve TAMBÉM o framing do modal
+    // — a tela adota o zoom do modal como o da arte (nada de compor modal × tela).
+    onConfirm(cropped, {
+      zoom: Math.round(scale * 100) / 100,
+      // offset px do modal → porcentagem 0–100 no formato coverRect/foto_pos
+      posX: Math.round(coverPosPct(posicao.x, drawW * scale, outWidth) * 10) / 10,
+      posY: Math.round(coverPosPct(posicao.y, drawH * scale, outHeight) * 10) / 10,
+    });
     onClose();
   };
 

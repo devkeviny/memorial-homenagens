@@ -9,9 +9,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Layers,
-  Loader2,
-  ZoomIn,
-  ZoomOut
+  Loader2
 } from 'lucide-react';
 import { ScreenId } from '../types';
 import BlurText from '../components/BlurText/BlurText';
@@ -58,6 +56,9 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   // com o placeholder do próprio modelo. Nunca bloqueia a geração.
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [rawPhotoToCrop, setRawPhotoToCrop] = useState<string | null>(null);
+  // Foto ORIGINAL (pré-recorte): é ela que o modal reabre — o recorte assado
+  // no JPEG não pode virar input de outro recorte (comentário 355).
+  const [fotoOriginal, setFotoOriginal] = useState<string | null>(null);
   // SPEC 008: ajuste da foto DENTRO da caixa (zoom/posição) — vira código,
   // nunca os pixels da imagem.
   const [fotoZoom, setFotoZoom] = useState(FRAMING_PADRAO.zoom);
@@ -203,7 +204,9 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
       const reader = new FileReader();
       reader.onload = (event) => {
         if (event.target?.result) {
-          setRawPhotoToCrop(event.target.result as string);
+          const original = event.target.result as string;
+          setFotoOriginal(original);
+          setRawPhotoToCrop(original);
         }
       };
       reader.readAsDataURL(e.target.files[0]);
@@ -278,10 +281,18 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
         isOpen={Boolean(rawPhotoToCrop)}
         imageSrc={rawPhotoToCrop || ''}
         aspectRatio={template.foto.largura / template.foto.altura}
+        initialFraming={{ zoom: fotoZoom, posX: fotoPosX, posY: fotoPosY }}
         frameShape={template.foto}
-        onConfirm={(cropped) => {
+        onConfirm={(cropped, framing) => {
           setPhotoUrl(cropped);
           setRawPhotoToCrop(null);
+          // Um só enquadramento (comentário 355): o zoom/posição do modal É o
+          // da arte final — a tela adota o framing devolvido (sem compor).
+          if (framing) {
+            setFotoZoom(framing.zoom);
+            setFotoPosX(framing.posX);
+            setFotoPosY(framing.posY);
+          }
         }}
         onClose={() => setRawPhotoToCrop(null)}
       />
@@ -512,17 +523,6 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                         <ImageIcon className="w-4 h-4 text-accent-wine" />
                         <span>Carregar da Galeria</span>
                       </button>
-
-                      {photoUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setRawPhotoToCrop(photoUrl)}
-                          className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-secondary hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer font-sans"
-                        >
-                          <Move className="w-3.5 h-3.5 text-accent-wine" />
-                          <span>Arrastar e enquadrar</span>
-                        </button>
-                      )}
                     </div>
                     <span className="text-[13px] text-muted font-sans">
                       Formatos aceitos: JPG, PNG, WebP
@@ -530,37 +530,27 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Enquadramento leigo (nota do Kevinny 02/01/2027): nada de
-                    "Mover horizontal/vertical". A pessoa arrasta a foto dentro
-                    da moldura e aproxima/afasta — sem número de eixo na tela.
-                    O código da arte segue guardando foto_pos_x/foto_pos_y. */}
+                {/* Enquadramento leigo (comentário 355): um só enquadramento.
+                    O painel da tela vira CHAMADA do modal — os controles
+                    Aproximar/Afastar da tela saem (o gesto é só no modal) e o
+                    texto "Arraste a foto..." (enganoso: a prévia da tela não é
+                    arrastável) também. O código da arte segue guardando
+                    foto_zoom/foto_pos_x/foto_pos_y. */}
                 {photoUrl && (
                   <div className="mt-4 space-y-2 p-3 rounded-xl bg-surface-elevated border border-hairline">
                     <p className="text-xs font-semibold text-secondary font-sans">
                       Enquadramento da foto
                     </p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setFotoZoom((z) => Math.max(1, Math.round((z - 0.1) * 100) / 100))}
-                        aria-label="Afastar a foto"
-                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
-                      >
-                        <ZoomOut className="w-4 h-4 text-accent-wine" />
-                        <span>Afastar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFotoZoom((z) => Math.min(3, Math.round((z + 0.1) * 100) / 100))}
-                        aria-label="Aproximar a foto"
-                        className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
-                      >
-                        <ZoomIn className="w-4 h-4 text-accent-wine" />
-                        <span>Aproximar</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRawPhotoToCrop(fotoOriginal || photoUrl)}
+                      className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-primary flex items-center gap-1.5 cursor-pointer font-sans"
+                    >
+                      <Move className="w-4 h-4 text-accent-wine" />
+                      <span>Enquadrar a foto</span>
+                    </button>
                     <p className="text-[13px] text-muted font-sans">
-                      Arraste a foto para enquadrar dentro da moldura.
+                      Toque em Enquadrar a foto para ajustar: arraste, aproxime e confirme.
                     </p>
                   </div>
                 )}

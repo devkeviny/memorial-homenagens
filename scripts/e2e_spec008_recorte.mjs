@@ -341,6 +341,81 @@ try {
 
     check(`H2 ${modeloId}: zero erro de console no fluxo de recorte`, consoleErrors.length === 0, { consoleErrors: consoleErrors.slice(0, 3) });
 
+    // ---- G: reabertura do modal no enquadramento atual (comentário 355) ----
+    // 1. "Enquadrar a foto" reabre o modal; 2. Aproxima até zoom 1.3; 3. Confirma.
+    // 4. Reabre de novo: o slider JÁ reflete 1.3 e a arte final não dobra o zoom.
+    await page.getByRole('button', { name: 'Enquadrar a foto' }).click();
+    await page.waitForSelector('[data-moldura-foto]', { timeout: 30000 });
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[data-preview-foto]');
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }, null, { timeout: 30000 });
+    // aproxima: 1.0 → 1.15 → 1.30 (dois cliques de +0.15)
+    await page.getByRole('button', { name: 'Aproximar', exact: true }).click();
+    await page.getByRole('button', { name: 'Aproximar', exact: true }).click();
+    await page.waitForTimeout(250);
+    const zoomNoModal = await page.evaluate(() => {
+      const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+      return slider ? Number(slider.value) : null;
+    });
+    await page.getByRole('button', { name: /Confirmar Enquadramento/i }).click();
+    await page.waitForSelector('[data-moldura-foto]', { state: 'detached', timeout: 30000 });
+    await page.waitForTimeout(800); // debounce da prévia
+
+    // Reabre: o slider deve abrir JÁ em ~1.3 (enquadramento atual da tela)
+    await page.getByRole('button', { name: 'Enquadrar a foto' }).click();
+    await page.waitForSelector('[data-moldura-foto]', { timeout: 30000 });
+    await page.waitForFunction(() => {
+      const img = document.querySelector('[data-preview-foto]');
+      return Boolean(img && img.complete && img.naturalWidth > 0);
+    }, null, { timeout: 30000 });
+    await page.waitForTimeout(300);
+    const zoomReaberto = await page.evaluate(() => {
+      const slider = document.querySelector('input[type="range"][aria-label="Aproximar / Afastar"]');
+      return slider ? Number(slider.value) : null;
+    });
+    check(`G1 ${modeloId}: modal REABRE no enquadramento atual (slider já em ${zoomNoModal}, não em 1)`,
+      zoomNoModal !== null && zoomReaberto !== null && Math.abs(zoomReaberto - zoomNoModal) < 0.03 && zoomReaberto > 1.1,
+      { noModal: zoomNoModal, reaberto: zoomReaberto });
+
+    // snapshot da prévia ANTES do re-confirmo (com zoom 1.3 ativo na tela)
+    const snapPrevia = () => page.evaluate(() => {
+      const h = (s) => { let x = 0; for (let i = 0; i < s.length; i += 97) { x = (x * 31 + s.charCodeAt(i)) | 0; } return x + ':' + s.length; };
+      const el = document.querySelector('img[alt^="Prévia da vinheta"]');
+      return el ? h(el.src) : null;
+    });
+    await page.waitForFunction(() => Boolean(document.querySelector('img[alt^="Prévia da vinheta"]')?.getAttribute('src')), null, { timeout: 30000 });
+    const previaAntes = await snapPrevia();
+
+    // Confirma sem mexer: a arte final NÃO dobra o zoom (sem compor modal × tela).
+    // Prova por pixel: snapshot da prévia ANTES da reabertura vs DEPOIS do
+    // re-confirmo sem mexer — devem ser idênticas (zoom composto mudaria a arte).
+    await page.getByRole('button', { name: /Confirmar Enquadramento/i }).click();
+    await page.waitForSelector('[data-moldura-foto]', { state: 'detached', timeout: 30000 });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-previa-diagnostico]');
+      if (!el) return false;
+      try { const d = JSON.parse(el.getAttribute('data-previa-diagnostico') || 'null'); return d && d.usouPlaceholder === false; }
+      catch { return false; }
+    }, null, { timeout: 30000 });
+    await page.waitForTimeout(900);
+    const previaDepois = await snapPrevia();
+    check(`G2 ${modeloId}: re-confirmar sem mexer NÃO muda a arte (sem compor zoom modal × tela)`,
+      previaAntes !== null && previaAntes === previaDepois,
+      { igual: previaAntes === previaDepois });
+
+    // Texto enganoso fora + um só gesto na tela (item b do comentário 355)
+    const gesto = await page.evaluate(() => {
+      const txt = document.body.innerText;
+      return {
+        temArraste: /Arraste a foto para enquadrar dentro da moldura/.test(txt),
+        zoomNaTela: [...document.querySelectorAll('button')].filter((b) => /^Aproximar$|^Afastar$/.test(b.textContent?.trim() ?? '')).length,
+        chamada: /Enquadrar a foto/.test(txt),
+      };
+    });
+    check(`G3 ${modeloId}: texto enganoso fora e controles de zoom fora da tela (só a chamada do modal)`,
+      !gesto.temArraste && gesto.zoomNaTela === 0 && gesto.chamada, gesto);
+
     await ctx.close();
     return { boxRatio: moldura.boxRatio, provaPix };
   }
