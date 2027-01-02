@@ -1,5 +1,5 @@
 {
-  "quando": "2027-01-02T06:13:39.770Z",
+  "quando": "2027-01-02T07:17:00.371Z",
   "base": "http://127.0.0.1:3014",
   "resultados": [
     {
@@ -7,7 +7,7 @@
       "ok": true,
       "detail": {
         "cartoes": 6,
-        "aberturaMs": 393,
+        "aberturaMs": 946,
         "nomes": [
           "CLÁSSICO DOURADO",
           "FOTO INTEIRA P&B",
@@ -66,7 +66,7 @@
       "name": "A2: abertura da tela de artes (galeria com 6 modelos) desenha em < 1 s",
       "ok": true,
       "detail": {
-        "aberturaMs": 393
+        "aberturaMs": 946
       }
     },
     {
@@ -93,10 +93,19 @@
           "linhas": 2
         },
         "depois": {
-          "tamanho": 39,
+          "tamanho": 33,
           "linhas": 3
         },
         "estourou": false
+      }
+    },
+    {
+      "name": "B3 (r3): frase longa — texto DESENHADO preserva o texto DIGITADO (zero perda de conteúdo)",
+      "ok": true,
+      "detail": {
+        "digitadoChars": 210,
+        "desenhadoChars": 210,
+        "desenhado": "Saudades eternas. Sua luz continua guiando nossos passos todos os dias. Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força que sempre encontramos em sua presença. Descanse em paz."
       }
     },
     {
@@ -104,7 +113,7 @@
       "ok": true,
       "detail": {
         "greetingMs": {
-          "ms": 17,
+          "ms": 9,
           "ok": true
         }
       }
@@ -122,7 +131,7 @@
       "name": "C2: a sessão do visitante existe e o código foi salvo no servidor (PUT /arte)",
       "ok": true,
       "detail": {
-        "sessao": "mem_sess_a…",
+        "sessao": "mem_sess_5…",
         "sessaoExtra": true
       }
     },
@@ -171,7 +180,7 @@
         "status": 200,
         "template": "estilo4-nota-de-pesar-preto",
         "salvo": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\"},\"persistido\":true}}",
-        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_af27832344bd42",
+        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_58c3f6e140fa9b",
         "erro": null
       }
     },
@@ -198,37 +207,37 @@
             "id": "estilo1-classico-dourado",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 327.95
+            "alturaTotal": 414.95
           },
           {
             "id": "estilo2-foto-inteira-pb",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 337.2
+            "alturaTotal": 427.1
           },
           {
             "id": "estilo3-luto-moderno",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 259.5
+            "alturaTotal": 314.6
           },
           {
             "id": "estilo4-nota-de-pesar-preto",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 317.75
+            "alturaTotal": 367.05
           },
           {
             "id": "estilo5-nuvem-suave",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 353.1
+            "alturaTotal": 443
           },
           {
             "id": "estilo6-lirio-lateral",
             "cabe": true,
             "estourou": false,
-            "alturaTotal": 348.8
+            "alturaTotal": 385.6
           }
         ]
       }
@@ -244,17 +253,17 @@
               {
                 "c": "nome",
                 "px": 104,
-                "linhas": "José da Silva"
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 42,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 39,
-                "linhas": "Descanse em paz."
+                "px": 33,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           },
@@ -264,17 +273,17 @@
               {
                 "c": "nome",
                 "px": 116,
-                "linhas": "José da Silva"
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 36,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 40,
-                "linhas": "Descanse em paz."
+                "px": 34,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           },
@@ -284,17 +293,17 @@
               {
                 "c": "nome",
                 "px": 72,
-                "linhas": "José da Silva"
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 36,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 34,
-                "linhas": "Descanse em paz."
+                "px": 24,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           },
@@ -304,17 +313,17 @@
               {
                 "c": "nome",
                 "px": 104,
-                "linhas": "José da Silva"
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 35,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 35,
-                "linhas": "Descanse em paz."
+                "px": 23,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           },
@@ -324,17 +333,17 @@
               {
                 "c": "nome",
                 "px": 122,
-                "linhas": "José da Silva"
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 43,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 40,
-                "linhas": "Descanse em paz."
+                "px": 34,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           },
@@ -343,18 +352,18 @@
             "blocos": [
               {
                 "c": "nome",
-                "px": 112,
-                "linhas": "José da Silva"
+                "px": 102,
+                "linhas": "Ana Maria Souza"
               },
               {
                 "c": "datas",
                 "px": 45,
-                "linhas": "* 02/02/1940 — † 03/03/2021"
+                "linhas": "* 01/01/1950 — † 01/01/2020"
               },
               {
                 "c": "frase",
-                "px": 44,
-                "linhas": "Descanse em paz."
+                "px": 26,
+                "linhas": "Saudades eternas. Sua luz cont"
               }
             ]
           }
@@ -366,12 +375,12 @@
       "ok": true,
       "detail": {
         "hashes": [
-          "b248044878ba",
-          "a28d2af5eb86",
-          "04bd099e8829",
-          "7e37f16d5b53",
-          "522bf7f334d8",
-          "b89a7d315860"
+          "fe9fb3c34398",
+          "3cff893e79b2",
+          "de67a199db6f",
+          "82ac7825cdf9",
+          "1e887c0aa282",
+          "4ff72e62bbe3"
         ]
       }
     },
@@ -383,50 +392,107 @@
           {
             "id": "estilo1-classico-dourado",
             "pixels": {
-              "nome": 5812,
-              "datas": 1712,
-              "frase": 591
+              "nome": 7897,
+              "datas": 1623,
+              "frase": 4523
             }
           },
           {
             "id": "estilo2-foto-inteira-pb",
             "pixels": {
-              "nome": 7635,
-              "datas": 2739,
-              "frase": 609
+              "nome": 10334,
+              "datas": 2582,
+              "frase": 5090
             }
           },
           {
             "id": "estilo3-luto-moderno",
             "pixels": {
-              "nome": 6591,
-              "datas": 2787,
-              "frase": 1034
+              "nome": 8351,
+              "datas": 2619,
+              "frase": 4921
             }
           },
           {
             "id": "estilo4-nota-de-pesar-preto",
             "pixels": {
-              "nome": 5759,
-              "datas": 2648,
-              "frase": 1080
+              "nome": 7833,
+              "datas": 2522,
+              "frase": 3472
             }
           },
           {
             "id": "estilo5-nuvem-suave",
             "pixels": {
-              "nome": 8443,
-              "datas": 1768,
-              "frase": 639
+              "nome": 11427,
+              "datas": 1693,
+              "frase": 5433
             }
           },
           {
             "id": "estilo6-lirio-lateral",
             "pixels": {
-              "nome": 6923,
-              "datas": 1944,
-              "frase": 825
+              "nome": 7753,
+              "datas": 1922,
+              "frase": 2218
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "G1f (r3): frase longa — texto DESENHADO preserva o DIGITADO nos 6 modelos (zero perda)",
+      "ok": true,
+      "detail": {
+        "digitadaChars": 210,
+        "porModelo": [
+          {
+            "id": "estilo1-classico-dourado",
+            "px": 33,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "px": 34,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "px": 24,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "px": 23,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "px": 34,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "px": 26,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0,
+            "ok": true
           }
         ]
       }
@@ -445,8 +511,8 @@
     }
   ],
   "resumo": {
-    "pass": 20,
-    "total": 20
+    "pass": 22,
+    "total": 22
   },
-  "abertura_ms": 393
+  "abertura_ms": 946
 }

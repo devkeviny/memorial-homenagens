@@ -301,6 +301,7 @@ try {
     'Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força ' +
     'que sempre encontramos em sua presença. Descanse em paz.',
   );
+  const fraseDigitada = await page.locator('#templates-mensagem').inputValue();
   await page.waitForFunction((antes) => {
     const el = document.querySelector('[data-previa-diagnostico]');
     const d = el ? JSON.parse(el.getAttribute('data-previa-diagnostico') || 'null') : null;
@@ -314,10 +315,22 @@ try {
   const blocoFraseDepois = depoisLongo?.layout?.blocos?.find((b) => b.campo === 'frase');
   const encolheu = Boolean(blocoFraseAntes && blocoFraseDepois && blocoFraseDepois.tamanho < blocoFraseAntes.tamanho);
   await page.screenshot({ path: join(outDir, 'spec008-03-texto-longo.png') });
+  // r3 (parecer t_b43e01c4, correção 2): a suíte era cega a truncamento — B3
+  // aceitava qualquer linhas sem comparar com o digitado. Agora o texto
+  // DESENHADO (linhas do bloco frase, normalizando os espaços da quebra) tem
+  // que preservar TODO o texto DIGITADO, em todos os modelos.
+  const normalizar = (t) => t.replace(/\s+/g, ' ').trim();
+  const fraseDesenhada = normalizar((blocoFraseDepois?.linhas ?? []).join(' '));
+  const textoPreservado = fraseDesenhada === normalizar(fraseDigitada);
   check('B3: texto longo encolhe a fonte (auto-ajuste, nunca infla)', encolheu || (blocoFraseDepois && blocoFraseAntes && blocoFraseAntes.tamanho === blocoFraseDepois.tamanho && blocoFraseDepois.linhas.length >= 2), {
     antes: blocoFraseAntes ? { tamanho: blocoFraseAntes.tamanho, linhas: blocoFraseAntes.linhas.length } : null,
     depois: blocoFraseDepois ? { tamanho: blocoFraseDepois.tamanho, linhas: blocoFraseDepois.linhas.length } : null,
     estourou: depoisLongo?.layout?.estourou,
+  });
+  check('B3 (r3): frase longa — texto DESENHADO preserva o texto DIGITADO (zero perda de conteúdo)', textoPreservado, {
+    digitadoChars: [...fraseDigitada].length,
+    desenhadoChars: [...fraseDesenhada].length,
+    desenhado: fraseDesenhada.slice(0, 220),
   });
 
   /* ================= C: Cenário A — foto anexada no chat ================= */
@@ -499,19 +512,34 @@ try {
   /* ================= G: 6 templates — prévia de cada um é real ============ */
   await page.goto(`${BASE}/#templates`, { waitUntil: 'domcontentloaded' });
   const previas = [];
+  const FRASE_LONGA_B3 = 'Saudades eternas. Sua luz continua guiando nossos passos todos os dias. ' +
+    'Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força ' +
+    'que sempre encontramos em sua presença. Descanse em paz.';
   for (let i = 0; i < 6; i++) {
     const cartao = page.locator('button[aria-pressed]').nth(i);
     const esperado = await cartao.getAttribute('data-modelo');
     await cartao.click();
     await cartao.dblclick();
     await page.waitForSelector('#templates-nome', { timeout: 30000 });
-    // A prévia tem debounce de 450 ms: espera o diagnóstico DESTE modelo.
-    await page.waitForFunction((id) => {
+    // r3 (parecer t_b43e01c4): prova diferencial nos 6 modelos — preenche a
+    // mesma frase longa do B3 e exige que o texto DESENHADO preserve o digitado.
+    await page.locator('#templates-nome').fill('Ana Maria Souza');
+    await page.locator('#templates-datas').fill('* 01/01/1950 — † 01/01/2020');
+    await page.locator('#templates-mensagem').fill(FRASE_LONGA_B3);
+    // A prévia tem debounce de 450 ms: espera o diagnóstico DESTE modelo — e
+    // (r3) com a frase longa já aplicada (senão leria o layout anterior aos fills).
+    const fraseEsperadaNorm = FRASE_LONGA_B3.replace(/\s+/g, ' ').trim();
+    await page.waitForFunction(({ id, frase }) => {
       const el = document.querySelector('img[alt^="Prévia da vinheta"]');
       const d = document.querySelector('[data-previa-diagnostico]');
       if (!el || !el.complete || el.naturalWidth === 0 || !d) return false;
-      try { return JSON.parse(d.getAttribute('data-previa-diagnostico') || 'null')?.templateId === id; } catch { return false; }
-    }, esperado, { timeout: 30000 });
+      try {
+        const diag = JSON.parse(d.getAttribute('data-previa-diagnostico') || 'null');
+        if (diag?.templateId !== id) return false;
+        const bloco = (diag?.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+        return Boolean(bloco) && bloco.linhas.join(' ').replace(/\s+/g, ' ').trim() === frase;
+      } catch { return false; }
+    }, { id: esperado, frase: fraseEsperadaNorm }, { timeout: 30000 });
     const info = await page.evaluate(() => {
       const img = document.querySelector('img[alt^="Prévia da vinheta"]');
       const diagEl = document.querySelector('[data-previa-diagnostico]');
@@ -582,6 +610,26 @@ try {
     return campos.length >= 3 && campos.every((c) => (px[c] ?? 0) > 50);
   }), {
     porModelo: previas.map((p) => ({ id: p.templateId, pixels: p.pixelsTexto })),
+  });
+  // r3 (parecer t_b43e01c4): prova diferencial ZERO PERDA nos 6 modelos — a
+  // mesma frase de 175 caracteres (210 com espaços) do E2E B3, digitada em cada
+  // modelo, tem que sair inteira no texto desenhado (normalizando espaços).
+  const normalizarB3 = (t) => t.replace(/\s+/g, ' ').trim();
+  const digitadaNorm = normalizarB3(FRASE_LONGA_B3);
+  check('G1f (r3): frase longa — texto DESENHADO preserva o DIGITADO nos 6 modelos (zero perda)', previas.every((p) => {
+    const frase = (p.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+    return frase && normalizarB3(frase.linhas.join(' ')) === digitadaNorm;
+  }), {
+    digitadaChars: [...digitadaNorm].length,
+    porModelo: previas.map((p) => {
+      const frase = (p.layout?.blocos ?? []).find((b) => b.campo === 'frase');
+      const desenhada = normalizarB3((frase?.linhas ?? []).join(' '));
+      return {
+        id: p.templateId, px: frase?.tamanho, linhas: frase?.linhas.length,
+        chars: [...desenhada].length, perda: [...digitadaNorm].length - [...desenhada].length,
+        ok: desenhada === digitadaNorm,
+      };
+    }),
   });
 
   /* ================= H: sem credencial / sem erro de console ============== */

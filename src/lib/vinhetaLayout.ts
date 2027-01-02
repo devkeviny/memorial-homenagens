@@ -185,12 +185,27 @@ function envolverComCorte(texto: string, estilo: EstiloTexto, tamanho: number, l
  * Linhas efetivas de um campo num tamanho dado.
  * `permitirQuebra` só é true no mínimo do campo (política r2): em linha única o
  * campo encolhe primeiro; se nem a 40 px couber, quebra em vez de exceder a zona.
+ *
+ * Frase (parecer r3 / t_b43e01c4): NUNCA devolve `slice` de `maxLinhas` — o
+ * texto COMPLETO volta em linhas para o loop de `ajustarCampo` contar quantas
+ * linhas o teto exige e encolher a fonte (até `minTamanho`) antes de qualquer
+ * descarte. Cortar aqui antes do encolhimento era a regressão do r2: com
+ * `linhas.length === maxLinhas` o `fraseTetada` nunca disparava e a frase era
+ * truncada em silêncio em todos os 6 modelos.
  */
 function linhasPara(campo: CampoZona, textoFinal: string, estilo: EstiloTexto, tamanho: number, larguraMax: number, medir: Medidor, permitirQuebra: boolean): string[] {
   if (campo === 'frase') {
-    const linhas = quebrarLinhas(textoFinal, estilo, tamanho, larguraMax, medir)
-      .flatMap((linha) => cortarLonga(linha, estilo, tamanho, larguraMax, medir));
-    return linhas.slice(0, estilo.maxLinhas ?? 3);
+    // r3 (parecer t_b43e01c4): devolve o texto COMPLETO em linhas — sem `slice`
+    // de maxLinhas (o corte antes do encolhimento escondia o estouro e truncava
+    // a frase em silêncio). O loop de `ajustarCampo` conta as linhas e encolhe
+    // a fonte até caber no teto (min 22 px = comportamento r1/Muse). Só no
+    // mínimo (`permitirQuebra`) é que uma linha mais larga que a zona é cortada
+    // por caractere — corta em MAIS linhas, nunca descarta conteúdo.
+    const linhas = quebrarLinhas(textoFinal, estilo, tamanho, larguraMax, medir);
+    const resultado = permitirQuebra
+      ? linhas.flatMap((linha) => cortarLonga(linha, estilo, tamanho, larguraMax, medir))
+      : linhas;
+    return resultado.length > 0 ? resultado : [''];
   }
   if (permitirQuebra) {
     return envolverComCorte(textoFinal, estilo, tamanho, larguraMax, medir);

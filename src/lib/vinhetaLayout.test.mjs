@@ -37,6 +37,9 @@ const estilos = {
 const textos = { nome: 'Ana Maria Souza', datas: '* 01/01/1950 — † 01/01/2020', frase: 'Saudades eternas.' };
 const larguraEm = (linha, tamanho) => [...linha].length * tamanho * 0.4;
 
+/** Junta as linhas desenhadas de um campo SEM espaços (a quebra não cria texto). */
+const linhaDesenhada = (b) => b.linhas.join(' ').replace(/\s+/g, ' ').trim();
+
 test('nome curto mantém o tamanho do template (112) em uma linha', () => {
   const layout = montarZona(textos, estilos, zona, medir);
   const nome = layout.blocos.find((b) => b.campo === 'nome');
@@ -86,4 +89,39 @@ test('nome + frase extremos: nome nunca abaixo de 40 px; estouro de altura apare
     layout.alturaTotal <= zona.altura + 0.5 && layout.blocos.every((b) => b.largura <= zona.largura + 0.5),
   );
   assert.equal(layout.estourou, true, '600+400 chars no mínimo não cabem em 600 px de altura — e isso é dito');
+});
+
+/* ===================== r3 (parecer t_b43e01c4): ZERO perda de frase ===================== */
+
+test('r3 frase longa (a do E2E B3, 210 chars): encolhe e NUNCA perde conteúdo (teto antes do slice)', () => {
+  const fraseB3 = 'Saudades eternas. Sua luz continua guiando nossos passos todos os dias. ' +
+    'Obrigado por tudo o que você nos ensinou, pelo carinho de cada manhã e pela força ' +
+    'que sempre encontramos em sua presença. Descanse em paz.';
+  assert.equal([...fraseB3].length, 210, 'a frase de prova tem exatamente 210 chars');
+  const layout = montarZona({ ...textos, frase: fraseB3 }, estilos, zona, medir);
+  const frase = layout.blocos.find((b) => b.campo === 'frase');
+  // O r2 perdia 28 chars aqui: o slice(0, maxLinhas) descartava linhas inteiras
+  // sem esgotar o encolhimento. Normalizando espaços da quebra, o texto DESENHADO
+  // precisa ser EXATAMENTE o digitado.
+  assert.equal(linhaDesenhada(frase), fraseB3.trim());
+  // E o encolhimento funciona: o teto exigiu encolher (não ficou no tamanho padrão).
+  assert.ok(frase.tamanho < estilos.frase.tamanho, `frase encolheu para ${frase.tamanho} px`);
+  assert.ok(frase.tamanho >= estilos.frase.minTamanho, `encolheu só até o mínimo (${frase.tamanho} >= ${estilos.frase.minTamanho})`);
+});
+
+test('r3 frase sintética gigante (984 chars): zero perda — encolhimento se esgota antes do teto', () => {
+  const frase984 = [...Array(984)].map((_, i) => 'abcdef e'[i % 8]).join('');
+  assert.equal([...frase984].length, 984);
+  const layout = montarZona({ ...textos, frase: frase984 }, estilos, zona, medir);
+  const frase = layout.blocos.find((b) => b.campo === 'frase');
+  assert.equal(linhaDesenhada(frase), frase984.trim(), 'nenhum caractere perdido no desenho');
+  assert.equal(frase.tamanho, 22, 'chegou ao mínimo de 22 px');
+});
+
+test('r3 frase curta não é afetada: mantém 1 linha no tamanho do template', () => {
+  const layout = montarZona(textos, estilos, zona, medir);
+  const frase = layout.blocos.find((b) => b.campo === 'frase');
+  assert.equal(frase.tamanho, 40);
+  assert.equal(frase.linhas.length, 1);
+  assert.equal(linhaDesenhada(frase), 'Saudades eternas.');
 });
