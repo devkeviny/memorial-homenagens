@@ -1,0 +1,109 @@
+{
+  "quando": "2027-01-02T18:27:59.810Z",
+  "base": "http://127.0.0.1:3015",
+  "resultados": [
+    {
+      "name": "(a1) agente manda pedir_foto → zona de upload aparece no fluxo do chat",
+      "ok": true,
+      "detail": {
+        "texto": "Toque aqui para enviar a foto dele(a)\nÉ opcional — se preferir, pode seguir sem "
+      }
+    },
+    {
+      "name": "(a2) zona é leiga e grande: área de toque (≥ 80 px), toque único (button), accept image/*",
+      "ok": true,
+      "detail": {
+        "altura": 118,
+        "largura": 329,
+        "aceita": "image/*"
+      }
+    },
+    {
+      "name": "(a3) a zona é opcional (diz que pode seguir sem foto) — nunca exige",
+      "ok": true,
+      "detail": {
+        "texto": "Toque aqui para enviar a foto dele(a)\nÉ opcional — se preferir, pode seguir sem foto."
+      }
+    },
+    {
+      "name": "(b1) toque na zona abre o modal de enquadramento leigo (arrastar + zoom, SEM slider de X/Y)",
+      "ok": true,
+      "detail": {
+        "temArrastarZoom": true,
+        "temSliderX": false,
+        "temSliderY": false,
+        "sliders": [
+          "Aproximar / Afastar"
+        ],
+        "temXP": false
+      }
+    },
+    {
+      "name": "(b2) foto anexada pela zona; a zona de upload some (não fica pedindo de novo)",
+      "ok": true,
+      "detail": {
+        "fotos": 1,
+        "zonaSumiu": true,
+        "aviso": "Foto recebida — vai aparecer na homenagem."
+      }
+    },
+    {
+      "name": "(b3) a foto anexada pela zona entra na arte como antes (attachedPhoto → fotoUrl; 1080×1920)",
+      "ok": true,
+      "detail": {
+        "w": 1080,
+        "h": 1920,
+        "temDiag": false
+      }
+    },
+    {
+      "name": "(c1) sem ação do visitante, o fluxo segue e a arte sai com o placeholder do modelo",
+      "ok": true,
+      "detail": {
+        "w": 1080,
+        "h": 1920,
+        "usouPlaceholder": true
+      }
+    },
+    {
+      "name": "(d0) agente salvou a arte da conversa (salvar_arte ok)",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "ok": true
+      }
+    },
+    {
+      "name": "(d1) dados salvos pelo agente aparecem preenchidos na página (nome, datas, frase, cerimônia)",
+      "ok": true,
+      "detail": {
+        "nome": "Maria Aparecida Souza",
+        "datas": "* 15/05/1950 — † 01/01/2026",
+        "mensagem": "Saudades eternas, mãe.",
+        "cerimonia": "Capela 1, 21/12 8h — Cemitério Parque, 22/12 9h"
+      }
+    },
+    {
+      "name": "(d2) a arte final sai com os dados do agente (modelo estilo4, 1080×1920, frase ajustada)",
+      "ok": true,
+      "detail": {
+        "w": 1080,
+        "h": 1920,
+        "templateId": "estilo4-nota-de-pesar-preto",
+        "usouPlaceholder": true,
+        "textoFrase": "Saudades eternas, mãe. Você faz falta."
+      }
+    },
+    {
+      "name": "(h) zero erro de console no fluxo completo",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 11,
+    "total": 11
+  }
+}

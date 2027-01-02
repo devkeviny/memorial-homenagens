@@ -106,6 +106,11 @@ O contrato do agente ganhou dois campos **opcionais**:
   "example": "Maria Aparecida de Souza" }
 ```
 
+O envelope completo aceita **seis** chaves: `reply`, `state`, `choices`,
+`example`, `correct` e `pedir_foto` — a lista `ENVELOPE_KEYS` em
+`server/src/services/agentEnvelope.ts` é a **fonte única** (chave fora dela é
+`campo_invalido`).
+
 - **`choices`** — pergunta fechada (2 a 4 opções), **só com `label`** (até 60
   caracteres), que é o texto do botão. **O clique envia o `label`** — o
   visitante envia exatamente o que leu; não existe `message` no contrato (se o
@@ -124,6 +129,48 @@ O contrato do agente ganhou dois campos **opcionais**:
   exemplo**. **O exemplo nunca é enviado como resposta.**
 - Na abertura (`/chat/greeting`) valem os `choices` do agente quando válidos; sem
   eles, entram os atalhos fixos `CHAT_CHOICES`.
+
+## O agente pede a foto no chat (SPEC 008 p2, 02/01/2027)
+
+O agente **sugere** a foto do ente querido e o chat abre uma zona de upload no
+próprio fluxo da conversa. Campo **opcional** do envelope:
+
+```json
+{ "reply": "Anotei, **Maria**. Se você quiser, pode me enviar uma foto dela.",
+  "state": { "nome": "Maria" },
+  "pedir_foto": true }
+```
+
+- **`pedir_foto`** — booleano. Só o `true` liga a zona; `false`, ausente ou
+  malformado (texto, número, objeto) é **ignorado** e o turno segue inteiro —
+  mesmo padrão tolerante de `choices`/`example`/`correct` ("opção inválida não
+  derruba o turno"). **Envelope antigo sem a chave = comportamento de antes**
+  (resposta sem `pedir_foto`, nenhuma zona). Parser isolado em
+  `server/src/services/chatPedirFoto.ts` (`parseAgentPedirFoto`); a resposta do
+  turno só ganha `"pedir_foto": true` quando o envelope trouxe a chave. Falha de
+  gateway (acolhimento) não carrega o pedido do turno anterior.
+- **Chat (leigo, zero X/Y)**: com `pedir_foto: true`, o `ChatScreen` mostra uma
+  zona grande no fluxo ("Toque aqui para enviar a foto dele(a)" — toque único,
+  `accept="image/*"`, nota "É opcional — se preferir, pode seguir sem foto."),
+  além do botão "Anexar foto" de sempre. A foto escolhida abre o modal de
+  enquadramento (arrastar + zoom, **sem slider de X/Y**) e viaja como hoje
+  (`attachedPhoto` → `fotoUrl` no payload). A zona **some** quando a foto já
+  está anexada e não passa de um turno para o outro (o agente pede de novo se
+  ainda quiser a foto). Parser no cliente: `readPedirFoto` em
+  `src/lib/whatsappChat.ts`.
+- **Sugestão, nunca exigência (regra do operador 01/01/2027)**: o agente sugere
+  ("se você quiser, pode me enviar uma foto dele(a)"), nunca exige; sem foto, o
+  fluxo segue normal e a vinheta sai com o espaço reservado do modelo —
+  nada bloqueia a geração. O visitante pode ignorar a zona.
+- **O agente não recebe pixels**: a foto sempre vem do visitante no chat; o
+  servidor guarda só o **código** da arte (`salvar_arte`/`PUT /sessions/:id/arte`).
+  Nenhuma ferramenta MCP nova, nenhuma credencial nova.
+- **Dados completos na página**: `GET /sessions/:id` (e o PATCH) devolve
+  `progress` — o que o agente já coletou no atendimento, mesmo sem card
+  completo. A página "Personalizar Homenagem" preenche nome, datas, frase e
+  cerimônia a partir do card **ou** do `progress` (`artesPrefillDaSessao`) e,
+  do código salvo pelo agente, também modelo e enquadramento
+  (`arteCodigoPrefill`) — a pessoa ajusta e gera sem redigitar.
 
 ### Guarda do progresso e `correct` (26/dez/2026)
 

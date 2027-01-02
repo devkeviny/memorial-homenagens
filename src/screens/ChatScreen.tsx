@@ -25,7 +25,7 @@ import { VINHETA_MODELOS } from '../lib/vinhetaGaleria';
 import { saveDeviceArte } from '../lib/localHistory';
 import {
   CHAT_RECORDING_LABEL, CHAT_TYPING_LABEL, CHAT_WRITING_LABEL, formatChatTime,
-  isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readCorrectNotice, readReplyAudio,
+  isTerminalAudioStatus, parseBold, readAgentExample, readChatChoices, readCorrectNotice, readPedirFoto, readReplyAudio,
   type ChatChoice, type ReplyAudioStatus, type ReplyAudioView,
 } from '../lib/whatsappChat';
 import { DynamicOrb } from '../components/DynamicOrb';
@@ -291,6 +291,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
   const [attachedPhoto, setAttachedPhoto] = useState<string | null>(null);
   const [rawPhoto, setRawPhoto] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /**
+   * Zona de upload no fluxo do chat (SPEC 008 p2, 02/01/2027): o agente SUGERIU
+   * a foto (`pedir_foto: true` no envelope) e o visitante toca nela para enviar
+   * — área grande, toque único, `accept="image/*"`. Some quando a foto é
+   * anexada; sem a marca do agente, nada aparece (comportamento de antes).
+   */
+  const [pedirFoto, setPedirFoto] = useState(false);
+  const photoZoneInputRef = useRef<HTMLInputElement | null>(null);
   const [artFeed, setArtFeed] = useState<string | null>(null);
   const [artStory, setArtStory] = useState<string | null>(null);
   const [artBusy, setArtBusy] = useState(false);
@@ -740,6 +748,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
       // do agente pode dizer "Corrigi"). Sem aviso no envelope → sem nota.
       // (dentro do if da resposta: a nota vem depois que o balão é exibido)
       setCorrectNotice(readCorrectNotice(result) ?? null);
+      // O agente SUGERIU a foto? A zona de upload abre no fluxo (some quando a
+      // foto já está anexada). Sem a marca no envelope → nenhuma zona.
+      setPedirFoto(readPedirFoto(result));
     }
   };
 
@@ -752,6 +763,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
     setInput('');
     setExample(undefined);
     setCorrectNotice(null);
+    // Novo turno: o pedido de foto é do turno anterior — o agente pede de novo
+    // se ainda quiser a foto (a zona não fica pendurada na conversa).
+    setPedirFoto(false);
     void run(async () => {
       try {
         await deliver(text, userMessageId);
@@ -1303,6 +1317,52 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ onNavigate, onOpenPix })
         {/* Correção descartada: nota discreta colada na resposta do agente que
             diz "Corrigi" — o visitante lê as duas juntas e sabe que nada mudou. */}
         {correctNotice && <SystemNotice kind="info" text={correctNotice} />}
+
+        {/* Zona de upload no fluxo do chat (SPEC 008 p2, 02/01/2027): aparece
+            SÓ quando o agente sugere a foto (`pedir_foto: true` no envelope).
+            Toque único — a área inteira abre o escolhedor de imagem; a foto
+            passa pelo mesmo modal de enquadramento (arrastar + zoom, sem X/Y)
+            e viaja como o "Anexar foto" de sempre. Opcional: o visitante pode
+            ignorar e o fluxo segue com o espaço reservado do modelo. Some
+            quando a foto já está anexada. */}
+        {pedirFoto && !attachedPhoto && !card && (
+          <div className="px-1" data-upload-zone="pedir-foto">
+            <input
+              ref={photoZoneInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={onPhotoSelected}
+              aria-label="Enviar foto dele(a)"
+            />
+            <button
+              type="button"
+              onClick={() => photoZoneInputRef.current?.click()}
+              className={`w-full max-w-[92%] sm:max-w-[75%] min-h-28 py-4 px-4 rounded-2xl border-2 border-dashed border-hairline flex flex-col items-center justify-center gap-1.5 text-center transition-colors ${CHAT_PALETTE.agente} ${CHAT_PALETTE.foco}`}
+              data-upload-zone-button
+            >
+              <ImagePlus className="w-7 h-7 text-accent-wine" aria-hidden="true" />
+              <span className="text-[15px] font-semibold text-primary">Toque aqui para enviar a foto dele(a)</span>
+              <span className="text-[13px] text-secondary">É opcional — se preferir, pode seguir sem foto.</span>
+            </button>
+          </div>
+        )}
+        {pedirFoto && attachedPhoto && !card && (
+          <div className="px-1" data-upload-zone="foto-anexada">
+            <span className="flex items-center gap-2 text-[13px] text-secondary">
+              <img src={attachedPhoto} alt="Foto anexada" className="w-11 h-11 rounded-full object-cover border border-hairline" />
+              Foto recebida — vai aparecer na homenagem.
+              <button
+                type="button"
+                onClick={() => setAttachedPhoto(null)}
+                className="w-11 h-11 flex items-center justify-center rounded-xl btn-tactile"
+                aria-label="Remover foto"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </span>
+          </div>
+        )}
 
         {/*
           E2 do parecer do PR #9 + N1 do parecer r2: a ação da imagem vive FORA

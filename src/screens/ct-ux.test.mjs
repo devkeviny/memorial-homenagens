@@ -332,7 +332,9 @@ test('P1-7 Postagens herdam os dados do atendimento (editáveis, sem redigitar)'
   const templates = await read('screens/TemplatesArtesScreen.tsx');
   assert.ok(templates.includes("import { MemorialApi } from '../lib/memorialApi'"));
   assert.ok(templates.includes('api.hasSession()'));
-  assert.ok(templates.includes('artesPrefill(card)'));
+  // SPEC 008 p2 (02/01/2027): o prefill vem do card OU do progresso do agente
+  // (`artesPrefillDaSessao` — dentro dela o `artesPrefill` de sempre).
+  assert.ok(templates.includes('artesPrefillDaSessao(state)'));
   assert.ok(templates.includes('setPrefilled(true)'));
   assert.ok(templates.includes('Preenchemos com os dados que você já contou no atendimento'));
   // Nada de nome/data falsos pré-preenchidos na arte.
@@ -353,10 +355,15 @@ test('P1-8 barra de digitação do chat não tem PIX', async () => {
   assert.ok(formBlock.includes('aria-label="Mensagem"'));
 });
 
-test('P1-9 recorte da foto é 1:1 (a arte desenha em círculo)', async () => {
+test('P1-9 recorte da foto usa a caixa real do template (SPEC 008 p1); avatar/chat seguem 1:1', async () => {
   assert.ok((await read('screens/ChatScreen.tsx')).includes('aspectRatio={1}'));
-  assert.ok((await read('screens/TemplatesArtesScreen.tsx')).includes('aspectRatio={1}'));
-  assert.equal((await read('screens/TemplatesArtesScreen.tsx')).includes('aspectRatio={selectedTemplate.ratio'), false);
+  const templates = await read('screens/TemplatesArtesScreen.tsx');
+  // SPEC 008 p1 (Kevinny 02/01/2027): a personalização recorta na proporção
+  // REAL da caixa do template e a moldura tem a forma/raio da caixa.
+  assert.ok(templates.includes('aspectRatio={template.foto.largura / template.foto.altura}'), 'aspectRatio vem da caixa do template');
+  assert.ok(templates.includes('frameShape={template.foto}'), 'moldura com a forma/raio da caixa do template');
+  assert.equal(templates.includes('aspectRatio={1}'), false, 'personalização não recorta mais quadrado fixo');
+  assert.equal(templates.includes('aspectRatio={selectedTemplate.ratio'), false);
 });
 
 test('P1-10 alvos de toque com pelo menos 44 px nas ações principais', async () => {
@@ -374,7 +381,7 @@ test('P1-10 alvos de toque com pelo menos 44 px nas ações principais', async (
 
 test('B1 recorte em cover: usa dimensões naturais e cobre o quadro (sem faixas pretas)', async () => {
   const modal = await read('components/ImageTouchModal.tsx');
-  assert.ok(modal.includes("import { coverDrawSize } from '../lib/cropMath'"));
+  assert.match(modal, /import\s*\{[^}]*coverDrawSize[^}]*\}\s*from '\.\.\/lib\/cropMath'/, 'matemática de cover do cropMath');
   assert.ok(modal.includes('img.naturalWidth || img.width'));
   assert.ok(modal.includes('coverDrawSize(naturalWidth, naturalHeight, outWidth, outHeight)'));
   // O cálculo antigo (tamanho de layout em "contain") não pode voltar.

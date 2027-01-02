@@ -140,6 +140,21 @@ sugerir ("se você quiser, pode me enviar uma foto dele(a)"), nunca exigir; sem 
 a vinheta sai com o espaço reservado do modelo — nada bloqueia a geração. O agente
 não envia foto por conta própria.
 
+**Pedindo a foto no chat (SPEC 008 p2, 02/01/2027):** na mesma resposta em que
+sugere a foto, o agente manda `"pedir_foto": true` no envelope (chave opcional,
+tolerante: só o booleano `true` liga; ausente = comportamento de antes). O chat
+abre uma zona de upload leiga no fluxo ("Toque aqui para enviar a foto dele(a)" —
+toque único, `accept="image/*"`); a foto escolhida passa pelo modal de
+enquadramento (arrastar + zoom, sem X/Y) e viaja como o "Anexar foto" de sempre.
+O agente **não recebe pixels**: a foto vem sempre do visitante no chat; o
+servidor guarda só o código da arte.
+
+**Dados completos na página:** `GET /sessions/:id` devolve `progress` (o que o
+agente já coletou, mesmo sem card completo); a página "Personalizar Homenagem"
+preenche nome, datas, frase e cerimônia pelo card **ou** pelo `progress`, e
+modelo/enquadramento pelo código da arte (`salvar_arte`) — o visitante ajusta e
+gera sem redigitar.
+
 ## Variáveis de ambiente (servidor)
 
 Sem segredos no cliente: o site só fala com a API própria; credenciais ficam

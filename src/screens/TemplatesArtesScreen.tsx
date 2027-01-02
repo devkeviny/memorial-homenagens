@@ -13,10 +13,9 @@ import {
 } from 'lucide-react';
 import { ScreenId } from '../types';
 import BlurText from '../components/BlurText/BlurText';
-import { ImageTouchModal } from '../components/ImageTouchModal';
+import { ImageTouchModal, type FramingModal } from '../components/ImageTouchModal';
 import { MemorialApi } from '../lib/memorialApi';
-import { hydrateSession } from '../lib/chatState';
-import { artesPrefill, asciiFilename } from '../lib/ux';
+import { artesPrefill, artesPrefillDaSessao, arteCodigoPrefill, asciiFilename } from '../lib/ux';
 import { readDeviceArte, saveDeviceArte } from '../lib/localHistory';
 import {
   VINHETA_TEMPLATES,
@@ -30,6 +29,7 @@ import {
   FRAMING_PADRAO,
   type VinhetaDiagnostico
 } from '../lib/vinhetaRender';
+import { clampZoom } from '../lib/cropMath';
 
 interface TemplatesArtesScreenProps {
   onNavigate: (screen: ScreenId) => void;
@@ -57,7 +57,10 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [rawPhotoToCrop, setRawPhotoToCrop] = useState<string | null>(null);
   // SPEC 008: ajuste da foto DENTRO da caixa (zoom/posição) — vira código,
-  // nunca os pixels da imagem.
+  // nunca os pixels da imagem. Decisão da Sage (comentários 355 + 358): existe
+  // UM SÓ enquadramento, e ele vive no MODAL (arrastar + Aproximar/Afastar).
+  // `fotoZoom/fotoPosX/fotoPosY` continuam sendo a persistência (código da
+  // arte), atualizados quando o modal confirma.
   const [fotoZoom, setFotoZoom] = useState(FRAMING_PADRAO.zoom);
   const [fotoPosX, setFotoPosX] = useState(FRAMING_PADRAO.posX);
   const [fotoPosY, setFotoPosY] = useState(FRAMING_PADRAO.posY);
@@ -72,6 +75,9 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Preenche os campos com os dados que o visitante já contou no atendimento (P1-7).
+  // SPEC 008 p2 (02/01/2027): TODOS os campos preenchidos — pelo site (card)
+  // ou pelo agente (progresso da conversa, arte salvo) — voltam preenchidos
+  // num lugar só; a pessoa ajusta e gera sem redigir nada.
   useEffect(() => {
     let cancelled = false;
     const api = new MemorialApi();
@@ -96,34 +102,37 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
       try {
         const state = await api.getState();
         if (cancelled) return;
-        const card = hydrateSession(state).card;
-        if (!card) return;
-        const prefill = artesPrefill(card);
-        setNome(previous => previous || prefill.nome);
-        setDatas(previous => previous || prefill.datas);
-        setMensagem(previous => previous || prefill.mensagem);
-        setCerimonia(previous => previous || prefill.cerimonia);
-        setPrefilled(true);
+        // Card do site OU progresso coletado pelo agente — o que houver.
+        const prefill = artesPrefillDaSessao(state);
+        if (prefill) {
+          setNome(previous => previous || prefill.nome);
+          setDatas(previous => previous || prefill.datas);
+          setMensagem(previous => previous || prefill.mensagem);
+          setCerimonia(previous => previous || prefill.cerimonia);
+          setPrefilled(true);
+        }
       } catch { /* sem atendimento aberto: o visitante digita os dados */ }
       // SPEC 008: o servidor também guarda o CÓDIGO da arte (mesmo registro
-      // da conversa). Se o dispositivo não tinha código, restaura daqui.
+      // da conversa). Se o dispositivo não tinha código, restaura daqui —
+      // e com a arte salva pelo AGENTE (salvar_arte) TODOS os campos voltam:
+      // nome, datas, frase e cerimônia.
       try {
         const salvo = await api.getArte();
         if (cancelled || !salvo) return;
-        const arte = salvo.arte;
-        const templateId = typeof arte.template_id === 'string' ? arte.template_id : '';
-        if (templateId && !vinhetaTemplatePorId(templateId)) return;
-        setNome(previous => previous || (typeof arte.nome === 'string' ? arte.nome : ''));
-        setDatas(previous => previous || (typeof arte.datas === 'string' ? arte.datas : ''));
-        setMensagem(previous => previous || (typeof arte.frase === 'string' ? arte.frase : ''));
-        setCerimonia(previous => previous || (typeof arte.cerimonia === 'string' ? arte.cerimonia : ''));
+        const codigo = arteCodigoPrefill(salvo.arte);
+        if (!codigo) return;
+        const templateId = codigo.templateId && vinhetaTemplatePorId(codigo.templateId) ? codigo.templateId : '';
+        setNome(previous => previous || codigo.nome);
+        setDatas(previous => previous || codigo.datas);
+        setMensagem(previous => previous || codigo.mensagem);
+        setCerimonia(previous => previous || codigo.cerimonia);
         if (templateId) {
           const modelo = vinhetaModeloPorId(templateId);
           if (modelo) setSelectedTemplate(modelo);
         }
-        if (typeof arte.foto_zoom === 'number') setFotoZoom(arte.foto_zoom);
-        if (typeof arte.foto_pos_x === 'number') setFotoPosX(arte.foto_pos_x);
-        if (typeof arte.foto_pos_y === 'number') setFotoPosY(arte.foto_pos_y);
+        if (typeof codigo.fotoZoom === 'number') setFotoZoom(codigo.fotoZoom);
+        if (typeof codigo.fotoPosX === 'number') setFotoPosX(codigo.fotoPosX);
+        if (typeof codigo.fotoPosY === 'number') setFotoPosY(codigo.fotoPosY);
       } catch { /* offline: o código do dispositivo basta */ }
     })();
     return () => { cancelled = true; };
@@ -265,19 +274,39 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
     }
   };
 
+  // Enquadramento ÚNICO (decisão da Sage, comentários 355 + 358): o modal
+  // recebe o framing atual da tela (`fotoZoom`/posição) e abre JÁ nele — o
+  // zoom do modal É o da arte final. Nada de multiplicar modal × tela, e nada
+  // de zoom/arrasto fora do modal (a prévia da tela não é arrastável).
+  const framingAtual: FramingModal = { zoom: fotoZoom, posX: fotoPosX, posY: fotoPosY };
+  // Confirmação do modal: o crop vira a foto da prévia E o enquadramento
+  // escolhido vira o código da arte (fotoZoom/foto_pos_x/foto_pos_y).
+  const handleEnquadramentoConfirmado = (cropped: string, framing?: FramingModal) => {
+    setPhotoUrl(cropped);
+    if (framing) {
+      setFotoZoom(clampZoom(framing.zoom));
+      setFotoPosX(framing.posX);
+      setFotoPosY(framing.posY);
+    }
+    setRawPhotoToCrop(null);
+  };
+
   const templatePlaceholder = vinhetaAssetUrl(template.id, 'placeholder');
 
   return (
     <div className="flex flex-col w-full max-w-7xl mx-auto px-4 sm:px-8 pt-3 sm:pt-6 pb-[96px] sm:pb-[110px] animate-fadeIn font-sans">
-      {/* Touch Modal for Image Cropping */}
+      {/* Touch Modal for Image Cropping — a moldura usa a caixa REAL do
+          template (proporção, forma e raio), então o visitante enquadra
+          exatamente o espaço onde a foto vai (sem recorte duplo). O modal
+          abre JÁ no enquadramento atual (zoom único — sem compor) e, ao
+          confirmar, devolve o crop E o enquadramento que vira o código. */}
       <ImageTouchModal
         isOpen={Boolean(rawPhotoToCrop)}
         imageSrc={rawPhotoToCrop || ''}
-        aspectRatio={1}
-        onConfirm={(cropped) => {
-          setPhotoUrl(cropped);
-          setRawPhotoToCrop(null);
-        }}
+        aspectRatio={template.foto.largura / template.foto.altura}
+        frameShape={template.foto}
+        initialFraming={framingAtual}
+        onConfirm={handleEnquadramentoConfirmado}
         onClose={() => setRawPhotoToCrop(null)}
       />
 
@@ -287,6 +316,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
         ref={fileInputRef}
         onChange={handlePhotoSelect}
         accept="image/*"
+        aria-label="Carregar foto da pessoa homenageada"
         className="hidden"
       />
 
@@ -514,7 +544,7 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                           className="px-4 py-2 rounded-xl btn-tactile text-xs sm:text-sm font-semibold text-secondary hover:text-primary transition-all flex items-center gap-1.5 cursor-pointer font-sans"
                         >
                           <Move className="w-3.5 h-3.5 text-accent-wine" />
-                          <span>Ajustar Toque</span>
+                          <span>Enquadrar a foto</span>
                         </button>
                       )}
                     </div>
@@ -524,52 +554,16 @@ export const TemplatesArtesScreen: React.FC<TemplatesArtesScreenProps> = ({
                   </div>
                 </div>
 
-                {/* Ajuste da foto DENTRO da caixa (só com foto anexada) */}
+                {/* Enquadramento leigo (nota do Kevinny 02/01/2027): nada de
+                    "Mover horizontal/vertical" — e decisão da Sage (comentários
+                    355 + 358): o enquadramento vive SÓ no modal ("Enquadrar a
+                    foto"). A prévia da tela não é arrastável e não tem zoom
+                    aqui: o botão acima abre o modal já no enquadramento atual.
+                    O código da arte segue guardando foto_pos_x/foto_pos_y. */}
                 {photoUrl && (
-                  <div className="mt-4 space-y-2 p-3 rounded-xl bg-surface-elevated border border-hairline">
-                    <label htmlFor="templates-zoom" className="block text-xs font-semibold text-secondary font-sans">
-                      Ajuste da foto dentro da caixa
-                    </label>
-                    <div>
-                      <input
-                        id="templates-zoom"
-                        type="range"
-                        aria-label="Zoom da imagem"
-                        min={1}
-                        max={3}
-                        step={0.1}
-                        value={fotoZoom}
-                        onChange={(e) => setFotoZoom(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
-                    </div>
-                    <div>
-                      <input
-                        id="templates-posx"
-                        type="range"
-                        aria-label="Mover horizontal"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={fotoPosX}
-                        onChange={(e) => setFotoPosX(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
-                    </div>
-                    <div>
-                      <input
-                        id="templates-posy"
-                        type="range"
-                        aria-label="Mover vertical"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={fotoPosY}
-                        onChange={(e) => setFotoPosY(Number(e.target.value))}
-                        className="w-full accent-[var(--accent-wine)]"
-                      />
-                    </div>
-                  </div>
+                  <p className="mt-4 p-3 rounded-xl bg-surface-elevated border border-hairline text-[13px] text-secondary font-sans">
+                    Para ajustar o enquadramento (arrastar, aproximar ou afastar), toque em “Enquadrar a foto”.
+                  </p>
                 )}
               </div>
 

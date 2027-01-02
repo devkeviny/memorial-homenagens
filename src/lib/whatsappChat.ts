@@ -95,6 +95,16 @@ export function readAgentExample(value: unknown): string | undefined {
   return limpo;
 }
 
+/**
+ * O agente SUGERIU a foto (SPEC 008 p2, 02/01/2027): o chat abre a zona de
+ * upload no fluxo da conversa. Tolerante: só o booleano `true` liga a zona —
+ * ausente, `false` ou malformado é ignorado (sem zona, comportamento de antes).
+ */
+export function readPedirFoto(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return (value as Record<string, unknown>).pedir_foto === true;
+}
+
 export interface ChatChoice {
   id: string;
   label: string;
