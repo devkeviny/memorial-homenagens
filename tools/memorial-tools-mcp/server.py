@@ -107,6 +107,43 @@ TOOLS = [
             "required": ["session_id", "job_id"],
         },
     },
+    {
+        "name": "salvar_arte",
+        "description": "Salva o CÓDIGO da arte (modelo escolhido, nome, datas, frase e ajustes de foto) no registro do atendimento. A foto é OPCIONAL: se o visitante não enviou, registre o modelo sem ajustes — a vinheta sai com o espaço reservado do modelo. Nunca envie pixels nem data URL de foto.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string", "description": "ID da sessão do memorial"},
+                "arte": {
+                    "type": "object",
+                    "description": "Código da arte",
+                    "properties": {
+                        "template_id": {"type": "string", "description": "Um dos 6 modelos: estilo1-classico-dourado, estilo2-foto-inteira-pb, estilo3-luto-moderno, estilo4-nota-de-pesar-preto, estilo5-nuvem-suave, estilo6-lirio-lateral"},
+                        "nome": {"type": "string"},
+                        "datas": {"type": "string", "description": "Ex.: * 15/04/1954 — † 20/11/2026"},
+                        "frase": {"type": "string"},
+                        "cerimonia": {"type": "string"},
+                        "foto_zoom": {"type": "number", "description": "Zoom da foto na caixa (1-3); omitir se não há foto"},
+                        "foto_pos_x": {"type": "number", "description": "Posição horizontal (0-100); omitir se não há foto"},
+                        "foto_pos_y": {"type": "number", "description": "Posição vertical (0-100); omitir se não há foto"}
+                    },
+                    "required": ["template_id"],
+                },
+            },
+            "required": ["session_id", "arte"],
+        },
+    },
+    {
+        "name": "consultar_arte",
+        "description": "Consulta o código da arte já salvo na sessão (modelo, textos e ajustes). Retorna null quando a sessão ainda não tem arte.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string", "description": "ID da sessão do memorial"},
+            },
+            "required": ["session_id"],
+        },
+    },
 ]
 
 TOOL_NAMES = {tool["name"] for tool in TOOLS}

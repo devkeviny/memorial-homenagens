@@ -1,0 +1,166 @@
+{
+  "quando": "2027-01-02T03:49:26.949Z",
+  "base": "http://127.0.0.1:3014",
+  "resultados": [
+    {
+      "name": "A1: galeria mostra os 6 modelos da Muse (todos 9:16)",
+      "ok": true,
+      "detail": {
+        "cartoes": 6,
+        "aberturaMs": 531,
+        "nomes": [
+          "CLÁSSICO DOURADO",
+          "FOTO INTEIRA P&B",
+          "LUTO MODERNO",
+          "NOTA DE PESAR PRETO",
+          "NUVEM SUAVE",
+          "LÍRIO LATERAL"
+        ]
+      }
+    },
+    {
+      "name": "A2: abertura da tela de artes (galeria com 6 modelos) desenha em < 1 s",
+      "ok": true,
+      "detail": {
+        "aberturaMs": 531
+      }
+    },
+    {
+      "name": "B1: prévia real do modelo é 1080×1920 (PNG do próprio render)",
+      "ok": true,
+      "detail": {
+        "naturalWidth": 1080,
+        "naturalHeight": 1920
+      }
+    },
+    {
+      "name": "B2: sem foto a arte sai com o placeholder do modelo (Cenário B — nada bloqueia)",
+      "ok": true,
+      "detail": {
+        "usouPlaceholder": true
+      }
+    },
+    {
+      "name": "B3: texto longo encolhe a fonte (auto-ajuste, nunca infla)",
+      "ok": true,
+      "detail": {
+        "antes": {
+          "tamanho": 39,
+          "linhas": 2
+        },
+        "depois": {
+          "tamanho": 33,
+          "linhas": 3
+        },
+        "estourou": false
+      }
+    },
+    {
+      "name": "A3: greeting pronto do servidor (R6) < 500 ms com sessão viva",
+      "ok": true,
+      "detail": {
+        "greetingMs": {
+          "ms": 21,
+          "ok": true
+        }
+      }
+    },
+    {
+      "name": "C1: Cenário A — foto anexada no chat; arte renderiza com a foto na caixa (1080×1920)",
+      "ok": true,
+      "detail": {
+        "src": "data:image/png;base64,iVBORw0K",
+        "w": 1080,
+        "h": 1920
+      }
+    },
+    {
+      "name": "C2: a sessão do visitante existe e o código foi salvo no servidor (PUT /arte)",
+      "ok": true,
+      "detail": {
+        "sessao": "mem_sess_c…",
+        "sessaoExtra": true
+      }
+    },
+    {
+      "name": "D1: Cenário B — sem foto a prévia usa o placeholder do modelo e o download completa",
+      "ok": true,
+      "detail": {
+        "w": 1080,
+        "h": 1920,
+        "usouPlaceholder": true
+      }
+    },
+    {
+      "name": "D2: código da arte (template + textos + framing) salvo no dispositivo — sem bytes de imagem",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo1-classico-dourado",
+        "fotoZoom": 1
+      }
+    },
+    {
+      "name": "E1: servidor devolve o MESMO código salvo para a sessão (GET /arte) — nenhuma foto/data URL",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "templateId": "estilo1-classico-dourado",
+        "campos": [
+          "template_id",
+          "nome",
+          "datas",
+          "frase",
+          "cerimonia",
+          "foto_zoom",
+          "foto_pos_x",
+          "foto_pos_y",
+          "sessao_id",
+          "device_id",
+          "gerada_em"
+        ]
+      }
+    },
+    {
+      "name": "F1: agente grava o MESMO código no MESMO registro (salvar_arte) e lê de volta (consultar_arte)",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "template": "estilo4-nota-de-pesar-preto",
+        "salvo": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\"},\"persistido\":true}}",
+        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_c4350c5b46c566",
+        "erro": null
+      }
+    },
+    {
+      "name": "G1: os 6 modelos renderizam 1080×1920 cada (prévia real, todos com zona de texto)",
+      "ok": true,
+      "detail": {
+        "modelos": [
+          "estilo1-classico-dourado",
+          "estilo2-foto-inteira-pb",
+          "estilo3-luto-moderno",
+          "estilo4-nota-de-pesar-preto",
+          "estilo5-nuvem-suave",
+          "estilo6-lirio-lateral"
+        ]
+      }
+    },
+    {
+      "name": "H1: nenhuma credencial de serviço no bundle publicado",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "H2: zero erro de console na navegação completa",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 15,
+    "total": 15
+  },
+  "abertura_ms": 531
+}

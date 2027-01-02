@@ -123,6 +123,22 @@ validado por regex nos dois lados; inválido é ignorado).
 | `GET /artifacts/:id` | bytes do MP3 (posse por sessão **ou** device; `private, no-store`) |
 | `GET /history` | jobs de todas as sessões do device (dedup por `job_id`) |
 | `POST /user/vinhetas` | salva vinheta no histórico do usuário (Supabase; exige JWT do C3) |
+| `PUT /sessions/:id/arte` | SPEC 008: salva o **código** da arte (`{ arte: { template_id, nome, datas, frase, cerimonia?, foto_zoom?, foto_pos_x?, foto_pos_y? } }`) vinculado à sessão (tabela `homenagens.artes`; vínculo por `sessao_id`/`device_id` dentro do JSON). A **foto nunca vai ao servidor** — só o framing |
+| `GET /sessions/:id/arte` | devolve `{ ok, arte }` do código salvo para a sessão (null quando não há) |
+
+### Ferramentas internas do agente (SPEC 008)
+
+Chave escopada `x-memorial-tools-key` em `POST /internal/tools/:name` (rede interna):
+
+| Ferramenta | Papel |
+|---|---|
+| `salvar_arte` | grava o **código** da arte (`session_id`, `arte` com `template_id`, `nome`, `datas`, `frase`, framing opcional) — nunca pixels nem data URL. Sem foto é válido: o modelo usa o placeholder |
+| `consultar_arte` | lê o código da arte salvo na sessão |
+
+A foto é **opcional, por sugestão** (regra do operador 01/01/2027): o agente pode
+sugerir ("se você quiser, pode me enviar uma foto dele(a)"), nunca exigir; sem foto
+a vinheta sai com o espaço reservado do modelo — nada bloqueia a geração. O agente
+não envia foto por conta própria.
 
 ## Variáveis de ambiente (servidor)
 

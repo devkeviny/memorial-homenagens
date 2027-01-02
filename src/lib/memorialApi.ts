@@ -535,6 +535,36 @@ export class MemorialApi {
     } as Session);
   }
 
+  /**
+   * SPEC 008: guarda o CÓDIGO da arte no Supabase, no MESMO registro da
+   * conversa (tabela `homenagens` da sessão, amarrada ao device-id da sessão
+   * — nunca um registro novo por arte). A foto NUNCA vai no servidor: só o
+   * template + textos + framing (zoom/posição dentro da caixa).
+   */
+  async saveArte(arte: {
+    template_id: string;
+    nome: string;
+    datas: string;
+    frase: string;
+    cerimonia?: string;
+    foto_zoom?: number;
+    foto_pos_x?: number;
+    foto_pos_y?: number;
+  }): Promise<void> {
+    const s = await this.createSession();
+    await this.request(`/sessions/${encodeURIComponent(s.session_id)}/arte`, 'PUT', { arte }, s);
+  }
+
+  /** Lê o código da arte salvo para a sessão corrente (ausente = null). */
+  async getArte(): Promise<{ arte: Record<string, unknown> } | null> {
+    const s = await this.createSession();
+    const payload = await this.request(`/sessions/${encodeURIComponent(s.session_id)}/arte`, 'GET', undefined, s) as Record<string, unknown>;
+    if (!payload || typeof payload !== 'object') return null;
+    const arte = payload.arte;
+    if (!arte || typeof arte !== 'object' || Array.isArray(arte)) return null;
+    return { arte: arte as Record<string, unknown> };
+  }
+
   /** Converte uma linha de user_vinhetas no mesmo shape de job (view do histórico). */
   private parseUserVinheta(value: unknown): MemorialJob {
     if (!isRecord(value)) throw invalidResponse();

@@ -1,0 +1,79 @@
+{
+  "id": "estilo6-lirio-lateral",
+  "nome": "Lírio Lateral",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder.jpg"
+  },
+  "foto": {
+    "x": 0,
+    "y": 0,
+    "largura": 856,
+    "altura": 1237,
+    "raio": "0",
+    "forma": "máscara suave irregular lateral (foto à esquerda)",
+    "medida_alpha": "alpha<10: x 0–659, y 0–918; transição parcial até x 855 / y 1236 (alpha<250)",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "rotulo",
+      "padrao": "Em memória de",
+      "editavel": false,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "32px",
+      "cor": "#8a7a5c",
+      "posicao": "zona de texto x=355 y=1015 675x850px"
+    },
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Great Vibes",
+      "tamanho": "112px (encolhe p/ caber na zona)",
+      "cor": "#7d6234",
+      "posicao": "zona de texto x=355 y=1015 675x850px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "45px",
+      "cor": "#5d5142",
+      "posicao": "zona de texto x=355 y=1015 675x850px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Cormorant Garamond italic 500",
+      "tamanho": "44px",
+      "cor": "#6b5f4e",
+      "posicao": "zona de texto x=355 y=1015 675x850px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 355,
+    "y": 1015,
+    "largura": 675,
+    "altura": 850,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}

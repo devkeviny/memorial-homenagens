@@ -1,0 +1,79 @@
+{
+  "id": "estilo2-foto-inteira-pb",
+  "nome": "Foto Inteira P&B",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder-pb.jpg"
+  },
+  "foto": {
+    "x": 0,
+    "y": 0,
+    "largura": 1080,
+    "altura": 1920,
+    "raio": "0",
+    "forma": "foto inteira (canvas todo, gradiente escuro na base)",
+    "medida_alpha": "alpha<10: x 0–1079, y 0–1044; gradiente até a base (alpha<250 até y 1891)",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "rotulo",
+      "padrao": "Em memória de",
+      "editavel": false,
+      "fonte": "Montserrat 500",
+      "tamanho": "28px",
+      "cor": "#e8e8e8",
+      "posicao": "zona de texto x=90 y=1300 900x565px"
+    },
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Great Vibes",
+      "tamanho": "116px",
+      "cor": "#ffffff",
+      "posicao": "zona de texto x=90 y=1300 900x565px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Montserrat 500",
+      "tamanho": "36px",
+      "cor": "#f0f0f0",
+      "posicao": "zona de texto x=90 y=1300 900x565px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Cormorant Garamond italic 500",
+      "tamanho": "40px",
+      "cor": "#ececec",
+      "posicao": "zona de texto x=90 y=1300 900x565px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 90,
+    "y": 1300,
+    "largura": 900,
+    "altura": 565,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}

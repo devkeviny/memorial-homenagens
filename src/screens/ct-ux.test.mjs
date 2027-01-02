@@ -125,7 +125,7 @@ test('correção descartada (PR #20, rodada 2): o aviso vem em campo separado e 
   assert.match(chat, /setCorrectNotice\(readCorrectNotice\(result\) \?\? null\);/, 'a nota vem da resposta do turno (campo `correct_notice` validado pela função)');
   assert.match(chat, /if \(view\.reply\) \{[\s\S]{0,1600}setCorrectNotice/, 'a nota é setada depois que o balão do agente é exibido');
   assert.ok(chat.includes('setCorrectNotice(null)'), 'a nota some quando a próxima mensagem é enviada');
-  assert.ok(chat.includes('import \{ renderSolemnArtAsync \}'), 'sanidade: imports da tela');
+  assert.ok(chat.includes("import { renderVinheta } from '../lib/vinhetaRender'"), 'sanidade: imports da tela');
 });
 
 test('B4 (parecer PR #9) a fala espera até ~3 min, trata 429 e reconcilia ao recarregar', async () => {

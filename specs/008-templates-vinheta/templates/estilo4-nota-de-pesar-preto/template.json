@@ -1,0 +1,79 @@
+{
+  "id": "estilo4-nota-de-pesar-preto",
+  "nome": "Nota de Pesar Preto",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder-pb.jpg"
+  },
+  "foto": {
+    "x": 257,
+    "y": 295,
+    "largura": 567,
+    "altura": 756,
+    "raio": "50%",
+    "forma": "oval",
+    "medida_alpha": "alpha<10: x 257–823, y 295–1050",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "rotulo",
+      "padrao": "Nota de Pesar",
+      "editavel": false,
+      "fonte": "Playfair Display 800",
+      "tamanho": "96px",
+      "cor": "#ffffff",
+      "posicao": "zona de texto x=80 y=1245 920x620px"
+    },
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Great Vibes",
+      "tamanho": "104px",
+      "cor": "#e9e2d4",
+      "posicao": "zona de texto x=80 y=1245 920x620px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Montserrat 500",
+      "tamanho": "35px",
+      "cor": "#cfcfcf",
+      "posicao": "zona de texto x=80 y=1245 920x620px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Montserrat 400",
+      "tamanho": "35px",
+      "cor": "#d8d8d8",
+      "posicao": "zona de texto x=80 y=1245 920x620px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 80,
+    "y": 1245,
+    "largura": 920,
+    "altura": 620,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}

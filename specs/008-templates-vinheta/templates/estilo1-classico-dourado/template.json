@@ -1,0 +1,79 @@
+{
+  "id": "estilo1-classico-dourado",
+  "nome": "Clássico Dourado",
+  "canvas": {
+    "largura": 1080,
+    "altura": 1920
+  },
+  "arquivos": {
+    "html": "index.html",
+    "overlay": "overlay.png",
+    "prova": "prova.png",
+    "placeholder": "foto-placeholder.jpg"
+  },
+  "foto": {
+    "x": 209,
+    "y": 251,
+    "largura": 662,
+    "altura": 944,
+    "raio": "50%",
+    "forma": "oval",
+    "medida_alpha": "alpha<10: x 209–870, y 251–1194",
+    "comportamento": "caixa recortada (overflow hidden), object-fit cover; zoom/posição são ajuste dentro da caixa, nunca vazam"
+  },
+  "textos": [
+    {
+      "campo": "rotulo",
+      "padrao": "Em memória de",
+      "editavel": false,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "30px",
+      "cor": "#97814f",
+      "posicao": "zona de texto x=110 y=1255 860x585px"
+    },
+    {
+      "campo": "nome",
+      "padrao": "Maria das Graças Silva",
+      "editavel": true,
+      "fonte": "Great Vibes",
+      "tamanho": "104px",
+      "cor": "#7d6234",
+      "posicao": "zona de texto x=110 y=1255 860x585px"
+    },
+    {
+      "campo": "datas",
+      "padrao": "12.03.1948 — 28.12.2026",
+      "editavel": true,
+      "fonte": "Cormorant Garamond 600",
+      "tamanho": "42px",
+      "cor": "#5d5142",
+      "posicao": "zona de texto x=110 y=1255 860x585px"
+    },
+    {
+      "campo": "frase",
+      "padrao": "Sua luz permanece em cada lembrança, e o amor que deixou nunca se apaga.",
+      "editavel": true,
+      "fonte": "Cormorant Garamond italic 500",
+      "tamanho": "39px",
+      "cor": "#6b5f4e",
+      "posicao": "zona de texto x=110 y=1255 860x585px"
+    }
+  ],
+  "config": [
+    "foto",
+    "fotoZoom",
+    "fotoPosX",
+    "fotoPosY",
+    "rotulo",
+    "nome",
+    "datas",
+    "frase"
+  ],
+  "zona_texto": {
+    "x": 110,
+    "y": 1255,
+    "largura": 860,
+    "altura": 585,
+    "comportamento": "caixa delimitada (overflow hidden); auto-ajuste encolhe a fonte de nome/datas/frase/rotulo ate caber na zona; texto curto mantem o tamanho padrao"
+  }
+}
