@@ -12,6 +12,7 @@ import {
   readAgentExample,
   readChatChoices,
   readCorrectNotice,
+  readPedirFoto,
   readReplyAudio,
 } from './whatsappChat.ts';
 
@@ -132,4 +133,17 @@ test('escolhas do agente: só label; id ausente é numerado no cliente (C6); mes
   assert.equal('message' in (choices[0] ?? {}), false, 'message não chega ao cliente');
   assert.deepEqual(readChatChoices('nada'), []);
   assert.deepEqual(readChatChoices([{ label: '   ' }]), [], 'rótulo vazio não vira botão');
+});
+
+test('pedir_foto do envelope (SPEC 008 p2): só o booleano true abre a zona de upload', () => {
+  assert.equal(readPedirFoto({ reply: 'Se você quiser, pode me enviar uma foto dele(a).', pedir_foto: true }), true);
+  assert.equal(readPedirFoto({ reply: 'oi', pedir_foto: false }), false);
+  assert.equal(readPedirFoto({ reply: 'oi' }), false, 'envelope antigo ⇒ sem zona (comportamento atual)');
+});
+
+test('pedir_foto tolerante: malformado ou resposta quebrada nunca liga a zona', () => {
+  const casos = [undefined, null, 'texto', 42, [true], { pedir_foto: 'true' }, { pedir_foto: 1 }, { pedir_foto: {} }];
+  for (const caso of casos) {
+    assert.equal(readPedirFoto(caso), false, `ignorado: ${JSON.stringify(caso)}`);
+  }
 });

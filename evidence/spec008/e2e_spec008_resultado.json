@@ -1,5 +1,5 @@
 {
-  "quando": "2027-01-02T07:17:00.371Z",
+  "quando": "2027-01-02T18:28:28.002Z",
   "base": "http://127.0.0.1:3014",
   "resultados": [
     {
@@ -7,7 +7,7 @@
       "ok": true,
       "detail": {
         "cartoes": 6,
-        "aberturaMs": 946,
+        "aberturaMs": 537,
         "nomes": [
           "CLÁSSICO DOURADO",
           "FOTO INTEIRA P&B",
@@ -66,7 +66,7 @@
       "name": "A2: abertura da tela de artes (galeria com 6 modelos) desenha em < 1 s",
       "ok": true,
       "detail": {
-        "aberturaMs": 946
+        "aberturaMs": 537
       }
     },
     {
@@ -113,7 +113,7 @@
       "ok": true,
       "detail": {
         "greetingMs": {
-          "ms": 9,
+          "ms": 7,
           "ok": true
         }
       }
@@ -131,7 +131,7 @@
       "name": "C2: a sessão do visitante existe e o código foi salvo no servidor (PUT /arte)",
       "ok": true,
       "detail": {
-        "sessao": "mem_sess_5…",
+        "sessao": "mem_sess_7…",
         "sessaoExtra": true
       }
     },
@@ -180,7 +180,7 @@
         "status": 200,
         "template": "estilo4-nota-de-pesar-preto",
         "salvo": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\"},\"persistido\":true}}",
-        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_58c3f6e140fa9b",
+        "consultado": "{\"ok\":true,\"result\":{\"arte\":{\"template_id\":\"estilo4-nota-de-pesar-preto\",\"nome\":\"Ana Maria Souza\",\"datas\":\"* 01/01/1950 — † 01/01/2020\",\"frase\":\"Saudades eternas.\",\"sessao_id\":\"mem_sess_75ddff212a2b71",
         "erro": null
       }
     },
@@ -514,5 +514,5 @@
     "pass": 22,
     "total": 22
   },
-  "abertura_ms": 946
+  "abertura_ms": 537
 }

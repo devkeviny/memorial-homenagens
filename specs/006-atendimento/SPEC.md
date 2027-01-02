@@ -213,3 +213,31 @@ ditado nativo não atende pt-BR confiável).
 3. **Indicador de turno:** enquanto o agente processa (turnos de 18–45 s), o
    chat mostra «processando…» com três pontinhos que aparecem em sequência
    (1º → 1º+2º → os 3) e recomeçam — do design do chat, não do agente.
+
+## 006.8 agente pede a foto no chat (SPEC 008 p2, pedido do Kevinny 02/01/2027)
+
+1. **Envelope:** nova chave opcional `pedir_foto` (booleano). Só `true` liga a
+   zona de upload; ausente/`false`/malformado é ignorado e o turno nunca quebra
+   (padrão tolerante de `choices`/`example`/`correct`). `ENVELOPE_KEYS` em
+   `server/src/services/agentEnvelope.ts` segue como fonte única; parser em
+   `server/src/services/chatPedirFoto.ts`. Envelope antigo (sem a chave) mantém
+   o comportamento atual. Doc: `docs/chat-voz-whatsapp.md` ("O agente pede a
+   foto no chat").
+2. **Chat leigo:** com `pedir_foto: true` o `ChatScreen` mostra uma zona grande
+   no fluxo ("Toque aqui para enviar a foto dele(a)", `accept="image/*"`, toque
+   único) além do botão "Anexar foto"; o modal de enquadramento (arrastar +
+   zoom, **sem slider de X/Y**) abre na hora e a foto viaja como hoje
+   (`attachedPhoto` → `fotoUrl`). A zona some quando a foto já está anexada e
+   não persiste entre turnos. `readPedirFoto` em `src/lib/whatsappChat.ts`.
+3. **Sugestão, nunca exigência:** o agente sugere ("se você quiser, pode me
+   enviar uma foto dele(a)"); sem foto o fluxo segue com o placeholder do
+   modelo. O agente não recebe pixels nem ferramenta MCP nova.
+4. **Dados completos na página:** `GET /sessions/:id` devolve `progress` (o que
+   o agente já coletou, mesmo sem card); "Personalizar Homenagem" preenche
+   nome/datas/frase/cerimônia pelo card ou pelo `progress` (`artesPrefillDaSessao`)
+   e modelo/enquadramento pelo código da arte (`arteCodigoPrefill`) — ajustar e
+   gerar sem redigitar.
+5. **Provas:** `server/test/chatPedirFoto.test.ts`, `src/screens/pedirFoto.test.mjs`,
+   `src/lib/ux.test.mjs`, `src/lib/whatsappChat.test.mjs` e o E2E
+   `scripts/e2e_spec008_p2_pedir_foto.mjs` (cenários a–d).
+

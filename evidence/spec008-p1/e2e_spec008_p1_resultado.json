@@ -1,0 +1,366 @@
+{
+  "quando": "2027-01-02T18:27:42.474Z",
+  "base": "http://127.0.0.1:3015",
+  "resultados": [
+    {
+      "name": "A1 estilo1-classico-dourado: modal abre com a proporção REAL da caixa (0.701271186440678)",
+      "ok": true,
+      "detail": {
+        "boxRatio": 0.701271186440678,
+        "moldura": {
+          "x": 82.796875,
+          "y": 238.5,
+          "w": 224.40625,
+          "h": 320
+        }
+      }
+    },
+    {
+      "name": "A2 estilo1-classico-dourado: preview da foto em COVER cobre a moldura inteira (sem folga)",
+      "ok": true,
+      "detail": {
+        "preview": {
+          "x": 67,
+          "y": 238.5,
+          "w": 256,
+          "h": 320
+        },
+        "moldura": {
+          "x": 82.796875,
+          "y": 238.5,
+          "w": 224.40625,
+          "h": 320
+        },
+        "objectFit": "fill"
+      }
+    },
+    {
+      "name": "A2b estilo1-classico-dourado: preview nunca usa contain",
+      "ok": true,
+      "detail": {
+        "objectFit": "fill",
+        "maxWidth": "none",
+        "maxHeight": "none"
+      }
+    },
+    {
+      "name": "A3 estilo1-classico-dourado: moldura com a forma/raio reais da caixa (esperado 50%)",
+      "ok": true,
+      "detail": {
+        "bordaRaio": "50%"
+      }
+    },
+    {
+      "name": "B1 estilo1-classico-dourado: slider de zoom tem min=1 (só aproxima)",
+      "ok": true,
+      "detail": {
+        "min": "1"
+      }
+    },
+    {
+      "name": "B2 estilo1-classico-dourado: \"Afastar\" em zoom 1 NÃO abre folga (fica coberto)",
+      "ok": true,
+      "detail": {
+        "antes": {
+          "w": 256,
+          "h": 320,
+          "boxW": 224.40625,
+          "boxH": 320
+        },
+        "depois": {
+          "w": 256,
+          "h": 320,
+          "boxW": 224.40625,
+          "boxH": 320,
+          "min": "1"
+        }
+      }
+    },
+    {
+      "name": "C1 estilo1-classico-dourado: arrasto além da borda é CLAMPADO (preview ainda cobre a moldura)",
+      "ok": true,
+      "detail": {
+        "preview": {
+          "x": 82.7966079711914,
+          "y": 238.5,
+          "w": 256,
+          "h": 320
+        },
+        "moldura": {
+          "x": 82.796875,
+          "y": 238.5,
+          "w": 224.40625,
+          "h": 320
+        },
+        "cobre": true
+      }
+    },
+    {
+      "name": "C2 estilo1-classico-dourado: zoom para dentro e \"Voltar ao enquadramento inicial\" mantêm a moldura coberta",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "D1 estilo1-classico-dourado: prévia usa a FOTO (usouPlaceholder=false) e render 1080×1920",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo1-classico-dourado",
+        "usouPlaceholder": false,
+        "amostrados": 608,
+        "folga": 0,
+        "frac": 0
+      }
+    },
+    {
+      "name": "D2 estilo1-classico-dourado: prévia preenche a caixa SEM FOLGA (0 pixels de fundo dentro da caixa)",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo1-classico-dourado",
+        "usouPlaceholder": false,
+        "amostrados": 608,
+        "folga": 0,
+        "frac": 0
+      }
+    },
+    {
+      "name": "E1 estilo1-classico-dourado: código da arte salvo no dispositivo (template + framing) — e NENHUMA imagem",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo1-classico-dourado",
+        "fotoZoom": 1,
+        "dataImage": false
+      }
+    },
+    {
+      "name": "F2a estilo1-classico-dourado: modal REABERTO já abre no enquadramento atual (slider=1.3, preview cobre > 1× a caixa)",
+      "ok": true,
+      "detail": {
+        "value": 1.3,
+        "w": 291.71875,
+        "h": 416.078125,
+        "boxW": 224.40625,
+        "boxH": 320
+      }
+    },
+    {
+      "name": "F2b estilo1-classico-dourado: zoom do modal É o da arte final (probe 1.6 NÃO vira 2.08)",
+      "ok": true,
+      "detail": {
+        "area": 2.560446464900867
+      }
+    },
+    {
+      "name": "F2c estilo1-classico-dourado: após Confirmar, a arte usa o zoom do modal (1.6 — zoom único, sem compor)",
+      "ok": true,
+      "detail": {
+        "zoom": 1.6,
+        "posX": 50,
+        "posY": 50
+      }
+    },
+    {
+      "name": "F2d estilo1-classico-dourado: botão \"Enquadrar a foto\" reabre o modal no enquadramento vigente (1.6)",
+      "ok": true,
+      "detail": {
+        "sliderReaberto": 1.6
+      }
+    },
+    {
+      "name": "F1 estilo1-classico-dourado: nenhum controle de eixo X/Y na tela (só arrastar + Aproximar/Afastar)",
+      "ok": true,
+      "detail": {
+        "temEixo": false,
+        "labels": []
+      }
+    },
+    {
+      "name": "H2 estilo1-classico-dourado: zero erro de console no fluxo de recorte",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    },
+    {
+      "name": "A1 estilo2-foto-inteira-pb: modal abre com a proporção REAL da caixa (0.5625)",
+      "ok": true,
+      "detail": {
+        "boxRatio": 0.5625,
+        "moldura": {
+          "x": 105,
+          "y": 238.5,
+          "w": 180,
+          "h": 320
+        }
+      }
+    },
+    {
+      "name": "A2 estilo2-foto-inteira-pb: preview da foto em COVER cobre a moldura inteira (sem folga)",
+      "ok": true,
+      "detail": {
+        "preview": {
+          "x": -89.4375,
+          "y": 238.5,
+          "w": 568.875,
+          "h": 320
+        },
+        "moldura": {
+          "x": 105,
+          "y": 238.5,
+          "w": 180,
+          "h": 320
+        },
+        "objectFit": "fill"
+      }
+    },
+    {
+      "name": "A2b estilo2-foto-inteira-pb: preview nunca usa contain",
+      "ok": true,
+      "detail": {
+        "objectFit": "fill",
+        "maxWidth": "none",
+        "maxHeight": "none"
+      }
+    },
+    {
+      "name": "A3 estilo2-foto-inteira-pb: moldura com a forma/raio reais da caixa (esperado 0px)",
+      "ok": true,
+      "detail": {
+        "bordaRaio": "0px"
+      }
+    },
+    {
+      "name": "B1 estilo2-foto-inteira-pb: slider de zoom tem min=1 (só aproxima)",
+      "ok": true,
+      "detail": {
+        "min": "1"
+      }
+    },
+    {
+      "name": "B2 estilo2-foto-inteira-pb: \"Afastar\" em zoom 1 NÃO abre folga (fica coberto)",
+      "ok": true,
+      "detail": {
+        "antes": {
+          "w": 568.875,
+          "h": 320,
+          "boxW": 180,
+          "boxH": 320
+        },
+        "depois": {
+          "w": 568.875,
+          "h": 320,
+          "boxW": 180,
+          "boxH": 320,
+          "min": "1"
+        }
+      }
+    },
+    {
+      "name": "C1 estilo2-foto-inteira-pb: arrasto além da borda é CLAMPADO (preview ainda cobre a moldura)",
+      "ok": true,
+      "detail": {
+        "preview": {
+          "x": 105.00694274902344,
+          "y": 238.5,
+          "w": 568.875,
+          "h": 320
+        },
+        "moldura": {
+          "x": 105,
+          "y": 238.5,
+          "w": 180,
+          "h": 320
+        },
+        "cobre": true
+      }
+    },
+    {
+      "name": "C2 estilo2-foto-inteira-pb: zoom para dentro e \"Voltar ao enquadramento inicial\" mantêm a moldura coberta",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "D1 estilo2-foto-inteira-pb: prévia usa a FOTO (usouPlaceholder=false) e render 1080×1920",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo2-foto-inteira-pb",
+        "usouPlaceholder": false,
+        "amostrados": 1980,
+        "folga": 0,
+        "frac": 0
+      }
+    },
+    {
+      "name": "D2 estilo2-foto-inteira-pb: prévia preenche a caixa SEM FOLGA (0 pixels de fundo dentro da caixa)",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo2-foto-inteira-pb",
+        "usouPlaceholder": false,
+        "amostrados": 1980,
+        "folga": 0,
+        "frac": 0
+      }
+    },
+    {
+      "name": "E1 estilo2-foto-inteira-pb: código da arte salvo no dispositivo (template + framing) — e NENHUMA imagem",
+      "ok": true,
+      "detail": {
+        "templateId": "estilo2-foto-inteira-pb",
+        "fotoZoom": 1,
+        "dataImage": false
+      }
+    },
+    {
+      "name": "F2a estilo2-foto-inteira-pb: modal REABERTO já abre no enquadramento atual (slider=1.3, preview cobre > 1× a caixa)",
+      "ok": true,
+      "detail": {
+        "value": 1.3,
+        "w": 234.03125,
+        "h": 416,
+        "boxW": 180,
+        "boxH": 320
+      }
+    },
+    {
+      "name": "F2b estilo2-foto-inteira-pb: zoom do modal É o da arte final (probe 1.6 NÃO vira 2.08)",
+      "ok": true,
+      "detail": {
+        "area": 2.560277777777778
+      }
+    },
+    {
+      "name": "F2c estilo2-foto-inteira-pb: após Confirmar, a arte usa o zoom do modal (1.6 — zoom único, sem compor)",
+      "ok": true,
+      "detail": {
+        "zoom": 1.6,
+        "posX": 50,
+        "posY": 50
+      }
+    },
+    {
+      "name": "F2d estilo2-foto-inteira-pb: botão \"Enquadrar a foto\" reabre o modal no enquadramento vigente (1.6)",
+      "ok": true,
+      "detail": {
+        "sliderReaberto": 1.6
+      }
+    },
+    {
+      "name": "F1 estilo2-foto-inteira-pb: nenhum controle de eixo X/Y na tela (só arrastar + Aproximar/Afastar)",
+      "ok": true,
+      "detail": {
+        "temEixo": false,
+        "labels": []
+      }
+    },
+    {
+      "name": "H2 estilo2-foto-inteira-pb: zero erro de console no fluxo de recorte",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 34,
+    "total": 34
+  }
+}

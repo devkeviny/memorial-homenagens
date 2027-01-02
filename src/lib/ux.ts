@@ -151,3 +151,62 @@ export function artesPrefill(card: {
     cerimonia: cerimoniaParts.join(' — '),
   };
 }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * Preenche a página "Personalizar Homenagem" com o que o atendimento já coletou
+ * (SPEC 008 p2, 02/01/2027): os dados podem ter vindo pelo SITE (card) ou pelo
+ * AGENTE (progresso da conversa) — num lugar só, independente do caminho.
+ *
+ * Fonte: `data` (card completo, quando existe) e, sem ele, `progress` (o que o
+ * agente já coletou no atendimento, mesmo sem card). Tudo vazio ⇒ `null`
+ * (nada a preencher; o visitante digita).
+ */
+export function artesPrefillDaSessao(state: { data?: unknown; progress?: unknown } | null | undefined): ArtesPrefill | null {
+  const fonte = isRecord(state?.data) ? state.data : isRecord(state?.progress) ? state.progress : null;
+  if (!fonte) return null;
+  const prefill = artesPrefill(fonte as Parameters<typeof artesPrefill>[0]);
+  const temAlgo = Boolean(prefill.nome || prefill.datas || prefill.mensagem || prefill.cerimonia);
+  return temAlgo ? prefill : null;
+}
+
+export interface ArteCodigoPrefill extends ArtesPrefill {
+  templateId?: string;
+  fotoZoom?: number;
+  fotoPosX?: number;
+  fotoPosY?: number;
+}
+
+/**
+ * Lê o CÓDIGO da arte gravado no servidor (`salvar_arte` / `PUT /sessions/:id/arte`)
+ * para devolver TODOS os campos preenchidos na página de personalização — nome,
+ * datas, frase e cerimônia — mais o modelo e o enquadramento (zoom/posição).
+ *
+ * Nunca pixels: o código só tem textos e números. Tolerante: campo ausente ou
+ * de tipo errado fica de fora (undefined) e o que já estava preenchido fica.
+ * Sem nenhum texto nem template ⇒ `null`.
+ */
+export function arteCodigoPrefill(arte: unknown): ArteCodigoPrefill | null {
+  if (!isRecord(arte)) return null;
+  const texto = (value: unknown) => (typeof value === 'string' ? value.trim() : undefined);
+  const numeroFinito = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+  const out: ArteCodigoPrefill = {
+    nome: texto(arte.nome) ?? '',
+    datas: texto(arte.datas) ?? '',
+    mensagem: texto(arte.frase) ?? '',
+    cerimonia: texto(arte.cerimonia) ?? '',
+  };
+  const templateId = texto(arte.template_id);
+  if (templateId) out.templateId = templateId;
+  const fotoZoom = numeroFinito(arte.foto_zoom);
+  const fotoPosX = numeroFinito(arte.foto_pos_x);
+  const fotoPosY = numeroFinito(arte.foto_pos_y);
+  if (fotoZoom !== undefined) out.fotoZoom = fotoZoom;
+  if (fotoPosX !== undefined) out.fotoPosX = fotoPosX;
+  if (fotoPosY !== undefined) out.fotoPosY = fotoPosY;
+  const temAlgo = Boolean(out.nome || out.datas || out.mensagem || out.cerimonia || out.templateId);
+  return temAlgo ? out : null;
+}

@@ -11,6 +11,7 @@ import type { SqliteSessionStore } from '../store/sqliteStore.js';
 import { MemoryVoiceCatalog, assertVoiceSelectable } from '../catalog/voiceCatalog.js';
 import { CHAT_CHOICES, CHAT_GREETING, filtrarRotulosLeigos } from './chatGreeting.js';
 import { parseAgentChoices, parseAgentExample, type AgentChoice } from './chatChoices.js';
+import { parseAgentPedirFoto } from './chatPedirFoto.js';
 import { exampleForNextField } from './chatExamples.js';
 import { ENVELOPE_KEYS, EnvelopeFormatError, failureKind } from './agentEnvelope.js';
 import { applyStateWithGuard, camposCorrigidosNaFala, parseCorrectSignal } from './chatProgressGuard.js';
@@ -96,6 +97,12 @@ export interface AtendimentoChatResponse {
   confirmation_card: ConfirmationCard | undefined;
   choices?: AgentChoice[];
   example?: string;
+  /**
+   * O agente SUGERIU a foto (SPEC 008 p2, 02/01/2027): o chat abre a zona de
+   * upload no fluxo da conversa. Só vai quando o agente manda `pedir_foto: true`
+   * no envelope — ausente = sem zona (comportamento de antes).
+   */
+  pedir_foto?: boolean;
   /** Correção do agente descartada: aviso para o chat, em campo separado do `reply`. */
   correct_notice?: string;
   session_reset?: boolean;
@@ -171,6 +178,7 @@ export class AtendimentoService {
     let choices: AgentChoice[] | undefined;
     let agentExample: string | undefined;
     let correctNotice: string | undefined;
+    let pedirFoto: true | undefined;
     const agent = await this.askAgent('chat', async () => {
       const raw = await this.port.respond(message, {
         sessionId,
@@ -380,6 +388,7 @@ export class AtendimentoService {
         data,
         choices,
         example: parseAgentExample(obj.example),
+        pedirFoto: parseAgentPedirFoto(obj.pedir_foto),
         correctNotice,
       };
     });
@@ -390,6 +399,7 @@ export class AtendimentoService {
       choices = agent.value.choices;
       agentExample = agent.value.example;
       correctNotice = agent.value.correctNotice;
+      pedirFoto = agent.value.pedirFoto;
     } else {
       // Falha de formato ou gateway (após a repetição do adapter): o visitante
       // recebe acolhimento pedindo para repetir; o progresso coletado fica
@@ -404,6 +414,7 @@ export class AtendimentoService {
       confirmation_card: session.data ? buildCard(session.data, session.data_version) : undefined,
       ...(choices && choices.length > 0 ? { choices } : {}),
       ...(example ? { example } : {}),
+      ...(pedirFoto ? { pedir_foto: true } : {}),
       ...(correctNotice ? { correct_notice: correctNotice } : {}),
       ...(this.port.takeSessionReset?.(sessionId) ? { session_reset: true } : {}) };
   }
