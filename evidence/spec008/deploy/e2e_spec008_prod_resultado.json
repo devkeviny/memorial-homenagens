@@ -1,0 +1,313 @@
+{
+  "quando": "2027-01-02T08:08:51.888Z",
+  "base": "https://memorial-homenagens.vercel.app",
+  "api": "https://memorial-api.kevinny.tech",
+  "resultados": [
+    {
+      "name": "P1: site 200 e healthz 200",
+      "ok": true,
+      "detail": {
+        "site": 200,
+        "healthz": 200
+      }
+    },
+    {
+      "name": "P7: bundle publicado contém os 6 slugs de modelo e o caminho prova.png",
+      "ok": true,
+      "detail": {
+        "js": "index-oDduW3MA.js",
+        "sha256": "44415bcceb977948",
+        "faltando": []
+      }
+    },
+    {
+      "name": "P6a: PUT /arte 200 e GET /arte devolve o MESMO código (persistido)",
+      "ok": true,
+      "detail": {
+        "session_created": 201,
+        "put": 200,
+        "get": 200,
+        "persistido": true,
+        "mesmoCodigo": true
+      }
+    },
+    {
+      "name": "P6b: sem token 401 e sessão alheia 403",
+      "ok": true,
+      "detail": {
+        "sem_token": 401,
+        "sessao_alheia": 403
+      }
+    },
+    {
+      "name": "P2a: galeria mostra os 6 modelos, todos 9:16",
+      "ok": true,
+      "detail": {
+        "cartoes": 6,
+        "aberturaMs": 734,
+        "nomes": [
+          "CLÁSSICO DOURADO",
+          "FOTO INTEIRA P&B",
+          "LUTO MODERNO",
+          "NOTA DE PESAR PRETO",
+          "NUVEM SUAVE",
+          "LÍRIO LATERAL"
+        ]
+      }
+    },
+    {
+      "name": "P2b: as 6 imagens de prova carregaram (naturalWidth > 0 — nenhum cartão em branco)",
+      "ok": true,
+      "detail": {
+        "provas": [
+          {
+            "src": "estilo1-classico-dourado/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo2-foto-inteira-pb/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo3-luto-moderno/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo4-nota-de-pesar-preto/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo5-nuvem-suave/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          },
+          {
+            "src": "estilo6-lirio-lateral/prova.png",
+            "carregou": true,
+            "w": 1080,
+            "h": 1920
+          }
+        ]
+      }
+    },
+    {
+      "name": "P3: prévia real 1080×1920 e sem foto o placeholder do modelo é usado",
+      "ok": true,
+      "detail": {
+        "w": 1080,
+        "h": 1920,
+        "usouPlaceholder": true
+      }
+    },
+    {
+      "name": "P4a: frase longa encolhe a fonte sem estourar",
+      "ok": true,
+      "detail": {
+        "antes": {
+          "px": 39,
+          "linhas": 2
+        },
+        "depois": {
+          "px": 33,
+          "linhas": 3
+        },
+        "cabe": true,
+        "estourou": false
+      }
+    },
+    {
+      "name": "P4b (r3): texto DESENHADO preserva o DIGITADO (zero perda)",
+      "ok": true,
+      "detail": {
+        "digitadoChars": 210,
+        "desenhadoChars": 210
+      }
+    },
+    {
+      "name": "P5a: os 6 modelos renderizam 1080×1920 com zona, cabe=true e sem estouro",
+      "ok": true,
+      "detail": {
+        "modelos": [
+          {
+            "id": "estilo1-classico-dourado",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "w": 1080,
+            "h": 1920,
+            "cabe": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "P5b: capturas por modelo são distintas (sha256 únicos)",
+      "ok": true,
+      "detail": {
+        "hashes": [
+          "fe9fb3c34398",
+          "3cff893e79b2",
+          "de67a199db6f",
+          "82ac7825cdf9",
+          "1e887c0aa282",
+          "4ff72e62bbe3"
+        ]
+      }
+    },
+    {
+      "name": "P5c: pixels de texto em TODOS os blocos (nome/datas/frase — inclui estilo6)",
+      "ok": true,
+      "detail": {
+        "pixels": [
+          {
+            "id": "estilo1-classico-dourado",
+            "px": {
+              "nome": 7897,
+              "datas": 1623,
+              "frase": 4523
+            }
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "px": {
+              "nome": 10334,
+              "datas": 2582,
+              "frase": 5090
+            }
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "px": {
+              "nome": 8351,
+              "datas": 2619,
+              "frase": 4921
+            }
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "px": {
+              "nome": 7833,
+              "datas": 2522,
+              "frase": 3472
+            }
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "px": {
+              "nome": 11427,
+              "datas": 1693,
+              "frase": 5433
+            }
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "px": {
+              "nome": 7753,
+              "datas": 1922,
+              "frase": 2218
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "P5d (r3): frase longa — zero perda nos 6 modelos",
+      "ok": true,
+      "detail": {
+        "digitadaChars": 210,
+        "porModelo": [
+          {
+            "id": "estilo1-classico-dourado",
+            "px": 33,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          },
+          {
+            "id": "estilo2-foto-inteira-pb",
+            "px": 34,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          },
+          {
+            "id": "estilo3-luto-moderno",
+            "px": 24,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          },
+          {
+            "id": "estilo4-nota-de-pesar-preto",
+            "px": 23,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          },
+          {
+            "id": "estilo5-nuvem-suave",
+            "px": 34,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          },
+          {
+            "id": "estilo6-lirio-lateral",
+            "px": 26,
+            "linhas": 3,
+            "chars": 210,
+            "perda": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "P8: zero erro de console na navegação completa",
+      "ok": true,
+      "detail": {
+        "consoleErrors": []
+      }
+    }
+  ],
+  "resumo": {
+    "pass": 14,
+    "total": 14
+  },
+  "abertura_ms": 734
+}

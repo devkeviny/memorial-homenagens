@@ -1,0 +1,135 @@
+{
+  "quando": "2027-01-02T08:0x:00Z",
+  "spec": "008-templates-vinheta",
+  "task": "t_f6000218",
+  "aprovacao_reviewer": {
+    "task": "t_acb93af8",
+    "rodada": 3,
+    "veredito": "APROVADO",
+    "head_aprovado": "5d1ec889b192f7f412669d692959a2403ae31349",
+    "comentario_id": 343
+  },
+  "git": {
+    "pr": 38,
+    "pr_url": "https://github.com/devkeviny/memorial-homenagens/pull/38",
+    "pr_state": "MERGED",
+    "branch": "feat/spec008-templates-vinheta",
+    "push_head": "5d1ec88",
+    "main_antes": "5437b46e3ad6e145a2c60b4e12c1a8acdaa48173",
+    "merge_commit": "0843ac0a5126ac3bcaba1bb4128f210199e71f3f",
+    "merge_pais": [
+      "5437b46 (main)",
+      "5d1ec88 (aprovado, pai 22bbc29 ← a0acaa6)"
+    ],
+    "merge_commit_autor": "devkeviny <kevinnyfonseca@gmail.com>"
+  },
+  "validacao_pos_merge": {
+    "tsc_client": "exit 0",
+    "tsc_server": "exit 0",
+    "test_client": "195/195",
+    "test_server": "283/283",
+    "build": "exit 0"
+  },
+  "vercel": {
+    "projeto": "memorial-homenagens",
+    "projectId": "prj_lo4krQ4bsm8MeZwMc6D479YbWJ3Z",
+    "deployment_id": "dpl_2RnPn6KZ4UM7yCvgsUccqkKcZWzV",
+    "url": "memorial-homenagens-iqb78rxbn-devkevinys-projects.vercel.app",
+    "alias": "https://memorial-homenagens.vercel.app",
+    "target": "production",
+    "readyState": "READY",
+    "createdAt": 1798876372196,
+    "ready": 1798876381647,
+    "antes": {
+      "deployment_id": "dpl_FmbNv8fY9z7RzxG8r4kLicVVhE5a",
+      "sha": "eb163b32a6ff65faeb3f1c9fc54d348302d44868"
+    },
+    "prova_bundle": {
+      "js_servido": "index-oDduW3MA.js",
+      "sha256_servido_prefix": "44415bcceb977948",
+      "md5_servido": "d291ee6feeef86322a1dee9c0f234910",
+      "md5_dist_local_merge": "d291ee6feeef86322a1dee9c0f234910",
+      "byte_identico": true,
+      "contem_6_slugs": true,
+      "contem_prova_png": true
+    }
+  },
+  "coolify": {
+    "servico": "memorial-api",
+    "uuid": "sruwva9zxvembumgbuvavbjl",
+    "api": "POST /api/v1/deploy?uuid=...&force=true&cleanup=true → HTTP 200",
+    "deploy_disparado_utc": "2027-01-02T08:01Z",
+    "imagem_antes": "memorial-api up 16h (imagem anterior)",
+    "imagem_depois": "sha256:8806e514d1668a1a3f6e12c0ab18e0fddcbcfbc50af62227b13ad5afee2c0270",
+    "container_created": "2027-01-02T08:00:40Z",
+    "status": "running:healthy",
+    "config_coolify_alterada": false
+  },
+  "probes": {
+    "site_200": 200,
+    "healthz_200": 200,
+    "arte_endpoints": {
+      "POST /api/memorial/sessions": 201,
+      "PUT /api/memorial/sessions/:id/arte": 200,
+      "GET /api/memorial/sessions/:id/arte": 200,
+      "GET sem token": 401,
+      "GET com token de outra sessao": 403,
+      "persistido": true
+    },
+    "prova_png_prod": [
+      {
+        "id": "estilo1-classico-dourado",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "d436be38b8b9",
+        "igual_local": true
+      },
+      {
+        "id": "estilo2-foto-inteira-pb",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "cf41ffba94a2",
+        "igual_local": true
+      },
+      {
+        "id": "estilo3-luto-moderno",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "cf3734e13358",
+        "igual_local": true
+      },
+      {
+        "id": "estilo4-nota-de-pesar-preto",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "917c746a9c5b",
+        "igual_local": true
+      },
+      {
+        "id": "estilo5-nuvem-suave",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "413af5cf1698",
+        "igual_local": true
+      },
+      {
+        "id": "estilo6-lirio-lateral",
+        "status": 200,
+        "ct": "image/png",
+        "sha256_prefix": "3ba32bdf7757",
+        "igual_local": true
+      }
+    ]
+  },
+  "e2e_producao": {
+    "script": "evidence/spec008/deploy/e2e_spec008_prod.mjs (executado; 14/14 PASS)",
+    "resultado_json": "evidence/spec008/deploy/e2e_spec008_prod_resultado.json",
+    "pass": 14,
+    "total": 14
+  },
+  "observacoes": [
+    "O worktree de deploy não tinha .vercel/project.json (gitignored). A primeira execução de `npx vercel --prod` criou o projeto espúrio `t_f6000218` (deployment dpl_EDc7J9BYLtBAEWN1sF6uyCFj9T4s, alias tf6000218.vercel.app). Corrigido copiando o .vercel/project.json do repo principal e refazendo `npx vercel --prod` no projeto correto (memorial-homenagens). A remoção do projeto espúrio exige aprovação humana (`vercel project rm t_f6000218 --confirm-name t_f6000218`) — pendência para o Kevinny.",
+    "O commit 5d1ec88 aprovado estava só em clones locais (PR #38 estava em a0acaa6). Empurrado ao branch do PR antes do merge; GitHub marcou o PR como MERGED automaticamente ao receber o merge commit na main.",
+    "CSS servido difere do build local em 911 bytes (utilities Tailwind extras geradas no build da Vercel: ease-in/ease-in-out/resize/drop-shadow/filter!); o JS é byte-idêntico (md5 d291ee6...) e a feature está provada pelo E2E."
+  ]
+}
